@@ -156,7 +156,7 @@ class Commands:
         "send_email", "dim", "search_history", "show_history",
         "browse_inspect", "browse_click_at", "browse_wait", "move_email", "latest_email", "vault_add",
         "vault_request", "config_set", "load_toolkit", "pr_feedback", "server_logs",
-        "load_watch", "save_watch", "delete_watch", "open_url",
+        "load_watch", "save_watch", "delete_watch", "open_url", "google_news",
         "load_procedure", "save_procedure", "delete_procedure", "load_memo", "save_memo", "delete_memo",
         "post_message", "name_voice",
         "create_event", "delete_event", "move_event", "load_calendar", "fetch_camera_images", "car_navigate",
@@ -525,6 +525,20 @@ class Commands:
 
     def cmd_google(self, parameter_string: str):
         self.background_command(self.web_access.search, parameter_string)
+
+    def cmd_google_news(self, *args: str):
+        query, period = self._query_and_period(args)
+        self.background_command(lambda q: self.web_access.search_news(q, period), query)
+
+    @staticmethod
+    def _query_and_period(args: tuple[str, ...]) -> tuple[str, str]:
+        """`google_news(query)` or `google_news(query, period)`: only a trailing word that is
+        one of the periods is the period — an unquoted query with commas of its own arrives
+        split and is joined back."""
+        args = [a.strip() for a in args]
+        if len(args) >= 2 and args[-1].lower() in WebAccess.NEWS_PERIODS:
+            return ", ".join(args[:-1]), args[-1].lower()
+        return ", ".join(args), ""
 
     def cmd_browse_open(self, parameter_string: str):
         self.background_command(self.web_access.browse_open, parameter_string, lane=self.BROWSER_LANE)
@@ -2420,7 +2434,8 @@ class Commands:
             result = f"Command failed: {e}"
         finally:
             if echo is not None:
-                self._complete_echo(echo, describe_completion(started, None if failed else result, failed=failed))
+                self._complete_echo(echo, describe_completion(started, None if failed else result, failed=failed),
+                                    result)
             self._finish_one(seq, result, failed, time.time() - started)
 
     def _finish_one(self, seq: int, result, failed: bool, elapsed: float):
@@ -2442,9 +2457,9 @@ class Commands:
             self._bg_idle.set()
 
     @staticmethod
-    def _complete_echo(echo, detail: str):
+    def _complete_echo(echo, detail: str, result=None):
         try:
-            notifier().complete_command_notification(echo, detail)
+            notifier().complete_command_notification(echo, detail, result)
         except Exception as e:
             error(f"Failed to complete command notification: {e}")
 
@@ -2693,6 +2708,9 @@ class Commands:
         url, page = self._url_and_page(tuple(params) if params else (p,))
         return f"Reading {self._short_url(url)}" + (f", page {page}" if page > 1 else "")
     def describe_google(self, p):                 return f"Searching for {p.strip()}"
+    def describe_google_news(self, p, params=None):
+        query, _period = self._query_and_period(tuple(params) if params else (p,))
+        return f"Searching the news for {query}"
     def describe_browse_open(self, p):            return f"Browsing {self._short_url(p)}"
     def describe_browse_eval(self, p):            return "Inspecting the page"
     def describe_browse_snapshot(self, p):        return "Re-reading the page"
@@ -2827,20 +2845,25 @@ class Commands:
     def describe_name_voice(self, p):             return f"Naming voice {self._first_argument(p)}" if p.strip() else "Naming a voice"
     def describe_checked_watch(self, p):          return f"Checked: {self._first_argument(p)}" if p.strip() else "Marking a watch item checked"
     def describe_delete_watch(self, p):           return f"No longer watching: {self._first_argument(p)}" if p.strip() else "Deleting a watch item"
-    def describe_load_procedure(self, p):         return f"Loading the {self._first_argument(p)} procedure" if p.strip() else "Loading a procedure"
+    def describe_load_procedure(self, p):         return self._describe_loading(p, "procedure")
     def describe_save_procedure(self, p):         return f"Saving the {self._first_argument(p)} procedure" if p.strip() else "Saving a procedure"
     def describe_delete_procedure(self, p):       return f"Deleting the {self._first_argument(p)} procedure" if p.strip() else "Deleting a procedure"
-    def describe_load_memo(self, p):              return f"Loading the {self._first_argument(p)} memo" if p.strip() else "Loading a memo"
+    def describe_load_memo(self, p):              return self._describe_loading(p, "memo")
     def describe_save_memo(self, p):              return f"Saving the {self._first_argument(p)} memo" if p.strip() else "Saving a memo"
     def describe_delete_memo(self, p):            return f"Deleting the {self._first_argument(p)} memo" if p.strip() else "Deleting a memo"
     def describe_false_positive(self, p):         return None  # noisy / dev-only — suppress
-    def describe_load_toolkit(self, p):
+    def describe_load_toolkit(self, p):           return self._describe_loading(p, "toolkit")
+
+    @staticmethod
+    def _describe_loading(p: str, noun: str) -> str:
+        """"Loading the a, b and c <noun>s" — every name a load command was given, not only the first."""
         names = [n.strip().strip("\"'`") for n in p.split(",") if n.strip()]
         if not names:
-            return "Loading a toolkit"
+            return f"Loading a {noun}"
         if len(names) == 1:
-            return f"Loading the {names[0]} toolkit"
-        return f"Loading the {', '.join(names[:-1])} and {names[-1]} toolkits"
+            return f"Loading the {names[0]} {noun}"
+        return f"Loading the {', '.join(names[:-1])} and {names[-1]} {noun}s"
+
     def describe_turn_on(self, p):                return f"Turning on {p.strip()}"
     def describe_turn_off(self, p):               return f"Turning off {p.strip()}"
     def describe_stop(self, p):                   return f"Stopping {p.strip()}"

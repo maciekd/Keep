@@ -107,6 +107,38 @@ class TestCommandProcessorOrphanHandoff:
         assert "google(label printer)" in note
         assert "background commands" not in note
 
+    def test_kill_after_a_cut_note_with_the_batch_in_flight_hands_over_the_results_too(self, registry, processor):
+        """Prod 2026-11-28: the cut note made a reply while the batch still ran, the kill handed
+        the note over as the whole outcome and the results that came later reached nobody."""
+        processor.last_dispatched_display = "browse_wait(60)"
+        processor.command_running_in_background = True
+        with patch.object(processor, "_log_command_reply"):
+            processor.add_note("The reply was cut at a repeated call.")
+            processor.kill()
+
+            pending = registry.drain_note()
+            assert "still running" in pending
+            assert "The reply was cut" not in pending
+
+            processor.set_command_reply("URL: https://shop.example/checkout")
+        outcome = registry.drain_note()
+        assert "The reply was cut" in outcome
+        assert "https://shop.example/checkout" in outcome
+
+    def test_an_error_appended_while_the_orphaned_batch_runs_does_not_end_the_handoff(self, registry, processor):
+        processor.last_dispatched_display = "browse_act(55)"
+        processor.command_running_in_background = True
+        processor.kill()
+        registry.drain_note()
+
+        with patch.object(processor, "_log_command_reply"):
+            processor.append_command_reply("Command turn_on(attic) failed.")
+            assert registry.drain_note() is None
+            processor.set_command_reply("checkout completed")
+        outcome = registry.drain_note()
+        assert "turn_on(attic) failed" in outcome
+        assert "checkout completed" in outcome
+
     def test_kill_with_unconsumed_reply_registers_completed(self, registry, processor):
         processor.last_dispatched_display = "browse_open(https://x)"
         processor.command_reply = "URL: https://x\nTitle: X"

@@ -489,7 +489,7 @@ class TestBackgroundLanes:
         echoes = []
         with patch("assistant.commands.Commands.notifier") as mock_notifier:
             mock_notifier.return_value.complete_command_notification.side_effect = \
-                lambda handle, detail: echoes.append((handle, detail))
+                lambda handle, detail, result=None: echoes.append((handle, detail, result))
             commands_instance._current_echo = "echo-1"
             commands_instance.background_command(first, None)
             commands_instance._current_echo = "echo-2"
@@ -497,8 +497,21 @@ class TestBackgroundLanes:
             second.release.set()
             first.release.set()
             assert commands_instance.wait_for_background(timeout=FAILURE_BOUND)
-        assert sorted(h for h, _ in echoes) == ["echo-1", "echo-2"]
-        assert all("done" in d for _, d in echoes)
+        assert sorted(h for h, _, _ in echoes) == ["echo-1", "echo-2"]
+        assert all("done" in d for _, d, _ in echoes)
+        # Each echo is completed with what its own function returned, whichever ended first.
+        assert {h: r for h, _, r in echoes} == {"echo-1": "first result", "echo-2": "second result"}
+
+    def test_a_command_that_raises_completes_its_echo_with_the_reason(self, commands_instance):
+        echoes = []
+        with patch("assistant.commands.Commands.notifier") as mock_notifier:
+            mock_notifier.return_value.complete_command_notification.side_effect = \
+                lambda handle, detail, result=None: echoes.append((detail, result))
+            commands_instance._current_echo = "echo-1"
+            commands_instance.background_command(Mock(side_effect=RuntimeError("the gate did not answer")), None)
+            assert commands_instance.wait_for_background(timeout=FAILURE_BOUND)
+        (detail, result), = echoes
+        assert detail.startswith("failed") and "the gate did not answer" in result
 
     def test_submit_after_publish_starts_a_new_batch_keeping_the_pending_reply(self, commands_instance):
         cp = commands_instance.command_processor
@@ -844,6 +857,39 @@ class TestCmdWebAccess:
         with patch.object(commands_instance, 'background_command') as mock_bg:
             commands_instance.cmd_google("best pizza")
             mock_bg.assert_called_once_with(commands_instance.web_access.search, "best pizza")
+
+    def test_google_news_without_a_period(self, commands_instance):
+        with patch.object(commands_instance, 'background_command') as mock_bg, \
+                patch.object(commands_instance.web_access, 'search_news') as search_news:
+            commands_instance.cmd_google_news("ferry strike")
+            fn, query = mock_bg.call_args.args
+            fn(query)
+            search_news.assert_called_once_with("ferry strike", "")
+
+    def test_google_news_period_is_a_trailing_period_word(self, commands_instance):
+        """Run as the processor runs it: the period reaches the search apart from the query."""
+        with patch.object(commands_instance, 'background_command') as mock_bg, \
+                patch.object(commands_instance.web_access, 'search_news') as search_news:
+            commands_instance.run("google_news", ["ferry strike", "Week"])
+            fn, query = mock_bg.call_args.args
+            fn(query)
+            search_news.assert_called_once_with("ferry strike", "week")
+
+    def test_google_news_joins_a_comma_split_query_back(self, commands_instance):
+        # An unquoted query with a comma arrives split; only a trailing period word is the period.
+        assert Commands._query_and_period(("pizza", "Uppsala")) == ("pizza, Uppsala", "")
+        assert Commands._query_and_period(("pizza", "Uppsala", "month")) == ("pizza, Uppsala", "month")
+        assert Commands._query_and_period(("week",)) == ("week", "")
+
+    def test_a_google_query_keeps_its_commas_and_a_trailing_period_word(self, commands_instance):
+        """`google` has one argument: a query that ends in "week" is not a news search."""
+        with patch.object(commands_instance, 'background_command') as mock_bg:
+            commands_instance.run("google", ["what is on in Uppsala, week"])
+            mock_bg.assert_called_once_with(commands_instance.web_access.search, "what is on in Uppsala, week")
+
+    def test_describe_google_news_names_the_query_without_the_period(self, commands_instance):
+        text = commands_instance.describe("google_news", ["ferry strike", "day"])
+        assert "news" in text and "ferry strike" in text and "day" not in text
 
     def test_browse_eval_dispatches_to_web_access(self, commands_instance):
         with patch.object(commands_instance, 'background_command') as mock_bg:
@@ -2698,6 +2744,35 @@ class TestLoadToolkitEcho:
     def test_without_a_name_the_echo_is_generic(self, commands_instance):
         assert commands_instance.describe("load_toolkit", []) == "Loading a toolkit"
         assert commands_instance.describe("load_toolkit", " , ") == "Loading a toolkit"
+
+    def test_a_procedure_or_memo_load_names_every_one_loaded(self, commands_instance):
+        """A load of two procedures was shown as the first one alone, while its result held both."""
+        echo = commands_instance.describe("load_procedure", ['"pool-reading"', '"online-purchases"'])
+        assert "pool-reading" in echo and "online-purchases" in echo
+        echo = commands_instance.describe("load_memo", ["trip", "wine"])
+        assert "trip" in echo and "wine" in echo
+
+    @pytest.mark.parametrize("command", ["load_procedure", "load_memo"])
+    def test_a_load_of_three_names_the_middle_ones_too(self, commands_instance, command):
+        """The wording has a first, a middle and a last slot: a name in the middle is not lost
+        to the "and", and no name is shown with the quotes the call was written with."""
+        echo = commands_instance.describe(command, ['"pool-reading"', "'boat-winter'", "`wine-cellar`"])
+        assert [echo.index(n) > 0 for n in ("pool-reading", "boat-winter", "wine-cellar")] == [True] * 3
+        assert not set("\"'`") & set(echo)
+
+    @pytest.mark.parametrize("command", ["load_procedure", "load_memo"])
+    def test_a_load_of_one_says_no_plural_and_an_empty_one_still_has_a_line(self, commands_instance, command):
+        noun = command.removeprefix("load_")
+        assert commands_instance.describe(command, ["pool-reading"]).endswith(noun)
+        assert commands_instance.describe(command, []) and commands_instance.describe(command, " , ")
+
+    @pytest.mark.xfail(strict=True, reason="describe_load_watch names the first item alone: a load_watch of "
+                                           "several items — its result holds every one — is shown as one")
+    def test_a_watch_load_names_every_item_loaded(self, commands_instance):
+        """`load_watch(name, ...)` takes several names like the other loads and hands every item
+        back, so its progress line owes the same as theirs."""
+        echo = commands_instance.describe("load_watch", ['"passport renewal"', '"boat insurance"'])
+        assert "passport renewal" in echo and "boat insurance" in echo
 
 
 class TestRestartServerNote:
