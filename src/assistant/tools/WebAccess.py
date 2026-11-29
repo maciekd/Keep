@@ -264,6 +264,9 @@ class WebAccess(Integration):
     _WAIT_DEFAULT_S = 30.0
     _WAIT_MAX_S = 60.0
     _WAIT_POLL_S = 1.0
+    # A page that left the address the wait started on and has stayed on the new one this many
+    # polls is handed back as moved: the pattern was a guess at what the next page would say.
+    _WAIT_MOVED_POLLS = 3
     _WAIT_PROBE_JS = ("(function(){ return {url: location.href, title: document.title || '', "
                       "text: document.body ? (document.body.innerText || '') : ''}; })()")
 
@@ -1041,12 +1044,25 @@ class WebAccess(Integration):
     # A Proxy, not a wrapper function: Function.prototype.toString of a proxied native
     # still reads `[native code]` and `.name` is still 'query', so the patch itself is
     # not the tell it replaces.
+    # The answer stays Chrome's own PermissionStatus with only `state` overridden: a page
+    # listens on it (Odoo's frontend calls addEventListener on the answer at startup, and
+    # on a plain object that threw before any of the shop's scripts ran — the 2026-11-29
+    # m.nu purchase, where no button of the shop worked).
     _STEALTH_JS = """
         navigator.permissions.query = new Proxy(navigator.permissions.query, {
-            apply: (target, thisArg, args) =>
-                args[0] && args[0].name === 'notifications'
-                    ? Promise.resolve({state: Notification.permission, onchange: null})
-                    : Reflect.apply(target, thisArg, args)
+            apply: (target, thisArg, args) => {
+                const answer = Reflect.apply(target, thisArg, args);
+                if (!(args[0] && args[0].name === 'notifications')) return answer;
+                return answer.then(status => {
+                    try {
+                        Object.defineProperty(status, 'state', {
+                            configurable: true, enumerable: true,
+                            get: () => Notification.permission === 'default' ? 'prompt' : Notification.permission,
+                        });
+                    } catch (e) {}
+                    return status;
+                });
+            }
         });
     """
 
@@ -1055,6 +1071,56 @@ class WebAccess(Integration):
             await tab.send(cdp.page.add_script_to_evaluate_on_new_document(source=self._STEALTH_JS))
         except Exception as e:
             trace(f"stealth script registration failed: {e}")
+        try:
+            await tab.send(cdp.page.add_script_to_evaluate_on_new_document(source=self._JS_ERROR_MONITOR_JS))
+        except Exception as e:
+            trace(f"JS error monitor registration failed: {e}")
+
+    # The page's uncaught exceptions and unhandled rejections, kept in the page for the next
+    # snapshot to report: a frontend that died at startup looks like a page whose buttons do
+    # nothing, and one console line says so. Recorded by listeners in the page rather than
+    # Runtime.exceptionThrown — enabling the Runtime domain is itself what bot checks detect.
+    # A cross-origin script without CORS headers reports only "Script error.".
+    _JS_ERROR_MAX = 3            # distinct errors a snapshot reports
+    _JS_ERROR_MAX_CHARS = 200
+    _JS_ERROR_MONITOR_JS = """
+(function() {
+    if (window.__jsErrors) return;
+    var errors = [];
+    Object.defineProperty(window, '__jsErrors', { value: errors, enumerable: false });
+    function keep(text) {
+        if (errors.length < 20) errors.push(String(text).slice(0, 400));
+    }
+    window.addEventListener('error', function(e) {
+        if (!e || e.target !== window && !e.message) return;
+        var where = e.filename ? ' (' + String(e.filename).split('/').pop().split('?')[0] + ':' + e.lineno + ')' : '';
+        keep((e.message || 'error') + where);
+    }, true);
+    window.addEventListener('unhandledrejection', function(e) {
+        var r = e && e.reason;
+        keep('Unhandled rejection: ' + (r && (r.stack ? String(r.stack).split('\\n')[0] : r.message) || r));
+    });
+})();
+"""
+    _JS_ERROR_DRAIN_JS = "(function(){ var e = window.__jsErrors; return e ? e.splice(0, e.length) : []; })()"
+
+    async def _async_take_js_errors(self) -> str:
+        """The `JS errors:` header line for what the page threw since the last snapshot ('' when
+        nothing): each distinct message once, the first few."""
+        try:
+            raw = await self._cdp_wait_for(self._evaluate(self._tab, self._JS_ERROR_DRAIN_JS),
+                                           self._PAGE_READY_EVAL_TIMEOUT)
+        except Exception as e:
+            trace(f"snapshot: reading the page's JS errors failed ({self._describe_error(e)})")
+            return ''
+        errors = list(dict.fromkeys(str(e).strip() for e in raw or [] if e)) if isinstance(raw, list) else []
+        if not errors:
+            fine("snapshot: the page threw no JS error since the last one")
+            return ''
+        info(f"snapshot: {len(errors)} uncaught JS error(s) on the page: {errors}")
+        shown = ' | '.join(f'"{e[:self._JS_ERROR_MAX_CHARS]}"' for e in errors[:self._JS_ERROR_MAX])
+        more = f' (+{len(errors) - self._JS_ERROR_MAX} more)' if len(errors) > self._JS_ERROR_MAX else ''
+        return f"{SnapshotFormat.JS_ERRORS_PREFIX}{shown}{more}\n"
 
     # Google and YouTube answer a browser that has stored no consent choice with a redirect
     # to consent.google.com — a page of its own, so a text fetch returns the wall in place
@@ -3346,14 +3412,23 @@ class WebAccess(Integration):
         } catch (e) {}
     }
 
-    function isInteractive(el, win) {
-        if (!el || el.disabled) return false;
-        if (el.getAttribute('aria-disabled') === 'true') return false;
+    function isDisabled(el) {
+        if (el.disabled) return true;
+        if (el.getAttribute('aria-disabled') === 'true') return true;
         const cls = (el.className && el.className.toString) ? el.className.toString().toLowerCase() : '';
-        if (/(^|[\s_-])(is-)?disabled([\s_-]|$)/.test(cls)) return false;
+        return /(^|[\s_-])(is-)?disabled([\s_-]|$)/.test(cls);
+    }
+
+    function isInteractive(el, win) {
+        return !!el && !isDisabled(el) && isShown(el, win);
+    }
+
+    function isShown(el, win) {
+        if (!el) return false;
         const style = win.getComputedStyle(el);
         if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) return false;
-        if (style.pointerEvents === 'none') return false;
+        // A disabled control is often styled pointer-events:none; it is still listed, as disabled.
+        if (style.pointerEvents === 'none' && !isDisabled(el)) return false;
         const rect = el.getBoundingClientRect();
         if (rect.width < 2 || rect.height < 2) return false;
         // Reject elements positioned entirely outside the document (e.g. Shopify's
@@ -3375,14 +3450,14 @@ class WebAccess(Integration):
         // <label> — Kustom's payment methods, most card pickers. The label is
         // what the user clicks, so it takes the index; the record still
         // describes the input (type, checked).
-        if (el.tagName.toLowerCase() !== 'input' || el.disabled) return null;
+        if (el.tagName.toLowerCase() !== 'input') return null;
         const type = (el.getAttribute('type') || '').toLowerCase();
         if (type !== 'radio' && type !== 'checkbox') return null;
         let host = el.closest('label');
         if (!host && el.id) {
             try { host = el.ownerDocument.querySelector('label[for="' + CSS.escape(el.id) + '"]'); } catch (e) {}
         }
-        return host && isInteractive(host, win) ? host : null;
+        return host && isShown(host, win) ? host : null;
     }
 
 /*IFRAME_HIDDEN_BY*/
@@ -3524,16 +3599,22 @@ class WebAccess(Integration):
         const records = [];
         for (const el of els) {
             let target = el;
-            if (!isInteractive(el, win)) {
+            if (!isShown(el, win)) {
                 target = hiddenChoiceHost(el, win);
                 if (!target) continue;
             }
+            // Listed, marked: a "Pay now" that waits for a choice must be seen to be waiting.
+            const disabled = isDisabled(el) || (target !== el && isDisabled(target));
+            if (disabled && handlerSet.has(el)) continue;
             const tag = el.tagName.toLowerCase();
             const role = el.getAttribute('role') || '';
             const type = (el.getAttribute('type') || '').toLowerCase();
             let lbl = label(el).slice(0, 120).replace(/\s+/g, ' ');
             if (tag === 'a' && !lbl) continue;
-            if (tag === 'a' && (el.getAttribute('href') || '').trim() === '#') continue;
+            // A bare href="#" is a placeholder link (a menu toggle, "to the top") — unless it is
+            // the page's button: Odoo's add-to-cart is <a role="button" class="btn" href="#">.
+            if (tag === 'a' && (el.getAttribute('href') || '').trim() === '#' && role !== 'button' &&
+                !/(^|[\s_-])(btn|button)([\s_-]|$)/i.test(el.getAttribute('class') || '')) continue;
 
             if (lbl.length <= 3 || /^\d+$/.test(lbl)) {
                 const ctx = ancestorContext(el, lbl);
@@ -3541,6 +3622,7 @@ class WebAccess(Integration):
             }
 
             const rec = { tag, type, role, label: lbl };
+            if (disabled) rec.disabled = true;
             if (sourceLabel) rec.source = sourceLabel;
             if (handlerSet.has(el)) {
                 // State usually lives in the class list on such widgets
@@ -3908,6 +3990,8 @@ class WebAccess(Integration):
 
         def line_for(i):
             line = self._format_snapshot_line(i, records[i], shown_hrefs)
+            if records[i].get('disabled'):
+                line += SnapshotFormat.DISABLED_MARK
             src = records[i].get('source')
             if src:
                 line += f'  [in {src}]'
@@ -3939,7 +4023,8 @@ class WebAccess(Integration):
                         if len(label) > self._SNAPSHOT_GROUP_LABEL_MAX:
                             label = label[:self._SNAPSHOT_GROUP_LABEL_MAX - 1] + '…'
                         kind = self._collapsed_item_kind(records[i])
-                        items.append(f'[{i}] {kind + " " if kind else ""}{label}')
+                        mark = SnapshotFormat.DISABLED_MARK if records[i].get('disabled') else ''
+                        items.append(f'[{i}] {kind + " " if kind else ""}{label}{mark}')
                     lines.append(f'{region}: {len(idxs)} items — ' + ', '.join(items))
         self._trace_href_savings(lines, shown_hrefs)
         return lines
@@ -4086,7 +4171,8 @@ class WebAccess(Integration):
 
         lines = self._render_snapshot_lines(records)
 
-        info(f"Snapshot: {len(records)} interactive elements at {url}")
+        info(f"Snapshot: {len(records)} interactive elements at {url}"
+             f" ({sum(1 for r in records if r.get('disabled'))} of them disabled)")
         if skipped_hidden:
             info(f"Snapshot: left out {len(skipped_hidden)} collapsed/hidden iframe target(s) "
                  f"whose contents the page does not show: {sorted(set(skipped_hidden))}")
@@ -4102,7 +4188,8 @@ class WebAccess(Integration):
                        f"{requested_url} (silent redirect?). The snapshot below shows the actual page.\n")
 
         return self._assemble_snapshot(self._consume_target_notes() + warning, url, title,
-                                       self._format_page_context(context), lines, hidden_frames)
+                                       self._format_page_context(context) + await self._async_take_js_errors(),
+                                       lines, hidden_frames)
 
     @staticmethod
     def _assemble_snapshot(notes: str, url: str, title: str, page_context: str, lines: list[str],
@@ -4269,6 +4356,8 @@ class WebAccess(Integration):
                         role: (el.getAttribute('role') || '').toLowerCase(),
                         contenteditable: el.getAttribute('contenteditable'),
                         checked: el.checked === undefined ? null : !!el.checked,
+                        disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true'
+                                     || (el.control && el.control.disabled)),
                         hint: ['name', 'id', 'autocomplete', 'placeholder', 'aria-label']
                             .map(a => el.getAttribute(a) || '').join(' '),
                     }};
@@ -4285,6 +4374,9 @@ class WebAccess(Integration):
         type_ = meta.get('type', '')
         role = meta.get('role', '')
         contenteditable = meta.get('contenteditable')
+        if meta.get('disabled'):
+            info(f"browse_act: [{idx}] is disabled on the page — not acted on")
+            return f"[{idx}] is disabled: the page does not accept it until something else on it is done"
         if value is not None:
             info(f"browse_act: fill [{idx}] = {self._fill_log_value(meta, value)}"
                  + (" + press Enter" if press_enter else ""))
@@ -5091,6 +5183,8 @@ class WebAccess(Integration):
         deadline = started + timeout_s
         polls = 0
         last_url = ''
+        start_url = None
+        same_url_polls = 0
         while True:
             # The handoff being waited for is often a popup closing or opening —
             # follow it so the probe reads the page the user would be looking at.
@@ -5107,6 +5201,9 @@ class WebAccess(Integration):
             polls += 1
             if isinstance(state, dict):
                 url = state.get('url') or ''
+                if start_url is None:
+                    start_url = url
+                same_url_polls = same_url_polls + 1 if url == last_url else 1
                 if url != last_url:
                     trace(f"browse_wait: page is at {url}")
                     last_url = url
@@ -5129,6 +5226,16 @@ class WebAccess(Integration):
                     snapshot = await self._async_take_snapshot()
                     return (self._take_dialog_notes()
                             + f"MATCHED {m.group(0)[:80]!r} after {elapsed:.1f}s.{already}\n\n" + snapshot)
+                if url != start_url and same_url_polls >= self._WAIT_MOVED_POLLS:
+                    elapsed = time.time() - started
+                    info(f"browse_wait: no match for /{pattern}/, but the page moved to {url} and stayed "
+                         f"there {same_url_polls} polls — returning after {elapsed:.1f}s")
+                    await self._async_wait_for_page_ready(tab)
+                    await self._async_wait_for_settle(tab)
+                    snapshot = await self._async_take_snapshot()
+                    return (self._take_dialog_notes()
+                            + f"MOVED: nothing matched {pattern!r}, but after {elapsed:.1f}s the page has left "
+                              f"{start_url} for the one below.\n\n" + snapshot)
             if time.time() >= deadline:
                 break
             await asyncio.sleep(self._WAIT_POLL_S)

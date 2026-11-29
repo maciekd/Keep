@@ -7,7 +7,8 @@ To buy or book, start with `browse_open`, not `open_url`.
 buttons, links). The snapshot starts with the page URL, title, a `Page:` line with the main heading(s), an
 `Alerts:` line with the page's status messages (form errors, "we sent you a code") when there are any, and a `Text:`
 line with the first ~500 characters of the visible main-content text — while a dialog is open, the dialog's text,
-marked `(dialog)`. A value shown on the page (an API key in a details panel, a confirmation number) is read from
+marked `(dialog)` — then a `JS errors:` line with what the page's scripts threw uncaught since the last snapshot.
+A value shown on the page (an API key in a details panel, a confirmation number) is read from
 there; reach for `browse_extract` only when the digest is cut short. Main-content elements come first;
 header/nav/footer/aside elements follow a `--- header/nav/footer (collapsed) ---` separator, and large menus are
 collapsed to one line per group (`nav: 14 items — [3] Bästsäljare, [4] Nyheter, …`) — every element keeps its index
@@ -67,7 +68,8 @@ session) — take a `browse_screenshot` and work in it with `browse_click_at`.
 `browse_wait(pattern: str, seconds: int = 30)` — wait for a handoff (BankID, OAuth login, 3-D Secure) to finish: polls the page's
 URL, title and visible text once a second, following popups that open or close, until the case-insensitive regex
 matches, then returns a snapshot prefixed `MATCHED …`. `seconds` defaults to 30, max 60; on expiry you get
-`TIMEOUT: …` plus the page as it is now — call again if the user is still signing. Example:
+`TIMEOUT: …` plus the page as it is now — call again if the user is still signing. A page that moves to another
+address and stays there without a match comes back early as `MOVED: …`. Example:
 `browse_wait("bekraftelse|Tack för din|callback", 60)`. Never sleep inside `browse_eval` for this — the eval
 itself times out after 10 s.
 

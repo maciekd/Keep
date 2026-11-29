@@ -203,3 +203,24 @@ class TestMatchOnTheFirstLook:
         head = result.split('\n\n')[0]
         assert head.startswith('MATCHED')
         assert 'already' not in head
+
+    def test_a_page_that_moved_on_and_stayed_is_handed_back_before_the_timeout(self):
+        wa = make_wa()
+        status = page(url='https://shop.example/payment/status', text='Din betalning har godkänts')
+        probes = [page()] + [status] * 10
+        result = wait(wa, "bekraftelse|Tack", probes=probes)
+        assert result.startswith('MOVED')
+        assert '[0] snapshot line' in result
+        assert len(probes) == 10 - WebAccess._WAIT_MOVED_POLLS
+
+    def test_a_page_still_redirecting_is_not_taken_for_moved(self):
+        wa = make_wa()
+        hops = [page(url=f'https://pay.example/hop/{n}') for n in range(8)]
+        result = wait(wa, "done", probes=[page()] + hops + [page(text='done')])
+        assert result.startswith('MATCHED')
+
+    def test_a_match_on_the_page_moved_to_is_a_match(self):
+        wa = make_wa()
+        thanks = page(url='https://shop.example/thanks', text='Tack Marcus!')
+        result = wait(wa, "Tack", probes=[page(), thanks, thanks, thanks])
+        assert result.startswith('MATCHED')
