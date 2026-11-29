@@ -411,7 +411,10 @@ class CommandProcessor:
         self._sync_replies.append(content)
         self._compose_reply()
         self._log_command_reply(content)
-        self._resolve_orphan_if_any()
+        if self.command_running_in_background:
+            trace("A batch is still running — its publish carries this part to a pending handoff.")
+        else:
+            self._resolve_orphan_if_any()
 
     def add_note(self, content: str):
         """A note about the round for the model, ahead of the results — the round circles
@@ -1149,13 +1152,19 @@ class CommandProcessor:
         in_flight = self.commands.background_outstanding()
         if in_flight > 1:
             desc = f"{in_flight} background commands (the last one dispatched: {desc})"
+        # The batch in flight is asked first: a reply can stand while it runs (the cut note, a
+        # denial), and handed off as completed it left the results that came later with nobody
+        # (2026-11-28). Under bg_lock, where the batch publishes and ends: it either sees the
+        # entry or had published before the check.
+        with self.commands.bg_lock:
+            if self.command_running_in_background:
+                info(f"Killed while {desc} is still running — its outcome will reach the next request.")
+                self._orphan_entry = orphan_registry().register_pending(desc)
+                return
         if self.command_reply is not None:
             info(f"Killed with an unconsumed command reply from {desc} — preserving it for the next request.")
             orphan_registry().register_completed(
                 desc, self._reply_as_text(self.command_reply), self.command_reply_contains_error)
-        elif self.command_running_in_background:
-            info(f"Killed while {desc} is still running — its outcome will reach the next request.")
-            self._orphan_entry = orphan_registry().register_pending(desc)
         else:
             trace("Killed with no background command in flight — nothing to hand off.")
 
