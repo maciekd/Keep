@@ -10,7 +10,9 @@ Every size is scaled from the artwork itself and sharpened at that size (`SHARPE
 
 - `res/keep_icon.png`, `res/keep.icns` — the Mac's (`common/Applet`): the cut on the standard
   824-of-1024 rounded square with its drop shadow. macOS frames an icon that is not that shape.
-- `--app-icon` — the app's: the cut as it is, a full square without alpha, which iOS masks itself.
+- `--app-icon` — the app's: the cut as it is, a full square without alpha, which iOS masks itself,
+  and beside it the Mac sizes of the same icon set (`AppIcon-mac-<size>.png`), which the app's
+  Mac Catalyst build shows instead.
 """
 import argparse
 import subprocess
@@ -27,6 +29,7 @@ CANVAS, BODY, RADIUS = 1024, 824, 185
 SHADOW_OFFSET, SHADOW_BLUR, SHADOW_ALPHA = 9, 14, 0.7
 SHARPEN = (1.0, 150, 0)   # radius in pixels of the size it is made at, percent, threshold
 ICNS_SIZES = (16, 32, 128, 256, 512)
+APP_MAC_SIZES = (16, 32, 64, 128, 256, 512, 1024)
 
 
 def cube_box(artwork: Image.Image) -> tuple[int, int, int, int]:
@@ -101,7 +104,9 @@ def main():
     print(f"wrote {RES / 'keep_icon.png'} and {RES / 'keep.icns'}")
     if args.app_icon:
         sharpened(square.resize((CANVAS, CANVAS), Image.LANCZOS)).save(args.app_icon, optimize=True)
-        print(f"wrote {args.app_icon}")
+        for size in APP_MAC_SIZES:
+            mac_icon(square, size).save(args.app_icon.with_name(f"AppIcon-mac-{size}.png"), optimize=True)
+        print(f"wrote {args.app_icon} and its {len(APP_MAC_SIZES)} Mac sizes")
 
 
 if __name__ == "__main__":
