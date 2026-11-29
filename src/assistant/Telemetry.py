@@ -282,16 +282,20 @@ class Telemetry:
                                       "procedures": procedures, "memos": memos, "memo_words": memo_words})
 
     def reactivation_nudge(self, step: int, kind: str, outcome: str, via: list[str], owner_channels: list[str],
-                           inactive_hours: float):
+                           inactive_hours: float, reason: Optional[str] = None):
         """A step of the reactivation schedule was spent (`assistant/Reactivation.py`): which one,
         whether the check wrote (*outcome*), the kinds of the destinations it wrote to — never
         their names — and the chats the owner could be reached in. No text: the message itself
-        is the proactive `assistant_turn` of the same moment, under the transcript's own rule."""
+        is the proactive `assistant_turn` of the same moment, under the transcript's own rule.
+        The one outcome that spends nothing is `unanswered`, with the *reason* the check that
+        carried the step ended without the model's answer."""
         if not self._on():
             return
-        self._enqueue("reactivation_nudge", {"step": step, "kind": kind, "outcome": outcome, "via": list(via),
-                                             "owner_channels": list(owner_channels),
-                                             "inactive_hours": round(inactive_hours, 1)})
+        properties = {"step": step, "kind": kind, "outcome": outcome, "via": list(via),
+                      "owner_channels": list(owner_channels), "inactive_hours": round(inactive_hours, 1)}
+        if reason:
+            properties["reason"] = reason
+        self._enqueue("reactivation_nudge", properties)
 
     def app_push(self, kind: str, outcome: str):
         """A notification for a phone's app left for the relay (`interfaces/app/Push.py`): the

@@ -139,7 +139,10 @@ the note and posts a watch item's reminder has written to the owner, which is wh
 for. A check that gave way to the user or failed before it posted leaves the step due, and so
 does one the model gave no answer to — a safety refusal comes back as an empty reply, which is
 not a NO, and counted as `declined` it would cost the day's message and blur the one number
-that says how often the model chooses silence. One that was cut short after it posted has spent
+that says how often the model chooses silence. Such a check is reported as `unanswered` with
+its reason (`refused`, `empty`, `gave_way`, `busy`, `failed`) and spends nothing: without the
+report a step that is refused every night is a schedule standing still with nothing to show for
+it. One that was cut short after it posted has spent
 it. A step found due before the owner spoke and recorded after is reported and not kept — the
 schedule it belonged to is gone.
 

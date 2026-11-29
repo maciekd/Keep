@@ -2484,7 +2484,56 @@ class TestTheCheckWritesToAQuietOwner:
             mgr.activity_check(nudge=step)
 
         assert self.reactivation.due().number == step.number
-        telemetry.reactivation_nudge.assert_not_called()
+        reported = telemetry.reactivation_nudge.call_args.kwargs
+        assert (reported["outcome"], reported["reason"]) == (self.reactivation.OUTCOME_UNANSWERED,
+                                                             self.reactivation.REASON_REFUSED)
+
+    def unanswered(self, **check) -> str:
+        """The reason reported for a check that left its step due."""
+        telemetry = Mock()
+        with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry):
+            _, step = self.check(**check)
+        assert self.reactivation.due().number == step.number
+        reported = telemetry.reactivation_nudge.call_args.kwargs
+        assert reported["outcome"] == self.reactivation.OUTCOME_UNANSWERED
+        return reported["reason"]
+
+    def test_an_empty_reply_is_reported_as_one_and_not_as_a_refusal(self):
+        assert self.unanswered(reply="", executed=[]) == self.reactivation.REASON_EMPTY
+
+    def test_a_check_that_gave_way_to_the_user_is_reported_as_that(self):
+        assert self.unanswered(reply="NO", executed=[], user_active=True) == self.reactivation.REASON_GAVE_WAY
+
+    def test_a_check_that_raised_is_reported_as_failed(self):
+        mgr, _ = make_manager()
+        telemetry = Mock()
+        step = self.reactivation.due()
+
+        with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry), \
+                patch.object(mgr, 'is_user_interaction_active', return_value=False), \
+                patch.object(mgr, '_activity_check_inner', side_effect=ConnectionError("no route")), \
+                pytest.raises(ConnectionError):
+            mgr.activity_check(nudge=step)
+
+        assert telemetry.reactivation_nudge.call_args.kwargs["reason"] == self.reactivation.REASON_FAILED
+        assert self.reactivation.due().number == step.number
+
+    def test_a_refusal_of_one_check_is_not_the_reason_of_the_next(self):
+        mgr, mock_llm = make_manager(prompt_manager=make_mock_prompt_manager())
+        mock_llm.handles_thinking_internally.return_value = True
+        mock_llm.think_with_messages.side_effect = LLMRefusalError("refused")
+        mock_llm.refusal_fallback.return_value = None
+        telemetry = Mock()
+        step = self.reactivation.due()
+
+        with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry):
+            mgr.activity_check(nudge=step)
+            with patch.object(mgr, '_activity_check_inner', return_value=""), \
+                    patch.object(mgr, 'is_user_interaction_active', return_value=False):
+                mgr.activity_check(nudge=step)
+
+        assert [c.kwargs["reason"] for c in telemetry.reactivation_nudge.call_args_list] == [
+            self.reactivation.REASON_REFUSED, self.reactivation.REASON_EMPTY]
 
     def test_a_refusal_after_the_check_posted_does_not_take_the_message_back(self):
         _, step = self.check("", ["post_message(owner, The photo index is done)"])

@@ -196,6 +196,8 @@ class AutonomousActionManager:
     _check_opening: Optional[str] = None
     # The command processor of the running check, for what a reactivation step leaves behind (`_close_nudge`)
     _check_processor = None
+    # Whether the running check's model refused it (`_think`): why a reactivation step got no answer
+    _check_refused = False
 
     @classmethod
     def get_instance(cls, prompt_manager: PromptManager = None, test_mode: bool = False) -> 'AutonomousActionManager':
@@ -327,6 +329,7 @@ class AutonomousActionManager:
             fallback = llm.refusal_fallback()
             if fallback is None:
                 info(f"{llm.name()} refused the autonomous check (safety filter) and has no fallback — skipping.")
+                self._check_refused = True
                 return ""
             info(f"{llm.name()} refused the autonomous check (safety filter) — falling back to {fallback.name()}.")
             fallback.initialize()
@@ -335,6 +338,7 @@ class AutonomousActionManager:
                                                     follow_up=follow_up)
             except LLMRefusalError:
                 info(f"{fallback.name()} refused the autonomous check too — skipping.")
+                self._check_refused = True
                 return ""
 
     def notify_user_interaction_started(self):
@@ -527,44 +531,51 @@ class AutonomousActionManager:
                   f"(a check takes up to a few minutes on a local model) still held the lock "
                   f"after {ACTIVITY_CHECK_LOCK_TIMEOUT_SECONDS} s — several wake-ups scheduled "
                   f"for the same minute queue up like this")
+            if nudge is not None:
+                Reactivation.unanswered(nudge, Reactivation.REASON_BUSY)
             return ""
         quiet = SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS if wakeup else USER_INTERACTION_QUIET_PERIOD_SECONDS
         answered = False
+        unanswered = Reactivation.REASON_FAILED     # what stands when the check raises
+        self._check_refused = False
         try:
             # The caller asked before the wait for the lock, which can be a whole check long.
             if self.is_user_interaction_active(quiet):
                 info(f"This {kind} gives way before it starts: a user request is in flight or recent "
                      f"({time.time() - started:.0f} s after it was fired) — it runs once the user is quiet")
+                unanswered = Reactivation.REASON_GAVE_WAY
             else:
                 result = self._activity_check_inner(prompt, wakeup, due, started, nudge=nudge)
                 # An empty reply is a model that refused the check (`_think`) or said nothing,
                 # not its NO.
                 answered = bool(result and result.strip())
+                unanswered = Reactivation.REASON_REFUSED if self._check_refused else Reactivation.REASON_EMPTY
                 return result
         except _UserTookOver as e:
+            unanswered = Reactivation.REASON_GAVE_WAY
             info(f"This {kind} gives way to the user {e} — it runs again, from a fresh history, "
                  f"once the user is quiet")
         finally:
-            self._close_nudge(nudge, answered)
+            self._close_nudge(nudge, answered, unanswered)
             self._check_opening = None
             self.activity_check_lock.release()
         self._retry_when_quiet(prompt, wakeup, due, quiet)
         return ""
 
-    def _close_nudge(self, nudge: Reactivation.Step | None, answered: bool):
+    def _close_nudge(self, nudge: Reactivation.Step | None, answered: bool,
+                     unanswered: str = Reactivation.REASON_FAILED):
         """What the check's reactivation step leaves behind: spent when the model answered
         (sent, or declined with a NO) or the check was cut short after it had posted; still
         due when it gave way, failed or got no answer from the model — a refusal is not a NO,
         and the next periodic check asks again. Never raises — the check's lock is released
-        after it."""
+        after it. *unanswered* is why there was no answer, for the report of a step left due."""
         processor, self._check_processor = self._check_processor, None
         if nudge is None:
             return
         try:
             executed = list(processor.executed_commands) if processor is not None else []
             if not answered and not Reactivation.posted_kinds(executed):
-                info(f"Reactivation: the check ended without an answer of the model's and wrote nothing — "
-                     f"step {nudge.number} stays due")
+                Reactivation.unanswered(nudge, unanswered)
                 return
             Reactivation.record(nudge, executed)
         except Exception as e:

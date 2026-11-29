@@ -33,7 +33,8 @@ is the day's contact with the owner, and the step is spent as covered. A message
 owner's last turn covers nothing: the owner has answered since, and the silence began after it.
 A step's own message covers nothing either: the schedule's next step is the one after it.
 
-Telemetry: `reactivation_nudge` for every step spent (covered ones too), `reactivation_return` for the owner's
+Telemetry: `reactivation_nudge` for every step spent (covered ones too) and, as `unanswered`
+with its reason, for every check that left one due; `reactivation_return` for the owner's
 first turn after a silence of `RETURN_AFTER_SECONDS` or more — with no message sent meanwhile
 too, which is the base rate the returns after a message are read against.
 `docs/plans/REACTIVATION_PLAN.md` has the reasoning."""
@@ -75,6 +76,13 @@ KIND_FORTNIGHTLY = "fortnightly"
 OUTCOME_SENT = "sent"
 OUTCOME_DECLINED = "declined"
 OUTCOME_COVERED = "covered"     # never asked of the model: the assistant had written already
+OUTCOME_UNANSWERED = "unanswered"   # the check ended without the model's answer: the step stays due
+# Why a check that carried a step ended without an answer.
+REASON_REFUSED = "refused"      # the model's safety filter, and its fallback's when it has one
+REASON_EMPTY = "empty"          # a reply with nothing in it
+REASON_GAVE_WAY = "gave_way"    # somebody spoke to the assistant
+REASON_BUSY = "busy"            # the checks ahead of it held the lock
+REASON_FAILED = "failed"        # the check raised
 UNKNOWN_DESTINATION = "unknown"
 
 NOTE = """
@@ -341,6 +349,17 @@ def record(step: Step, executed_commands: list[str], now: Optional[float] = None
          + (f" to {', '.join(via)}" if via else " — the check posted nothing")
          + ("" if current else "; the owner spoke meanwhile, the schedule has started over"))
     return outcome
+
+
+def unanswered(step: Step, reason: str) -> None:
+    """The check that carried *step* ended without the model's answer and wrote nothing: the
+    step stays due and the next periodic check asks again. Reported, since a step that is
+    never answered is otherwise a schedule that stands still with nothing to show for it."""
+    info(f"Reactivation: the check ended without an answer of the model's ({reason}) and wrote nothing — "
+         f"step {step.number} stays due")
+    Telemetry.get_instance().reactivation_nudge(
+        step=step.number, kind=step.kind, outcome=OUTCOME_UNANSWERED, via=[],
+        owner_channels=[name for name, _ in _channels()], inactive_hours=step.quiet_seconds / 3600, reason=reason)
 
 
 def _spend(step: Step, outcome: str, via: list[str], now: float) -> bool:
