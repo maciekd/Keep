@@ -2743,6 +2743,7 @@ class TestLoadToolkitEcho:
 
     def test_without_a_name_the_echo_is_generic(self, commands_instance):
         assert commands_instance.describe("load_toolkit", []) == "Loading a toolkit"
+        assert commands_instance.describe("load_toolkit", " , ") == "Loading a toolkit"
 
     def test_a_procedure_or_memo_load_names_every_one_loaded(self, commands_instance):
         """A load of two procedures was shown as the first one alone, while its result held both."""
@@ -2750,7 +2751,28 @@ class TestLoadToolkitEcho:
         assert "pool-reading" in echo and "online-purchases" in echo
         echo = commands_instance.describe("load_memo", ["trip", "wine"])
         assert "trip" in echo and "wine" in echo
-        assert commands_instance.describe("load_toolkit", " , ") == "Loading a toolkit"
+
+    @pytest.mark.parametrize("command", ["load_procedure", "load_memo"])
+    def test_a_load_of_three_names_the_middle_ones_too(self, commands_instance, command):
+        """The wording has a first, a middle and a last slot: a name in the middle is not lost
+        to the "and", and no name is shown with the quotes the call was written with."""
+        echo = commands_instance.describe(command, ['"pool-reading"', "'boat-winter'", "`wine-cellar`"])
+        assert [echo.index(n) > 0 for n in ("pool-reading", "boat-winter", "wine-cellar")] == [True] * 3
+        assert not set("\"'`") & set(echo)
+
+    @pytest.mark.parametrize("command", ["load_procedure", "load_memo"])
+    def test_a_load_of_one_says_no_plural_and_an_empty_one_still_has_a_line(self, commands_instance, command):
+        noun = command.removeprefix("load_")
+        assert commands_instance.describe(command, ["pool-reading"]).endswith(noun)
+        assert commands_instance.describe(command, []) and commands_instance.describe(command, " , ")
+
+    @pytest.mark.xfail(strict=True, reason="describe_load_watch names the first item alone: a load_watch of "
+                                           "several items — its result holds every one — is shown as one")
+    def test_a_watch_load_names_every_item_loaded(self, commands_instance):
+        """`load_watch(name, ...)` takes several names like the other loads and hands every item
+        back, so its progress line owes the same as theirs."""
+        echo = commands_instance.describe("load_watch", ['"passport renewal"', '"boat insurance"'])
+        assert "passport renewal" in echo and "boat insurance" in echo
 
 
 class TestRestartServerNote:
