@@ -113,12 +113,11 @@ on, the better voice speaks.
 ### The voice
 
 Without a reference the model picks another voice at every call, so a reference is always
-passed, and nothing is shipped for it:
+passed:
 
-- default: the first load reads a fixed neutral text (`VOICE_TEXT`, about 12 s) without a
-  reference, saves the clip and its transcript as `cache/fish_local/voice.wav` / `voice.txt`,
-  and speaks in that voice from then on — one voice per install. Deleting the clip and
-  `restart_integration` makes another;
+- default: the clip Keep ships, `res/fish_local/voice.wav`, with what is said in it in
+  `voice.txt` beside it — the same voice on every install. (Until 2026-11-30 an install made a
+  voice of its own at the first load, in `cache/fish_local/`; those files are no longer read);
 - `tts.fish_local.voice` / `voice_text`: the user's own clip and what is said in it.
 
 `voice_id()` carries the clip's time of writing, so the phrase cache never answers in a

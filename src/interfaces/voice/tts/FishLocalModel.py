@@ -12,7 +12,7 @@ import numpy as np
 
 from assistant.integration.Integration import HealthWarning
 from common import Platform
-from common.Paths import CACHE_DIR
+from common.Paths import RES_DIR
 from common.logging import error, info, trace
 
 GB = 10 ** 9
@@ -39,11 +39,9 @@ DEFAULT_QUANT = "4bit"
 DISK_MARGIN_GB = 8
 # Outside the checkout, so a reinstall of Keep does not fetch the model again.
 MODELS_DIR = Path.home() / ".cache" / "keep" / "fish_local"
-VOICE_DIR = CACHE_DIR / "fish_local"
-# What the install's own voice is made from when the config names no reference clip: read once
-# without a reference, and that clip is the reference from then on.
-VOICE_TEXT = ("Good afternoon. I keep an eye on the house, the calendar and the weather, and I tell you "
-              "what matters when it matters. Ask me anything, at any time, and I will do my best to help.")
+# The voice every install speaks in while the config names no reference clip: the clip, and what is said in it.
+VOICE = RES_DIR / "fish_local" / "voice.wav"
+VOICE_TEXT = RES_DIR / "fish_local" / "voice.txt"
 WARMUP_TEXT = "Ready when you are."
 # The first streamed piece, shorter than the rest for a fast first sound. With 4 frames
 # playback ran dry once (245 ms) while the local LLM generated beside it; 8 did not.
@@ -77,16 +75,11 @@ def _mlx_load(path: Path):
     return load_model(path)
 
 
-def _write_wav(path: Path, audio: np.ndarray, sample_rate: int) -> None:
-    import soundfile
-    soundfile.write(str(path), audio, sample_rate)
-
-
 class FishLocalModel:
     """One loaded Drama 3 and the thread everything of it runs on.
 
     `ensure(settings)` hands out the process's one run, starting it when there is none for those
-    settings: the thread fetches the build if it is not here, loads it, makes or reads the
+    settings: the thread fetches the build if it is not here, loads it, reads the
     reference voice, and then speaks one text at a time for whoever calls `speak` — so two
     dialogs take turns, and every MLX call of the model is made from one thread.
 
@@ -307,21 +300,12 @@ class FishLocalModel:
         return min(100, on_disk(model_dir(self.settings.quant)) * 100 // self.build.size)
 
     def _reference(self) -> tuple[str, str]:
-        """(clip, what is said in it): the configured one, else this install's own — made here
-        the first time, by reading VOICE_TEXT without a reference, and the same from then on."""
+        """(clip, what is said in it): the configured one, else the one Keep ships."""
         if self.settings.voice:
+            trace(f"Fish Local: the configured voice is {self.settings.voice}")
             return str(Path(self.settings.voice).expanduser()), self.settings.voice_text
-        clip, transcript = own_voice()
-        if clip.is_file() and transcript.is_file():
-            trace(f"Fish Local: this install's own voice is {clip}")
-            return str(clip), transcript.read_text().strip()
-        info(f"Fish Local: no reference voice yet — making this install's own at {clip}")
-        audio = np.concatenate([np.asarray(result.audio, dtype=np.float32).reshape(-1)
-                                for result in self._model.generate(VOICE_TEXT)])
-        clip.parent.mkdir(parents=True, exist_ok=True)
-        _write_wav(clip, audio, self.sample_rate)
-        transcript.write_text(VOICE_TEXT)
-        return str(clip), VOICE_TEXT
+        trace(f"Fish Local: no voice configured, speaking in the shipped one ({VOICE})")
+        return str(VOICE), VOICE_TEXT.read_text().strip()
 
     def _generate(self, text: str):
         return self._model.generate(text, ref_audio=self._voice[0], ref_text=self._voice[1],
@@ -401,10 +385,6 @@ def downloaded(quant: str) -> bool:
         return marker(quant).read_text().strip() == BUILDS[quant].revision
     except OSError:
         return False
-
-
-def own_voice() -> tuple[Path, Path]:
-    return VOICE_DIR / "voice.wav", VOICE_DIR / "voice.txt"
 
 
 def drop_partials(target: Path) -> None:

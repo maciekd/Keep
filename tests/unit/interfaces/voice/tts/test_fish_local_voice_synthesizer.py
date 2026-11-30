@@ -232,10 +232,10 @@ class TestSynthesis:
         assert fish_home.model.spoken() == ["Good night."]
         assert b"\x01\x00" * 240 not in audio
 
-    def test_a_voice_made_anew_gets_phrase_recordings_of_its_own(self, speaking):
-        """The phrase cache is keyed by `voice_id`: a re-rolled voice must not answer in the old one's recordings."""
+    def test_a_replaced_voice_gets_phrase_recordings_of_its_own(self, speaking):
+        """The phrase cache is keyed by `voice_id`: a new clip must not answer in the old one's recordings."""
         import os
         before = FishLocalVoiceSynthesizer.voice_id()
-        clip = fish.own_voice()[0]
+        clip = fish.VOICE
         os.utime(clip, (clip.stat().st_atime, clip.stat().st_mtime + 60))
         assert FishLocalVoiceSynthesizer.voice_id() != before

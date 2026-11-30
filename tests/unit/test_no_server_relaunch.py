@@ -310,11 +310,10 @@ def test_the_fish_local_model_is_neither_fetched_nor_loaded(tmp_path, call, what
 @pytest.mark.unit
 def test_an_unstubbed_fish_local_run_fails_without_touching_this_mac(tmp_path, monkeypatch):
     """What a test that forgot its fakes gets: a failed run with the refusal as its reason,
-    and folders that are not this Mac's model cache or the install's voice."""
+    and a folder that is not this Mac's model cache."""
     from pathlib import Path
     from interfaces.voice.tts import FishLocalModel as fish
     assert Path.home() / ".cache" not in fish.MODELS_DIR.parents
-    assert fish.VOICE_DIR != fish.CACHE_DIR / "fish_local"
     monkeypatch.setattr(fish, "MODELS_DIR", tmp_path)
     run = fish.FishLocalModel(fish.Settings())
     with pytest.raises(RuntimeError, match="Hugging Face"):

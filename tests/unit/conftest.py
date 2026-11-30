@@ -221,7 +221,7 @@ _accessibility_module._frameworks = _no_real_accessibility
 
 # Fish Local TTS fetches 24 GB from Hugging Face and loads them into the Mac's memory. Both go
 # through one function each, refused here; the tests put a fake hub and a fake model in their
-# place, and the folders the model and the install's own voice live in point away from this Mac.
+# place, and the folder the model lives in points away from this Mac.
 import interfaces.voice.tts.FishLocalModel as _fish_local_module
 
 
@@ -236,7 +236,6 @@ def _no_real_fish_load(path):
 _fish_local_module._hub_download = _no_real_fish_download
 _fish_local_module._mlx_load = _no_real_fish_load
 _fish_local_module.MODELS_DIR = _NO_SUCH_MAC / "fish_local" / "models"
-_fish_local_module.VOICE_DIR = _NO_SUCH_MAC / "fish_local" / "voice"
 
 # The speech interface starts with every server, and voice id with it: torch and SpeechBrain load
 # over the household's enrolled voices. That goes through one door, refused here, and the folder

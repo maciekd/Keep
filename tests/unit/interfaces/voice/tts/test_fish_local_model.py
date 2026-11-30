@@ -9,7 +9,7 @@ from assistant.integration.Integration import HealthWarning
 from common import Platform
 from interfaces.voice.tts import FishLocalModel as fish
 from interfaces.voice.tts.FishLocalModel import FishLocalModel, Settings
-from tests.unit.interfaces.voice.tts.fish_fakes import SMALL, FakeModel, fish_home  # noqa: F401
+from tests.unit.interfaces.voice.tts.fish_fakes import SHIPPED_TEXT, SMALL, FakeModel, fish_home  # noqa: F401
 from tests.unit.waiting import FAILURE_BOUND, wait_until
 
 pytestmark = pytest.mark.unit
@@ -219,31 +219,28 @@ class TestStoppedWhileFetching:
         assert list(run.speak("The door is locked.", lambda: False)) == []
 
 
-class TestOwnVoice:
-    def test_the_first_start_makes_a_voice_without_a_reference_and_speaks_in_it_from_then_on(self, fish_home):
+class TestVoice:
+    def test_without_a_configured_clip_every_text_is_spoken_in_the_shipped_voice(self, fish_home):
         run = _ready()
-        clip, transcript = fish.own_voice()
-        made = fish_home.model.calls[0]
-        assert made.text == fish.VOICE_TEXT and made.ref_audio is None
-        assert clip.is_file() and transcript.read_text() == fish.VOICE_TEXT
         _drain(run, "The car is charged.")
-        assert all((c.ref_audio, c.ref_text) == (str(clip), fish.VOICE_TEXT) for c in fish_home.model.calls[1:])
+        assert {(c.ref_audio, c.ref_text) for c in fish_home.model.calls} == {(str(fish.VOICE), SHIPPED_TEXT)}
 
-    def test_the_next_start_reads_the_same_voice_instead_of_making_another(self, fish_home):
-        _ready()
-        made = fish.own_voice()[0].read_bytes()
-        fish_home.model = FakeModel()
-        _ready()
-        assert fish.VOICE_TEXT not in [c.text for c in fish_home.model.calls]
-        assert fish.own_voice()[0].read_bytes() == made
+    def test_the_repository_ships_a_clip_with_what_is_said_in_it(self):
+        """What an install without `tts.fish_local.voice` speaks in: a contract with the files under res/."""
+        import wave
+        from common.Paths import RES_DIR
+        clip, text = RES_DIR / "fish_local" / "voice.wav", RES_DIR / "fish_local" / "voice.txt"
+        assert (fish.VOICE, fish.VOICE_TEXT) == (clip, text)
+        with wave.open(str(clip)) as audio:
+            assert 5 < audio.getnframes() / audio.getframerate() < 30
+        assert len(text.read_text().split()) > 10
 
-    def test_a_configured_clip_is_the_voice_and_no_other_is_made(self, fish_home):
+    def test_a_configured_clip_is_the_voice(self, fish_home):
         clip = fish_home.tmp / "charlotte.wav"
         clip.write_bytes(b"RIFF")
         run = _ready(Settings(voice=str(clip), voice_text="Good evening."))
         _drain(run, "Dinner is at seven.")
         assert {(c.ref_audio, c.ref_text) for c in fish_home.model.calls} == {(str(clip), "Good evening.")}
-        assert not fish.own_voice()[0].exists()
 
 
 class TestSpeaking:

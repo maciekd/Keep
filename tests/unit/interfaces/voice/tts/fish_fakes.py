@@ -8,6 +8,7 @@ from common import Platform
 from interfaces.voice.tts import FishLocalModel as fish
 
 SMALL = 1000   # bytes of a build in these tests
+SHIPPED_TEXT = "Good evening. The gate is closed."   # what the fixture's shipped clip says
 
 
 class FakeModel:
@@ -34,8 +35,8 @@ class FakeModel:
         return results()
 
     def spoken(self):
-        """The texts asked for besides the voice clip and the warm-up."""
-        return [c.text for c in self.calls if c.text not in (fish.VOICE_TEXT, fish.WARMUP_TEXT)]
+        """The texts asked for besides the warm-up."""
+        return [c.text for c in self.calls if c.text != fish.WARMUP_TEXT]
 
 
 @pytest.fixture
@@ -44,7 +45,12 @@ def fish_home(tmp_path, monkeypatch):
     `home.model`, `home.hub` (the builds fetched), `home.fill(quant, n)` puts n bytes of a build
     on disk, `home.have(quant)` a complete one."""
     monkeypatch.setattr(fish, "MODELS_DIR", tmp_path / "models")
-    monkeypatch.setattr(fish, "VOICE_DIR", tmp_path / "voice")
+    voice = tmp_path / "voice"
+    voice.mkdir()
+    (voice / "voice.wav").write_bytes(b"RIFF")
+    (voice / "voice.txt").write_text(SHIPPED_TEXT + "\n")
+    monkeypatch.setattr(fish, "VOICE", voice / "voice.wav")
+    monkeypatch.setattr(fish, "VOICE_TEXT", voice / "voice.txt")
     monkeypatch.setattr(fish, "BUILDS", {quant: fish.Build(build.repo, build.revision, SMALL, build.min_memory_gb)
                                          for quant, build in fish.BUILDS.items()})
     monkeypatch.setattr(Platform, "is_apple_silicon", lambda: True)

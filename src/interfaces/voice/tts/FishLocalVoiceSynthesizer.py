@@ -141,7 +141,7 @@ class FishLocalVoiceSynthesizer(VoiceSynthesizer, Integration):
     def voice_id() -> str:
         """The reference clip and when it was made, so the phrase cache follows a new voice."""
         voice = FishLocalVoiceSynthesizer.settings().voice
-        clip = Path(voice).expanduser() if voice else fish.own_voice()[0]
+        clip = Path(voice).expanduser() if voice else fish.VOICE
         try:
             return f"{clip.stem}-{int(clip.stat().st_mtime)}"
         except OSError:

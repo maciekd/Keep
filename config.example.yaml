@@ -741,8 +741,8 @@ tts:
   # Community License, which is yours to meet (commercial use is free under USD 500,000 of annual revenue).
   # fish_local:
   #   quant: 4bit    # 3bit | 4bit | 8bit: a 20 / 24 / 42 GB download, for a Mac with 32 / 48 / 64 GB of memory
-  #   # Without a voice the first start makes one of this install's own (cache/fish_local/voice.wav; delete it
-  #   # and restart_integration for another). Or a clip of about 15 s to speak in the voice of:
+  #   # Without a voice it speaks in the one Keep ships (res/fish_local/voice.wav). Or a clip of about 15 s
+  #   # to speak in the voice of:
   #   voice: ~/voices/mine.wav
   #   voice_text: "What is said in the clip."
   supertonic:
