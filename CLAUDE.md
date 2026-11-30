@@ -142,7 +142,7 @@ context makes it less intelligent, not more.
 
   A broken folder costs only itself: a file discovery cannot read or import is logged and left out (for the folders of this repository the unit suite fails instead). Core reaches a folder through a contract or discovery, not by name — `tests/unit/test_integration_folders.py` holds the allowlists of the by-name imports that are left (core → folder, folder → folder, the launcher); shrink them, never grow them.
 
-  **Adding an integration**: a folder with `__init__.py`; `<Name>Integration.py` whose class docstring has three paragraphs — what it is in a few words (the atlas description and the "Description" column of the console's Catalog tab), what it does for the user in one to three sentences (shown with the integration selected there), then the notes for whoever reads the code, which no UI shows — and whose constant `name` is what `enabled_integrations` lists; whichever of the pieces above it needs; a `GROUPS` blurb in `docs/atlas/descriptions.py`; tests in `tests/unit/integrations/<folder>/`. A folder that keeps a signed-in session in the tree lists its files in `wipe_targets()` and ends the session on the account in `log_out()` (`//wipe` gathers both by discovery); one with a login command of its own names it in `login_hint`. What is part of the prompt has a pinned order — give a new toolkit its place in `Toolkits.INDEX_ORDER` and a new section its place in `PromptManager.SECTION_ORDER`.
+  **Adding an integration**: a folder with `__init__.py`; `<Name>Integration.py` whose class docstring has three paragraphs — what it is in a few words (the atlas description and the "Description" column of the console's Catalog tab), what it does for the user in one to three sentences (shown with the integration selected there; the two are its card on the integrations page too), then the notes for whoever reads the code, which no UI shows — and whose constant `name` is what `enabled_integrations` lists; whichever of the pieces above it needs; a `GROUPS` blurb in `docs/atlas/descriptions.py`; tests in `tests/unit/integrations/<folder>/`. A folder that keeps a signed-in session in the tree lists its files in `wipe_targets()` and ends the session on the account in `log_out()` (`//wipe` gathers both by discovery); one with a login command of its own names it in `login_hint`. What is part of the prompt has a pinned order — give a new toolkit its place in `Toolkits.INDEX_ORDER` and a new section its place in `PromptManager.SECTION_ORDER`.
 - `src/interfaces/` — one package per way of reaching the assistant, each an `Interface` (`enabled(config)`, `start(assistant, app)`, `start_async()`, `stop()`); a disabled interface's module is never imported
   - `http/` — HttpInterface (Quart app, `/stream`, `/health`, hypercorn, signals), `routes.py`, `WireFormat.py`
   - `voice/` — two interfaces. `SpeechInterface` (name `speech`, no switch, on every server) is the spoken side of a request, which the Keep app's voice runs on: TTS (`tts/`; a request speaks through the first enabled and configured engine and is answered as text while there is none), the reply's timing (`VoiceTurnGate.py`), the transcription vote and the routes (`microphones/routes.py`, `speech_analysis/`), the iOS overlay (`ios/`) and voice id (`speaker_id/VoiceId.py`: `voice_id.enabled`, on by default, with the nightly discovery under `voice_id.discovery`). It opens no audio device, and its models load when first needed — spaCy with the first spoken request, torch and SpeechBrain once `voice_id/` holds a voice to recognise or a discovery run has clips to embed. `VoiceInterface` (name `voice`, `interfaces.voice.enabled`, off by default, a Mac's) is the server's own microphones and speakers — the local outposts, `server_audio/`, the Outpost TCP server, the room as a `post_message` destination — started after speech and handed to it (`attach_server_audio`); nothing outside it imports a library that opens an audio device
@@ -243,10 +243,28 @@ overrides for missing or overlong docstrings, and the "Follow a request" tour; *
 create a package, and update `TOUR` when a module it names moves**. `tests/unit/test_architecture_atlas.py` fails on
 either omission.
 
+## Pages site
+
+`docs/site.py` is the site of keep-ai.dev: `PAGES` lists its pages, each a folder of `docs/` whose `build.py` writes
+it. `python3 docs/site.py` previews it locally — builds, serves on localhost, opens the browser, and builds again and
+reloads the tab when the source, a builder or a template changes; `--out DIR` is the build alone, which the Pages
+workflow runs. The preview also renders the repository's Markdown as GitHub lays it out, under `/repo/` (the readme at
+`/repo/`, any other document at its path): only what a push would publish is served there — `git ls-files`, tracked or
+new and not ignored — since the checkout holds an install's config, memory and logs too. A new page is a folder with a `build.py` taking `--out` and its entry in `PAGES`.
+
+## Integrations page
+
+`docs/integrations/build.py` builds https://keep-ai.dev/integrations/, the list the readme's Integrations section links
+to instead of naming them (published with the atlas on every push to master). Nothing in it is written by hand: an
+integration is a class descending from `Integration`, the card is its constant `name` and the first two paragraphs of
+its docstring — what the console's Catalog tab shows — read from the source without importing it, since CI builds the
+page without the venv. `tests/unit/test_integrations_page.py` holds the reading to what the classes say of themselves
+and fails for an integration without a constant name or a description.
+
 ## Public repository
 
 The repository is public: every commit, branch, tag, issue and PR body is public the moment it reaches GitHub — not
-only the tree. The Pages site is keep-ai.dev; it holds the Keep Atlas alone and its root redirects to the repository.
+only the tree. The Pages site is keep-ai.dev; it holds the Keep Atlas and the integrations page, and its root redirects to the repository.
 
 ## Dependencies
 

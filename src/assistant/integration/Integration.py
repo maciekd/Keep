@@ -37,7 +37,8 @@ class Integration(SingletonMixin, ABC):
     periodically calls check_health() and manages state transitions on this base class.
     Singleton access (get_instance/reset_instance) comes from SingletonMixin.
 
-    A subclass's docstring is read by the console's Catalog tab, so it has three paragraphs:
+    A subclass's docstring is read by the console's Catalog tab and by the integrations page
+    (docs/integrations/build.py), so it has three paragraphs:
     what the integration is in a few words (`description()`, the "Description" column), what
     it does for the user in one to three sentences (`details()`, shown with the selected
     integration), then the notes for whoever reads the code, which no UI shows.

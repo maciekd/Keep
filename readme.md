@@ -102,29 +102,7 @@ Keep is a state-of-the-art digital assistant that shops, finds any photo you eve
 
 ## Integrations
 
-Every integration is off until you turn it on, and Keep walks you through the setup of each one.
-
-<table>
-<tr><td width="190">🍎&nbsp;<b>Apple</b></td><td><img src="docs/images/banner.svg" align="left" width="2000" height="0" alt="">iCloud Find My for the family's phones, Photos, iMessage, Reminders, and iCloud mail and calendars</td></tr>
-<tr><td>✉️&nbsp;<b>Email</b></td><td>Any IMAP mailbox plus Gmail and Microsoft 365, many accounts side by side; Keep reads 2FA codes itself</td></tr>
-<tr><td>📅&nbsp;<b>Calendars</b></td><td>CalDAV (iCloud, Fastmail, Nextcloud), Google and Microsoft 365 in one week view; Keep adds, moves and deletes events</td></tr>
-<tr><td>🏠&nbsp;<b>Home</b></td><td>Home Assistant, Indigo, Philips Hue, Plejd and HomeKit (via HomeClaw) for lights, switches, locks, sensors, thermostats, covers and scenes</td></tr>
-<tr><td>📹&nbsp;<b>Cameras</b></td><td>Arlo, Ring and UniFi Protect</td></tr>
-<tr><td>🚗&nbsp;<b>Cars</b></td><td>Tesla, Volvo, Hyundai, Kia and Genesis; the whole family's cars as one fleet</td></tr>
-<tr><td>♨️&nbsp;<b>Heating</b></td><td>Heat pumps through a Husdata gateway: readings and setpoints</td></tr>
-<tr><td>🏊&nbsp;<b>Pool</b></td><td>Aseko pool units, through aseko.cloud</td></tr>
-<tr><td>🎵&nbsp;<b>Music</b></td><td>Sonos, HEOS (Denon, Marantz) and Spotify</td></tr>
-<tr><td>📁&nbsp;<b>Files</b></td><td>Dropbox and Google Drive, searched and read; Keep follows the edits of your Google Docs</td></tr>
-<tr><td>🌦️&nbsp;<b>Weather</b></td><td>YR forecasts and rain radar</td></tr>
-<tr><td>⛴️&nbsp;<b>Ferries</b></td><td>Trafikverket car ferry departures</td></tr>
-<tr><td>🌐&nbsp;<b>Web</b></td><td>Search, page reading, a real headless browser for sites that need clicking, and X</td></tr>
-<tr><td>💬&nbsp;<b>Chat</b></td><td>Telegram and WhatsApp; Keep follows the family's group chats and can send on your behalf</td></tr>
-<tr><td>🎙️&nbsp;<b>Voice</b></td><td>Fusion of local Whisper transcription and ElevenLabs, for <i>low latency</i> combined with <i>high accuracy</i></td></tr>
-<tr><td>🛠️&nbsp;<b>Self&nbsp;Improvement</b></td><td>Keep reads its own logs and code through Claude Code, finds bugs and sends you the pull request</td></tr>
-</table>
-
-> [!TIP]
-> Missing something? Ask Keep to write the integration itself: it analyses the code, builds it and opens the pull request for you (or me) to review.
+Keep comes with more than 40 integrations, ranging from Teslas, door cameras and the family's WhatsApp groups to heat pumps, pool chemistry and the local car ferry, and when yours is missing it writes it itself through its self-improvement system: **[see every integration](https://keep-ai.dev/integrations/)**.
 
 <br>
 

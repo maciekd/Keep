@@ -59,6 +59,9 @@ docs/chatgif/out/
 # built Keep Atlas (docs/atlas/build.py)
 docs/atlas/out/
 
+# built integrations page (docs/integrations/build.py)
+docs/integrations/out/
+
 
 # wrangler's local state (tools/push_relay)
 .wrangler/

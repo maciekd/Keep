@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Keep Integrations</title>
+<meta name="description" content="Every integration of Keep, the home assistant you talk to: what each one is and what it does for you.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* The colours and type of the Keep Atlas (docs/atlas/template.html), in the hue the atlas draws the integrations in. */
+:root{
+  --ground:#EDF0F5; --surface:#FFFFFF; --surface-2:#F5F7FA; --ink:#141A2B; --muted:#5A6378; --faint:#8A93A8; --line:#D6DBE5;
+  --teal:#0F7F79; --rose:#BC3F5B; --lime:#4A8516; --slate:#5F6E86;
+  --accent:var(--lime);
+  --display:"Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --sans:"IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme:dark;
+    --ground:#0B101B; --surface:#121929; --surface-2:#0F1523; --ink:#E6E9F2; --muted:#8E97AE; --faint:#5E6780; --line:#222B3F;
+    --teal:#4CC6BD; --rose:#EE869C; --lime:#8FCB5E; --slate:#98A6BD;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+.app{max-width:1280px;margin:0 auto;padding-inline:20px;padding-block:0 40px}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+.top{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;padding-block:28px 22px}
+.eyebrow{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+h1{font:800 clamp(38px,6vw,64px)/.95 var(--display);letter-spacing:-.035em;margin:10px 0 12px;text-wrap:balance}
+h1 em{font-style:normal;font-weight:400;color:var(--accent)}
+.lede{margin:0;max-width:60ch;color:var(--muted);text-wrap:pretty}
+.side{display:grid;gap:14px;justify-items:end}
+.stat{text-align:right}
+.stat b{display:block;font:700 44px/1 var(--display);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.stat span{font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.links{display:flex;gap:8px}
+.btn{display:inline-flex;align-items:center;padding:8px 15px;border-radius:999px;border:1px solid var(--line);font:600 13px var(--sans);text-decoration:none;transition:transform .15s}
+.btn:hover{transform:translateY(-1px);border-color:var(--faint)}
+@media (max-width:720px){.top{grid-template-columns:1fr}.side{justify-items:start}.stat{text-align:left}}
+
+.missing{border:1px solid color-mix(in oklab,var(--accent) 45%,var(--line));background:color-mix(in oklab,var(--accent) 8%,var(--surface));border-radius:12px;padding:14px 16px;display:grid;gap:4px}
+.missing b{font:500 11px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.missing p{margin:0;max-width:86ch;text-wrap:pretty}
+
+.toolbar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;padding-block:18px 14px}
+.search{position:relative}
+.search input{width:min(340px,82vw);padding:9px 34px 9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:14px var(--sans)}
+.search input::placeholder{color:var(--faint)}
+.search kbd{position:absolute;right:11px;top:50%;transform:translateY(-50%);font:11px var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+.legend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;color:var(--muted)}
+.legend b{font:500 11.5px var(--mono);color:var(--ink);margin-right:3px}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;scroll-margin-top:16px}
+.card:target{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 22%,transparent)}
+.card[hidden]{display:none}
+.card h2{font:750 22px/1.1 var(--display);letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}
+.card p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
+.what{font-weight:500}
+.does{font-size:13.5px;color:var(--muted)}
+.card code{font:.9em var(--mono);padding:1px 4px;border-radius:4px;background:var(--surface-2)}
+.card footer{margin-top:auto;padding-top:6px;display:flex;gap:10px;align-items:end;justify-content:space-between}
+.tags{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:5px}
+.tags li{font:500 11px var(--mono);padding:3px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);cursor:help}
+.card footer a{font:11.5px var(--mono);color:var(--faint);text-underline-offset:3px;white-space:nowrap}
+.card footer a:hover{color:var(--ink)}
+.none{margin:28px 0;text-align:center;color:var(--muted)}
+.foot{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);font:12px var(--mono);color:var(--faint)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Keep · Integrations</div>
+      <h1>What Keep <em>connects to</em></h1>
+      <p class="lede">The services, devices and accounts Keep can reach for you. Ask it to turn one on and it walks you through the setup.</p>
+    </div>
+    <div class="side">
+      <div class="stat"><b>__COUNT__</b><span>integrations</span></div>
+      <nav class="links">
+        <a class="btn" href="https://github.com/maciekd/Keep">GitHub</a>
+        <a class="btn" href="../atlas/">Keep Atlas</a>
+      </nav>
+    </div>
+  </header>
+
+  <aside class="missing">
+    <b>Missing yours?</b>
+    <p>Ask Keep to write it. With Self Improvement on, it reads its own code, builds the integration through Claude Code and opens the pull request for you to review.</p>
+  </aside>
+
+  <div class="toolbar">
+    <label class="search"><input id="q" type="search" placeholder="Search: car, camera, mail…" autocomplete="off" aria-label="Search the integrations"><kbd>/</kbd></label>
+    <ul class="legend">__LEGEND__</ul>
+  </div>
+
+  <main class="grid" id="grid">
+__CARDS__
+  </main>
+  <p class="none" id="none" hidden>Nothing here by that name. Ask Keep to build it.</p>
+
+  <footer class="foot">Built from the source at every push to master: each card is the integration's own docstring, as the console's Catalog tab shows it.</footer>
+</div>
+<script>
+const q = document.getElementById('q'), cards = [...document.querySelectorAll('.card')];
+const texts = cards.map(card => card.textContent.toLowerCase());
+q.addEventListener('input', () => {
+  const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  cards.forEach((card, i) => shown += !(card.hidden = !words.every(word => texts[i].includes(word))));
+  document.getElementById('none').hidden = shown > 0;
+});
+addEventListener('keydown', e => {
+  if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+  if (e.key === 'Escape' && document.activeElement === q) { q.value = ''; q.dispatchEvent(new Event('input')); q.blur(); }
+});
+</script>
+</body>
+</html>

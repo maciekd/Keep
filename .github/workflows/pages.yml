@@ -1,11 +1,12 @@
-# Builds the GitHub Pages site from master: the Keep Atlas (docs/atlas/build.py) under atlas/, and at the root a
-# redirect to the repository, where the readme page that used to stand there now points.
+# Builds the GitHub Pages site from master: the pages of docs/site.py (the Keep Atlas under atlas/, the list of the
+# integrations under integrations/), and at the root a redirect to the repository, where the readme page that used
+# to stand there now points.
 name: Pages
 
 on:
   push:
     branches: [master]
-    paths: ["src/**", "res/**", "docs/atlas/**", "*.py", "*.sh", ".github/workflows/pages.yml"]
+    paths: ["src/**", "res/**", "docs/atlas/**", "docs/integrations/**", "docs/site.py", "*.py", "*.sh", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python docs/atlas/build.py --out _site/atlas/index.html
+      - run: python docs/site.py --out _site
       - run: |
           cat > _site/index.html <<'EOF'
           <!doctype html><meta charset="utf-8"><title>Keep</title>
