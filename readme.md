@@ -23,7 +23,7 @@ Self-hosted digital assistant
 ### Keep
 Keep is your personal <b>digital assistant</b>. 
 
-It has analyzed your messages and every photo you’ve taken and has excellent long-term memory: it remembers all the names, all the places, all the plans and everything you need to do, without you explaining anything.
+It learns from your messages and photos and has excellent long-term memory: it remembers all the names, all the places, all the plans and everything you need to do, without you explaining anything.
 
 Talks to you by chat, terminal and voice, and integrates with your life: shopping, appointments, cameras, the lot.
 
@@ -37,12 +37,12 @@ Talks to you by chat, terminal and voice, and integrates with your life: shoppin
 ## Select your AI
 
 ### Claude…
-Keep can run on an <b>Opus + Fable hybrid</b>. Keep stores everything on your machine but thinks on Anthropic’s servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
+Keep runs best on our <b>Opus + Fable hybrid</b>, which makes your assistant exceptionally intelligent and robust. It stores everything on your machine but thinks on Anthropic’s servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
 
 Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra or Team plan you get <b>$100–500 of free</b> API credits.
 
 ### …or 100% local AI
-[Keep is highly optimized for local AI](docs/local-ai.md): on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
+[Keep is highly optimized for local AI](docs/local-ai.md) too: on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
 
 <br>
 
@@ -86,7 +86,7 @@ Keep is a state-of-the-art digital assistant that shops, finds any photo you eve
 
 ## Integrations
 
-Keep comes with loads of integrations, ranging from [Teslas, door cameras and the family's WhatsApp groups to heat pumps, pool chemistry and the local car ferry](https://keep-ai.dev/integrations/). Missing an integations? Have Keep write it itself through the self-improvement system.
+Keep comes with loads of integrations, ranging from [Teslas, door cameras and the family's WhatsApp groups to heat pumps, pool chemistry and the local car ferry](https://keep-ai.dev/integrations/). Missing an integration? Have Keep write it itself through the self-improvement system.
 
 <br>
 
