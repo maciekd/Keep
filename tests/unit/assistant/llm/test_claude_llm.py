@@ -2,11 +2,13 @@ import httpx
 import pytest
 from unittest.mock import patch, MagicMock, Mock
 
-from anthropic import APIStatusError
+from anthropic import APIConnectionError, APIStatusError
 
 from assistant.llm.AbstractLLM import LLMRefusalError, Thinking
+from assistant.llm.CancellableConnection import CancellableConnection
 from assistant.llm.LLMUsage import LLMUsage
 from assistant.llm.ClaudeLLM import ClaudeLLM, WorkspaceRequiredError, WORKSPACE_CONFIG_KEY, WORKSPACE_HEADER, claude_workspace_id
+from common.RequestKilledException import RequestKilledException
 
 
 def _make_api_status_error(status_code: int, message: str = "error") -> APIStatusError:
@@ -159,6 +161,7 @@ class TestStreamingEventHandling:
 
     def test_yields_only_text_from_mixed_events(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -191,6 +194,7 @@ class TestStreamingEventHandling:
 
     def test_message_delta_without_usage_is_ignored(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -212,6 +216,7 @@ class TestStreamingEventHandling:
 
     def test_fast_mode_uses_beta_endpoint(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = "fast"
@@ -268,6 +273,7 @@ class TestStreamClosing:
 
     def _llm(self, stream):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -300,6 +306,7 @@ class TestStreamClosing:
 class TestStreamingRetry:
     def test_retries_on_500_then_succeeds(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -329,6 +336,7 @@ class TestStreamingRetry:
 
     def test_does_not_retry_on_400(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -342,6 +350,7 @@ class TestStreamingRetry:
 
 def _make_llm() -> ClaudeLLM:
     llm = ClaudeLLM.__new__(ClaudeLLM)
+    llm._connection = CancellableConnection()
     llm.client = Mock()
     llm.model = "claude-fable-5"
     llm.speed = None
@@ -586,6 +595,7 @@ class TestTransportErrorRetry:
 class TestNonStreamingRetry:
     def test_retries_on_500_then_succeeds(self, mock_config):
         llm = ClaudeLLM.__new__(ClaudeLLM)
+        llm._connection = CancellableConnection()
         llm.client = Mock()
         llm.model = "claude-sonnet-4-5"
         llm.speed = None
@@ -845,6 +855,7 @@ def _make_400(message: str) -> APIStatusError:
 
 def _bare_llm() -> ClaudeLLM:
     llm = ClaudeLLM.__new__(ClaudeLLM)
+    llm._connection = CancellableConnection()
     llm.client = Mock()
     llm.model = "claude-sonnet-4-5"
     llm.speed = None
@@ -1035,6 +1046,34 @@ class TestOutputCapHit:
 
         assert result == []
         assert llm.client.messages.create.call_count == 1
+
+    def test_a_request_the_kill_hung_up_on_ends_as_killed_and_is_not_sent_again(self, mock_config):
+        """The kill cuts the connection, so the request ends in a transport error — the one
+        failure the retry loop would otherwise answer by sending the request again."""
+        llm = _make_llm()
+
+        def attempt(**_):
+            llm.cancel()  # the kill lands while the request waits for Anthropic's answer
+            raise APIConnectionError(request=httpx.Request("POST", "https://api.example/v1/messages"))
+        llm.client.messages.create = Mock(side_effect=attempt)
+
+        with patch("assistant.llm.ClaudeLLM.time.sleep"), pytest.raises(RequestKilledException):
+            list(llm.create_streaming_completion([{"role": "user", "content": "hi"}]))
+
+        assert llm.client.messages.create.call_count == 1
+
+    def test_a_kill_between_two_requests_leaves_the_next_one_its_retries(self, mock_config):
+        llm = _make_llm()
+        llm.cancel()  # nothing is streaming: there is nothing to hang up on
+        llm.client.messages.create = Mock(side_effect=[
+            _dropping_stream([], httpx.RemoteProtocolError("incomplete chunked read")),
+            iter(_text_stream_events('recovered')),
+        ])
+
+        with patch("assistant.llm.ClaudeLLM.time.sleep"):
+            result = list(llm.create_streaming_completion([{"role": "user", "content": "hi"}]))
+
+        assert result == ['recovered']
 
     def test_non_streaming_reply_cut_at_the_cap_is_not_re_sent(self, mock_config):
         llm = _make_llm()

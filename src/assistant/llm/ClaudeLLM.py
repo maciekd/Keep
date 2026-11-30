@@ -5,11 +5,13 @@ from typing import Generator
 import httpx
 
 from .AbstractLLM import AbstractLLM, LLMRefusalError, api_error_message, Thinking
+from .CancellableConnection import CancellableConnection
 from .LLMUsage import LLMUsage
-from anthropic import Anthropic, APIConnectionError, APIStatusError
+from anthropic import Anthropic, APIConnectionError, APIStatusError, DefaultHttpxClient
 from common.ConfigManager import config
 from common.DevelopmentConfig import BYTE_PREFIX_TAIL, CLAUDE_STATIC_CACHE_TTL, CLAUDE_HISTORY_CACHE_TTL
 from common.logging import trace, info
+from common.RequestKilledException import RequestKilledException
 
 
 WORKSPACE_CONFIG_KEY = "api_keys.anthropic_workspace"
@@ -78,6 +80,9 @@ class ClaudeLLM(AbstractLLM):
     # autonomous check never prepends and has an LLM instance of its own, so its hourly checks
     # keep reading each other's 1h blocks.
     per_request_prefix = False
+    # The token of the streaming call in flight, None between calls: cancel() hangs up only
+    # then, since a cut connection refuses whatever is sent next on it.
+    _streaming = None
 
     # The contract: every Claude request runs at high effort. The API's own default is high
     # on most models but medium on Opus 5.5 and Haiku 5.5, so it is sent explicitly on the
@@ -162,6 +167,7 @@ class ClaudeLLM(AbstractLLM):
         self._last_stop_reason = None
         self._usage = LLMUsage()
         self._cancelled = False
+        self._connection = CancellableConnection()
 
     @classmethod
     def _fast_mode_served(cls, model: str, speed: str | None) -> bool:
@@ -302,7 +308,9 @@ class ClaudeLLM(AbstractLLM):
         headers = claude_default_headers()
         if headers:
             info(f"Claude client sends {WORKSPACE_HEADER} {headers[WORKSPACE_HEADER]} on every request")
-        self.client = Anthropic(api_key=self.api_key, default_headers=headers)
+        self._connection = CancellableConnection()
+        self.client = Anthropic(api_key=self.api_key, default_headers=headers,
+                                http_client=DefaultHttpxClient(event_hooks=self._connection.event_hooks()))
 
     def _convert_messages(self, messages: list[dict]) -> tuple[str | None, list[dict]]:
         """Convert OpenAI message format to Anthropic format.
@@ -609,6 +617,16 @@ class ClaudeLLM(AbstractLLM):
         return kind == 'overloaded_error' or (kind == 'api_error' and e.status_code < 400)
 
     def _stream_once(self, api_params: dict) -> Generator[str, None, None]:
+        """One streaming request, ended as a killed one when cancel() hung up on it."""
+        try:
+            yield from self._read_stream(api_params)
+        except (httpx.TransportError, APIConnectionError) as e:
+            if not self._connection.is_cut:
+                raise
+            info(f"Claude request ended by the kill ({type(e).__name__}) - nothing more is generated or read.")
+            raise RequestKilledException() from e
+
+    def _read_stream(self, api_params: dict) -> Generator[str, None, None]:
         """One streaming request: yield text deltas, log cache/output usage. Each thinking
         block's summary is traced when the block ends, so it stands before the reply in the log.
 
@@ -697,7 +715,16 @@ class ClaudeLLM(AbstractLLM):
         return self.LEGACY_THINKING_MAX_TOKENS
 
     def cancel(self):
+        """Ends the streaming call in flight: nothing is re-sent, and the connection is hung up
+        (CancellableConnection) — a request Anthropic has not started to answer is then not
+        processed, and one it is answering stops generating. A superseded voice request used
+        to think on to its first text token, 3-5 s of output nobody read, and each of them
+        wrote its history tail to the cache (prod 2026-11-30)."""
         self._cancelled = True
+        if self._streaming is None:
+            trace("Claude cancel: no streaming call in flight, nothing to hang up")
+            return
+        info(f"Claude request cancelled: hung up on {self._connection.cut()} connection(s).")
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
                                     volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
@@ -708,6 +735,19 @@ class ClaudeLLM(AbstractLLM):
 
         api_params = self._build_api_params(messages, thinking, stream=True, volatile_tail=volatile_tail,
                                             follow_up=follow_up)
+        self._connection.reset()
+        self._streaming = token = object()
+        try:
+            yield from self._stream_until_text(api_params)
+        finally:
+            # A generator dropped unfinished ends here whenever it is collected: only the call
+            # still in flight gives the connection back to the requests after it.
+            if self._streaming is token:
+                self._streaming = None
+                self._connection.reset()
+
+    def _stream_until_text(self, api_params: dict) -> Generator[str, None, None]:
+        """The request, sent again while it comes back empty (EMPTY_REPLY_RETRIES)."""
         for attempt in range(self.EMPTY_REPLY_RETRIES + 1):
             produced_text = False
             try:
