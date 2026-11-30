@@ -408,6 +408,18 @@ class TestHomebrew:
         monkeypatch.setattr(module, 'BREW_PATHS', (str(tmp_path / 'no-such-brew'),))
         assert module.find_brew() == ''
 
+    @pytest.mark.parametrize('own, expected', [(False, ''), (True, 'own')], ids=['alone', 'beside Apple Silicon\'s'])
+    def test_an_intel_homebrew_on_the_path_is_never_the_one(self, tmp_path, monkeypatch, own, expected):
+        """A Mac migrated from an Intel one: the PATH's brew is the Rosetta one, whose builds are x86_64."""
+        monkeypatch.undo()
+        brew = tmp_path / 'brew'
+        if own:
+            brew.write_text('#!/bin/sh\n')
+            brew.chmod(0o755)
+        monkeypatch.setattr(module.shutil, 'which', lambda name: '/usr/local/bin/brew')
+        monkeypatch.setattr(module, 'BREW_PATHS', (str(brew),))
+        assert module.find_brew() == (str(brew) if expected else '')
+
     def test_the_installer_is_fetched_and_run_on_the_terminal(self, tmp_path, monkeypatch):
         """Homebrew's installer asks for the password: it gets the terminal, not the installer's
         closed stdin."""

@@ -190,7 +190,7 @@ class InstallShHarness:
             'init_ui; TTY=""\n'
             f'OS_RELEASE="{self.os_release}"; CPUINFO="{self.dir}/cpuinfo"; MEMINFO="{self.dir}/meminfo"\n'
             f'SYSTEM_APPS="{self.system_apps}"; USER_APPS="{self.user_apps}"; SNAP_BIN="{self.snap_bin}"\n'
-            f'BIN_DIR="{self.bin_dir}"\n'
+            f'BIN_DIR="{self.bin_dir}"; ARM_BREW="{self.dir}/opt/homebrew/bin/brew"\n'
             + machine_stubs(self.dir) +
             # The n-th call answers with curl_<n>.code and, for its -o target, curl_<n>.body.
             f'curl() {{ echo "$*" >> "{self.curl_calls}"; local n prev="" a\n'
@@ -1268,6 +1268,58 @@ class TestTheAptStep:
         workflow = (INSTALL_SH.parent / '.github' / 'workflows' / 'linux.yml').read_text()
         ci = re.search(r'apt-get install .*', workflow).group(0).split()
         assert {'libmagic1', 'libsndfile1'} <= set(ci) and {'libmagic1', 'libsndfile1'} <= set(packages)
+
+
+class TestPythonThroughHomebrew:
+    """A Mac migrated from an Intel one keeps the Rosetta Homebrew under /usr/local on its PATH: its
+    python@3.12 is x86_64, which the installer cannot use."""
+
+    SCRIPT = ('find_python() { return 1; }; uv() { :; }; run() { shift; echo "ran:$*"; }\n'
+              'python_ok() { return 0; }; python_version() { echo 3.12.7; }\n')
+
+    @staticmethod
+    def path_names(brew) -> str:
+        """The `brew` the PATH leads to; every other lookup is the machine's own."""
+        return f'command() {{ if [ "$2" = brew ]; then echo "{brew}"; else builtin command "$@"; fi; }}\n'
+
+    def brew(self, harness, folder: str) -> Path:
+        brew = harness.dir / folder / 'brew'
+        brew.parent.mkdir(parents=True)
+        brew.write_text('#!/bin/sh\necho /prefix\n')
+        brew.chmod(0o755)
+        return brew
+
+    def test_an_intel_homebrew_is_passed_over_for_uv(self, harness):
+        script = self.SCRIPT + self.path_names('/usr/local/bin/brew') + 'ensure_python; echo "source:$PY_SOURCE"'
+        result = harness.run(script, HOME=str(harness.dir / 'home'))
+        assert 'install python@3.12' not in result.stdout
+        assert 'python install 3.12' in result.stdout and 'source:uv' in result.stdout
+
+    def test_a_uv_that_answers_with_the_rejected_python_is_not_the_last_word(self, harness):
+        """uv set to prefer the system's names the PATH's x86_64 Python: the one it installed is used."""
+        home = harness.dir / 'home'
+        installed = home / '.local/share/uv/python/cpython-3.12.7-macos-aarch64-none/bin/python3.12'
+        script = ('uv() { [ "$2" != find ] || echo /usr/local/bin/python3.12; }\n'
+                  f'uv_installs() {{ mkdir -p "{installed.parent}"; touch "{installed}"; chmod +x "{installed}"; }}\n'
+                  'run() { uv_installs; }\n'
+                  'python_ok() { case "$1" in "$HOME"/*) return 0 ;; esac; return 1; }; python_version() { echo 3.12.7; }\n'
+                  + self.path_names('/usr/local/bin/brew') + 'ensure_python; echo "python:$PY"')
+        harness.absent('python3.12')
+        result = harness.run(script, HOME=str(home))
+        assert f'python:{installed}' in result.stdout
+
+    def test_apple_silicons_homebrew_is_used_whatever_brew_the_path_names(self, harness):
+        arm = self.brew(harness, 'opt/homebrew/bin')
+        script = self.SCRIPT + self.path_names('/usr/local/bin/brew') + 'ensure_python; echo "python:$PY"'
+        result = harness.run(script, HOME=str(harness.dir / 'home'))
+        assert f'ran:{arm} install python@3.12' in result.stdout
+        assert 'python:/prefix/bin/python3.12' in result.stdout
+
+    def test_a_homebrew_elsewhere_on_the_path_is_used(self, harness):
+        brew = self.brew(harness, 'elsewhere')
+        script = self.SCRIPT + self.path_names(brew) + 'ensure_python'
+        result = harness.run(script, HOME=str(harness.dir / 'home'))
+        assert f'ran:{brew} install python@3.12' in result.stdout
 
 
 class TestPythonOnLinux:

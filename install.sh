@@ -1043,6 +1043,22 @@ find_python() {
   return 1
 }
 
+ARM_BREW=/opt/homebrew/bin/brew
+
+# Apple Silicon's Homebrew, by its own path before the PATH's: on a Mac migrated from an Intel one
+# `brew` is still the Rosetta one under /usr/local, whose python@3.12 is x86_64 — python_ok would
+# reject what it installed, where it can still install at all.
+native_brew() {
+  if [ -x "$ARM_BREW" ]; then echo "$ARM_BREW"; return; fi
+  local found
+  found=$(command -v brew 2>/dev/null || true)
+  case "$found" in
+    "") return 1 ;;
+    /usr/local/*) log "the Homebrew at $found is the Intel one: not used for Python"; return 1 ;;
+  esac
+  echo "$found"
+}
+
 ensure_python() {
   if find_python; then
     PY_SOURCE=found
@@ -1053,12 +1069,13 @@ ensure_python() {
   else dim "No usable Python 3.12 found (need an arm64 CPython 3.12 with ssl, sqlite3 and venv)."; fi
 
   # Homebrew is the Mac's way; on Linux a distribution without a 3.12 of its own gets uv's.
-  if ! linux && command -v brew >/dev/null 2>&1; then
+  local brew
+  if ! linux && brew=$(native_brew); then
     # Homebrew's python@3.12 is versioned: it adds python3.12 next to whatever python3 the
     # machine already has and changes nothing else.
     note "Installing python@3.12 with Homebrew (adds the versioned python3.12 only)."
-    run "brew install python@3.12" brew install python@3.12
-    PY="$(brew --prefix python@3.12 2>/dev/null || true)/bin/python3.12"
+    run "brew install python@3.12" "$brew" install python@3.12
+    PY="$("$brew" --prefix python@3.12 2>/dev/null || true)/bin/python3.12"
     PY_SOURCE=brew
   else
     # No Homebrew: uv keeps its interpreters under ~/.local/share/uv and edits no shell
@@ -1075,6 +1092,9 @@ ensure_python() {
     fi
     run "uv python install 3.12" "$uv" python install 3.12
     PY=$("$uv" python find 3.12 2>>"$LOG" || true)
+    # A uv set to prefer the system's answers with the PATH's 3.12, which was rejected above;
+    # the one it just installed is in its own folder, where find_python looks.
+    python_ok "$PY" || find_python || true
     PY_SOURCE=uv
   fi
 

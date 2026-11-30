@@ -38,6 +38,7 @@ CEILING_BELOW_GB = 36
 
 HOMEBREW_INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 BREW_PATHS = ("/opt/homebrew/bin/brew",)
+INTEL_PREFIX = "/usr/local/"
 BREW_ENV = {"HOMEBREW_NO_AUTO_UPDATE": "1", "HOMEBREW_NO_ENV_HINTS": "1"}   # an update would move the tap off TAP_COMMIT
 START_WAIT_SECONDS = 120
 LOAD_TIMEOUT_SECONDS = 900
@@ -54,9 +55,12 @@ class LocalModel:
 
 
 def find_brew() -> str:
-    """Homebrew's `brew`, "" when there is none. By its own path too: a Homebrew installed a
-    minute ago is on no PATH yet."""
-    return shutil.which("brew") or next((path for path in BREW_PATHS if os.access(path, os.X_OK)), "")
+    """Apple Silicon's Homebrew, "" when there is none. By its own path first: a Homebrew installed
+    a minute ago is on no PATH yet, and on a Mac migrated from an Intel one the PATH's `brew` is
+    the Rosetta one under /usr/local, which installs x86_64 builds."""
+    own = next((path for path in BREW_PATHS if os.access(path, os.X_OK)), "")
+    found = own or shutil.which("brew") or ""
+    return "" if found.startswith(INTEL_PREFIX) else found
 
 
 class LocalRunner:
