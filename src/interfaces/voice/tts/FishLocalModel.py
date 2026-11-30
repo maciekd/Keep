@@ -89,9 +89,13 @@ class FishLocalModel:
     settings: the thread fetches the build if it is not here, loads it, makes or reads the
     reference voice, and then speaks one text at a time for whoever calls `speak` — so two
     dialogs take turns, and every MLX call of the model is made from one thread.
+
+    One run at a time holds weights: a run that replaces another begins only when the other's
+    thread has ended, however far into its load that one was when it was stopped.
     """
 
     _current: ClassVar[Optional["FishLocalModel"]] = None
+    _ending: ClassVar[Optional[threading.Thread]] = None   # the thread of the run stopped last
     _guard: ClassVar[threading.Lock] = threading.Lock()
 
     def __init__(self, settings: Settings):
@@ -104,6 +108,10 @@ class FishLocalModel:
         self._voice: tuple[str, str] = ("", "")
         self._jobs: queue.Queue = queue.Queue()
         self._thread: Optional[threading.Thread] = None
+        self._after: Optional[threading.Thread] = None
+        # Held for every change of `state` and for queueing a job: STOPPED is final, and no job
+        # is queued behind the sentinel that ends the thread.
+        self._lock = threading.Lock()
 
     # ------------------------------------------------------------- the one run --
 
@@ -117,10 +125,16 @@ class FishLocalModel:
                 return current
             if current is not None:
                 info(f"Fish Local: replacing the {current.settings.quant} run ({current.state}) with a new one")
-                current.stop()
+                cls._end(current)
             cls._current = cls(settings)
-            cls._current.start()
+            cls._current.start(after=cls._ending)
             return cls._current
+
+    @classmethod
+    def _end(cls, run: "FishLocalModel") -> None:
+        run.stop()
+        if run._thread is not None:
+            cls._ending = run._thread
 
     @classmethod
     def current(cls, settings: Settings) -> Optional["FishLocalModel"]:
@@ -132,7 +146,7 @@ class FishLocalModel:
     def reset(cls) -> None:
         with cls._guard:
             if cls._current is not None:
-                cls._current.stop()
+                cls._end(cls._current)
             cls._current = None
 
     # ------------------------------------------------------------- the machine --
@@ -153,29 +167,51 @@ class FishLocalModel:
             return f"tts.fish_local.voice names {settings.voice}, and there is no such file"
         if settings.voice and not settings.voice_text:
             return "tts.fish_local.voice needs tts.fish_local.voice_text: what is said in the clip"
-        missing = build.size - on_disk(model_dir(settings.quant), partials=False)
+        whole = on_disk(model_dir(settings.quant), partials=False)
+        missing = build.size - whole
         if not downloaded(settings.quant) and missing > 0:
-            need, free = missing // GB + DISK_MARGIN_GB, free_gb()
+            # The part files are disk the download has: a running one is filling them, and the
+            # next one drops what an interrupted one left before it fetches.
+            arriving = on_disk(model_dir(settings.quant)) - whole
+            need, free = missing // GB + DISK_MARGIN_GB, free_gb() + arriving // GB
             if free < need:
                 return f"the disk has {free} GB free, and the download of the {settings.quant} model needs {need} GB"
         return ""
 
     # -------------------------------------------------------------- the thread --
 
-    def start(self) -> None:
+    def start(self, after: Optional[threading.Thread] = None) -> None:
+        """Run on a thread of its own, which begins once `after` — the run before it — has ended."""
+        self._after = after
         self._thread = threading.Thread(target=self._run, name="FishLocalModel", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        self.state = STOPPED
-        self._jobs.put(None)
+        with self._lock:
+            self.state = STOPPED
+            self._jobs.put(None)
+
+    def _enter(self, state: str) -> bool:
+        """Move to `state` unless the run was stopped; False then."""
+        with self._lock:
+            if self.state == STOPPED:
+                return False
+            self.state = state
+            return True
 
     def _run(self) -> None:
+        if self._after is not None and self._after.is_alive():
+            info(f"Fish Local: the {self.settings.quant} run waits for the run before it to give its memory back")
+            self._after.join()
         try:
             self.prepare()
         except Exception as e:
-            self.state, self.reason = FAILED, f"{type(e).__name__}: {e}"
-            error(f"Fish Local: the {self.settings.quant} model did not come up: {self.reason}")
+            reason = f"{type(e).__name__}: {e}"
+            if self._enter(FAILED):
+                self.reason = reason
+                error(f"Fish Local: the {self.settings.quant} model did not come up: {reason}")
+            else:
+                info(f"Fish Local: the stopped {self.settings.quant} run ended in its preparation: {reason}")
             self._release()
             return
         while (job := self._jobs.get()) is not None:
@@ -209,26 +245,31 @@ class FishLocalModel:
             trace(f"Fish Local: the {self.settings.quant} model is here already ({target})")
         else:
             self._download(target)
-        if self.state == STOPPED:
+        if not self._enter(LOADING):
             return
-        self.state = LOADING
         started = time.time()
         info(f"Fish Local: loading {self.build.repo} from {target}...")
         self._model = _mlx_load(target)
         self.sample_rate = self._model.sample_rate
+        if self.state == STOPPED:
+            return
         self._voice = self._reference()
         # Not optional: the first generation after a load is slow, and a reference voice costs
         # about 3.5 s the first time it is used — both are paid here, before a reply waits on them.
-        for _ in self._generate(WARMUP_TEXT):
-            pass
-        if self.state == STOPPED:
+        warm_up = self._generate(WARMUP_TEXT)
+        for _ in warm_up:
+            if self.state == STOPPED:
+                warm_up.close()
+                break
+        if not self._enter(READY):
+            info(f"Fish Local: the {self.settings.quant} run was stopped while it loaded")
             return
-        self.state = READY
         info(f"Fish Local: the {self.settings.quant} model speaks, {time.time() - started:.1f}s after the load began "
              f"(voice: {self._voice[0]})")
 
     def _download(self, target: Path) -> None:
-        self.state = DOWNLOADING
+        if not self._enter(DOWNLOADING):
+            return
         info(f"Fish Local: downloading {self.build.repo}@{self.build.revision[:8]} "
              f"({self.build.size / GB:.0f} GB) to {target}")
         target.mkdir(parents=True, exist_ok=True)
@@ -316,11 +357,14 @@ class FishLocalModel:
     def speak(self, text: str, cancelled: Callable[[], bool]) -> Iterator[np.ndarray]:
         """The audio of `text` at `sample_rate`, piece by piece as it is generated; after the
         texts queued before it. Nothing when the model is not ready."""
-        if self.state != READY:
+        out: queue.Queue = queue.Queue()
+        with self._lock:
+            ready = self.state == READY
+            if ready:
+                self._jobs.put((text, out, cancelled))
+        if not ready:
             trace(f"Fish Local: nothing spoken, the model is {self.state}")
             return
-        out: queue.Queue = queue.Queue()
-        self._jobs.put((text, out, cancelled))
         while (piece := out.get()) is not None:
             yield piece
 
