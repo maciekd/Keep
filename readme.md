@@ -35,7 +35,6 @@ Talks to you by chat, terminal and voice, and integrates with your life: shoppin
 </table>
 
 <table>
-<tr></tr>
 <tr>
 <td>
 
@@ -45,7 +44,7 @@ Keep can run on an <b>Opus + Fable hybrid</b>. Keep stores everything on your ma
 Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra or Team plan you get <b>$100–500 of free</b> API credits.
 
 ### …or 100% local AI
-**[Keep is highly optimized for local AI](docs/local-ai.md)**: on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
+[Keep is highly optimized for local AI](docs/local-ai.md): on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
 
 <img src="docs/images/banner.svg" align="left" width="2000" height="0" alt="">
 </td>
@@ -59,9 +58,10 @@ You can have Keep running in minutes:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash
 ```
+<br>
+<br>
 
 <table>
-<tr></tr>
 <tr>
 <td>
 
@@ -96,13 +96,13 @@ Everything else — email, smart home, cameras, cars — is optional, and Keep w
 
 ## Features
 
-Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs: **[see what it did in a year in a real home](docs/features.md)**.
+Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs. [Some examples of what Keep did in a real home](docs/features.md).
 
 <br>
 
 ## Integrations
 
-Keep comes with more than 40 integrations, ranging from Teslas, door cameras and the family's WhatsApp groups to heat pumps, pool chemistry and the local car ferry, and when yours is missing it writes it itself through its self-improvement system: **[see every integration](https://keep-ai.dev/integrations/)**.
+Keep comes with loads of integrations, ranging from [Teslas, door cameras and the family's WhatsApp groups to heat pumps, pool chemistry and the local car ferry](https://keep-ai.dev/integrations/). Missing an integations? Have Keep write it itself through the self-improvement system.
 
 <br>
 
@@ -110,7 +110,7 @@ Keep comes with more than 40 integrations, ranging from Teslas, door cameras and
 
 <p align="center"><a href="https://keep-ai.dev/atlas/"><img src="docs/images/atlas.png" width="70%" alt="The Keep Atlas"></a></p>
 
-Curious how it fits together? The **[Keep Atlas](https://keep-ai.dev/atlas/)** is a zoomable map of the whole server: every package, module and class with a one-line description, and a walk through one spoken request from the microphone to the speaker.
+Curious how it fits together? The [Keep Atlas](https://keep-ai.dev/atlas/) is a zoomable map of the whole server: every package, module and class with a one-line description, and a walk through one spoken request from the microphone to the speaker.
 
 <br>
 
