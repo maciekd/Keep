@@ -1,6 +1,7 @@
 """interfaces.voice.tts.FishLocalModel — the gates, the download, the install's own voice and the one thread that speaks."""
 import queue
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -128,13 +129,24 @@ class TestDownload:
             fish._hub_download = fetch
         assert seen == [(False, 25)]
 
-    def test_a_part_file_does_not_count_as_disk_the_download_no_longer_needs(self, fish_home, monkeypatch):
+    def test_a_part_file_is_not_a_part_of_the_build_that_has_arrived(self, fish_home, monkeypatch):
         monkeypatch.setattr(fish, "GB", 100)                 # a build of 10 "GB"
         stale = fish.model_dir("4bit") / "weights.0a1b.incomplete"
         stale.parent.mkdir(parents=True)
-        stale.write_bytes(b"0" * (SMALL // 2))
-        monkeypatch.setattr(fish, "free_gb", lambda: 10 + fish.DISK_MARGIN_GB - 1)
+        stale.write_bytes(b"0" * (SMALL // 2))               # 5 of them, which the disk no longer has free
+        monkeypatch.setattr(fish, "free_gb", lambda: 5 + fish.DISK_MARGIN_GB - 1)
         assert FishLocalModel.unmet(Settings())
+
+    def test_the_part_files_of_an_interrupted_download_do_not_refuse_the_next_one(self, fish_home, monkeypatch):
+        monkeypatch.setattr(fish, "GB", 100)                 # a build of 10 "GB" on a disk that just fits it
+        fits = 10 + fish.DISK_MARGIN_GB
+        monkeypatch.setattr(fish, "free_gb", lambda: fits)
+        assert not FishLocalModel.unmet(Settings())
+        stale = fish.model_dir("4bit") / "weights.0a1b.incomplete"
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"0" * (SMALL * 6 // 10))          # 6 arrived before the download was cut
+        monkeypatch.setattr(fish, "free_gb", lambda: fits - 6)
+        assert not FishLocalModel.unmet(Settings())
 
     def test_progress_never_passes_the_whole(self, fish_home):
         fish_home.fill("4bit", SMALL * 2)        # the hub's own bookkeeping lies beside the weights
@@ -286,6 +298,86 @@ class TestSpeaking:
             thread.join(FAILURE_BOUND)
         assert heard == {"marcus": fish_home.model.pieces, "frances": fish_home.model.pieces}
         assert sorted(fish_home.model.spoken()) == ["Dinner is at seven.", "The car is charged."]
+
+
+class TestStoppedWhileLoading:
+    """A restart or a `tts.fish_local.*` change may come while the weights are being read."""
+
+    @pytest.fixture
+    def slow_load(self, fish_home, monkeypatch):
+        """`_mlx_load` that holds its first caller until `release` is set."""
+        load = SimpleNamespace(entered=threading.Event(), release=threading.Event(), calls=[])
+
+        def mlx_load(path):
+            load.calls.append(path)
+            if len(load.calls) == 1:
+                load.entered.set()
+                load.release.wait(FAILURE_BOUND)
+            return fish_home.model
+
+        monkeypatch.setattr(fish, "_mlx_load", mlx_load)
+        yield load
+        load.release.set()
+
+    def test_the_run_that_replaces_a_loading_one_loads_only_when_that_one_has_ended(self, fish_home, slow_load, monkeypatch):
+        fish_home.have("4bit")
+        fish_home.have("8bit")
+        old = FishLocalModel.ensure(Settings("4bit"))
+        assert slow_load.entered.wait(FAILURE_BOUND)
+        old_alive_at_the_next_load = []
+        load = fish._mlx_load
+        monkeypatch.setattr(fish, "_mlx_load", lambda path: (old_alive_at_the_next_load.append(old._thread.is_alive()),
+                                                             load(path))[1])
+        new = FishLocalModel.ensure(Settings("8bit"))
+        slow_load.release.set()
+        assert wait_until(lambda: new.state == fish.READY)
+        assert old_alive_at_the_next_load == [False]
+        assert old.state == fish.STOPPED and old._model is None
+
+    def test_a_restart_during_the_load_waits_for_it_too(self, fish_home, slow_load):
+        fish_home.have()
+        old = FishLocalModel.ensure(Settings())
+        assert slow_load.entered.wait(FAILURE_BOUND)
+        FishLocalModel.reset()
+        new = FishLocalModel.ensure(Settings())
+        assert new is not old and len(slow_load.calls) == 1
+        slow_load.release.set()
+        assert wait_until(lambda: new.state == fish.READY)
+        assert len(slow_load.calls) == 2
+
+    def test_a_run_stopped_during_the_load_stays_stopped_and_makes_no_sound(self, fish_home, monkeypatch):
+        fish_home.have()
+        run = FishLocalModel(Settings())
+        monkeypatch.setattr(fish, "_mlx_load", lambda path: run.stop() or fish_home.model)
+        run._run()
+        assert run.state == fish.STOPPED and run._model is None
+        assert fish_home.model.calls == []
+
+    def test_a_stopped_run_whose_load_then_fails_is_not_a_failed_one(self, fish_home, monkeypatch):
+        fish_home.have()
+        run = FishLocalModel(Settings())
+
+        def load(path):
+            run.stop()
+            raise MemoryError("no room")
+
+        monkeypatch.setattr(fish, "_mlx_load", load)
+        run._run()
+        assert run.state == fish.STOPPED
+
+    def test_a_reply_that_meets_the_stop_is_answered_whichever_came_first(self, fish_home):
+        fish_home.have()
+        run = FishLocalModel(Settings())
+        run.start()
+        assert wait_until(lambda: run.state == fish.READY)
+        heard = []
+        with run._lock:                      # the reply has read nothing of the run yet
+            speaker = threading.Thread(target=lambda: heard.append(list(run.speak("Good night.", lambda: False))))
+            speaker.start()
+            run.state = fish.STOPPED
+            run._jobs.put(None)
+        speaker.join(FAILURE_BOUND)
+        assert heard == [[]]
 
 
 class TestTheOneRun:
