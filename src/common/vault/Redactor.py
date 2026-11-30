@@ -35,6 +35,16 @@ _storage_redactor: "Redactor | None" = None
 _storage_lock = threading.Lock()
 
 
+def _shared_redactor() -> "Redactor":
+    """The process's redactor over the vault singleton, rebuilt when the singleton is another."""
+    global _storage_redactor
+    vault = Vault.get_instance()
+    with _storage_lock:
+        if _storage_redactor is None or _storage_redactor.vault is not vault:
+            _storage_redactor = Redactor(vault)
+        return _storage_redactor
+
+
 def redact_for_storage(text: str) -> str:
     """`text` with every vault value swapped back for its placeholder — for what the
     assistant writes to disk out of an LLM reply (`remember`, the watch list, a
@@ -43,20 +53,29 @@ def redact_for_storage(text: str) -> str:
     `save_procedure` in the same reply arrives with the real card in it too; the LLM
     only ever sees the placeholder (the next load is redacted again), the file is
     where the value would leak. Identity when the vault is off or empty."""
-    global _storage_redactor
     try:
-        vault = Vault.get_instance()
-        with _storage_lock:
-            if _storage_redactor is None or _storage_redactor.vault is not vault:
-                _storage_redactor = Redactor(vault)
-            redactor = _storage_redactor
-        redacted, count = redactor.redact(text)
+        redacted, count = _shared_redactor().redact(text)
     except Exception as e:  # a vault that cannot be opened must not block a memory write
         info(f"Vault: storage redaction skipped ({type(e).__name__}: {e})")
         return text
     if count:
         info(f"Vault: {count} value(s) swapped for placeholders before the text is stored or reported")
     return redacted
+
+
+def mask_for_display(text: str) -> str:
+    """`text` with every vault value as its masked form (`•••• 1234`) — for a line the server
+    words itself out of an LLM reply and shows in a chat: a command's echo, where the restored
+    reply has put the real password behind "Filling … with". Identity when the vault is off
+    or empty."""
+    try:
+        masked = _shared_redactor().mask(text)
+    except Exception as e:  # shown unmasked rather than not at all: the vault is not readable anyway
+        info(f"Vault: display masking skipped ({type(e).__name__}: {e})")
+        return text
+    if masked != text:
+        fine("Vault: a value in a line shown in a chat is masked")  # per echo, and per redraw of the history
+    return masked
 
 
 @dataclass(frozen=True)

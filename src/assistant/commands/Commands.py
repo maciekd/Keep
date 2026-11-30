@@ -25,7 +25,7 @@ from assistant.agents.BuildPreflight import BuildPreflight
 from assistant.agents.CodeQualityMaintainer import (CodeQualityMaintainer, IssueDraft, JobPullRequest,
                                                     build_model_refusal)
 from common.ConfigManager import ConfigManager
-from common import Backup, ConfigSchema, ConfigStore, FullDiskAccess, IntegrationDirs, Platform, Watchdog
+from common import Backup, BrowseFillMask, ConfigSchema, ConfigStore, FullDiskAccess, IntegrationDirs, Platform, Watchdog
 from common.ConfigStore import ConfigStoreError
 from common.DevelopmentConfig import PREPEND_USER_QUERY_KEY
 from assistant.ChannelProfile import AUTONOMOUS
@@ -39,7 +39,7 @@ from assistant.integration.music import MusicSystem as music
 from assistant.integration.music.SpotifyAccount import SpotifyAccount
 from common.FloxyDatabase import FloxyDatabase
 from common.vault.Vault import Vault, VaultError, DuplicateSecret, KINDS
-from common.vault.Redactor import redact_for_storage
+from common.vault.Redactor import mask_for_display, redact_for_storage
 
 
 def normalize_llm_escapes(text: str) -> str:
@@ -2672,12 +2672,13 @@ class Commands:
 
     def echo_text(self, command: str, params) -> Optional[str]:
         """What a chat shows for a command call: its description, the call itself for a
-        command without a describe_ method, None for one whose description is empty."""
+        command without a describe_ method, None for one whose description is empty. A vault
+        value is shown masked: the reply the call is read from has the real one restored."""
         text = self.describe(command, params)
         if text is None and not hasattr(self._owner(command.strip()), "describe_" + command.strip()):
             params_display = ", ".join(params) if isinstance(params, list) else str(params)
-            return f"{command}({params_display})"
-        return text
+            text = f"{command}({params_display})"
+        return mask_for_display(text) if text else text
 
     def echo_body(self, command: str, params) -> Optional[str]:
         """What a command call says to somebody — the text of a `post_message` — for a chat
@@ -2892,9 +2893,11 @@ class Commands:
         target = label if label else f"element {idx}"
         if value is not None:
             value = value.strip()
-            if value.endswith('\\n'):
-                return f"Filling {target} with '{value[:-2].rstrip()}' and pressing Enter"
-            return f"Filling {target} with '{value}'"
+            enter = value.endswith('\\n')
+            typed = value[:-2].rstrip() if enter else value
+            # The vault masks only what it holds: a password typed from the chat, a card's code.
+            shown = BrowseFillMask.MASK if self.web_access.fill_is_secret(idx) else f"'{typed}'"
+            return f"Filling {target} with {shown}" + (" and pressing Enter" if enter else "")
         return f"Clicking on {target}"
 
     def describe_browse_key(self, p):

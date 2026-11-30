@@ -399,6 +399,7 @@ class WebAccess(Integration):
         # Per snapshot index: owning iframe CDP target id, or None for the main page.
         self._browse_snapshot_frame_ids: list = []
         self._browse_snapshot_labels: list[str] = []  # parallel labels for human-readable describe
+        self._browse_snapshot_secret: list[bool] = []  # parallel: a password, card or credential field
         self._browse_cross_origin_frame_hosts: list[str] = []  # of the last snapshot, for browse_network
         self._browse_frame_sessions: dict = {}  # iframe target id -> attached devtools session id
         self._blank_frame_target_ids = frozenset()
@@ -3644,6 +3645,9 @@ class WebAccess(Integration):
             }
 
             if (tag === 'input' || tag === 'textarea' || el.isContentEditable) {
+                // What the field calls itself, never rendered: tells a card or credential field.
+                rec.hint = ['name', 'id', 'autocomplete', 'placeholder', 'aria-label']
+                    .map(a => el.getAttribute(a) || '').join(' ');
                 rec.value = el.value !== undefined ? el.value : (el.innerText || '');
                 if (type === 'checkbox' || type === 'radio') rec.checked = el.checked;
             } else if (tag === 'select') {
@@ -4097,6 +4101,7 @@ class WebAccess(Integration):
         if not result or not isinstance(result, dict):
             self._browse_snapshot_frame_ids = []
             self._browse_snapshot_labels = []
+            self._browse_snapshot_secret = []
             self._browse_cross_origin_frame_hosts = []
             return SnapshotFormat.NO_ELEMENTS
 
@@ -4157,6 +4162,8 @@ class WebAccess(Integration):
 
         self._browse_snapshot_frame_ids = frame_ids
         self._browse_snapshot_labels = [(r.get('label') or '').strip() for r in records]
+        self._browse_snapshot_secret = [
+            self._is_secret_field(r.get('type'), f"{r.get('label') or ''} {r.get('hint') or ''}") for r in records]
 
         url = ''
         title = ''
@@ -4312,9 +4319,14 @@ class WebAccess(Integration):
     def _fill_log_value(cls, meta: dict, value: str) -> str:
         """What the log shows of a value typed into a field: the value, or its length alone
         for a password field and for one that names itself as a card or credential field."""
-        if meta.get('type') == 'password' or cls._FILL_SECRET_FIELD_RE.search(meta.get('hint') or ''):
+        if cls._is_secret_field(meta.get('type'), meta.get('hint')):
             return f"{cls._NETWORK_SECRET_MASK} ({len(value)} chars, a card or credential field)"
         return repr(value)
+
+    @classmethod
+    def _is_secret_field(cls, type_: Optional[str], hint: Optional[str]) -> bool:
+        """A password field, or one that names itself as a card or credential field."""
+        return type_ == 'password' or bool(cls._FILL_SECRET_FIELD_RE.search(hint or ''))
 
     def _snapshot_frame_id(self, idx: int):
         """Owning iframe target id for a snapshot index, or None for the main page."""
@@ -4768,6 +4780,7 @@ class WebAccess(Integration):
         self._dialog_notes = []
         self._browse_snapshot_frame_ids = []
         self._browse_snapshot_labels = []
+        self._browse_snapshot_secret = []
         self._browse_cross_origin_frame_hosts = []
         self._browse_frame_sessions = {}
         self._blank_frame_target_ids = frozenset()
@@ -6009,6 +6022,14 @@ class WebAccess(Integration):
         if idx < 0 or idx >= len(self._browse_snapshot_labels):
             return None
         return self._browse_snapshot_labels[idx] or None
+
+    def fill_is_secret(self, idx: int) -> bool:
+        """Whether what is typed into snapshot index *idx* stays out of a chat: a password, card
+        or credential field of the current snapshot — and any index the snapshot does not hold,
+        where the field is not known."""
+        if idx < 0 or idx >= len(self._browse_snapshot_secret):
+            return True
+        return self._browse_snapshot_secret[idx]
 
     def get_last_screenshot(self) -> tuple[Optional[bytes], Optional[str]]:
         """Return (png_bytes, path) for the most recent browse_screenshot, or (None, None) if none cached."""

@@ -231,6 +231,22 @@ class TestSnapshotFrameMerging:
                 patch.object(WebAccess, '_async_eval_in_frame_target', new=frame_eval):
             return run(wa._async_take_snapshot())
 
+    def test_the_snapshot_knows_which_fields_keep_their_value_out_of_a_chat(self):
+        wa = make_wa()
+        wa._tab = SimpleNamespace(target=FakeTargetInfo('main', 'page', 'https://shop.example/kassa'))
+        frame = FakeTargetInfo('ft1', url='https://pay.klarna.com/frame')
+        frame_eval = AsyncMock(return_value={'records': [
+            {'tag': 'input', 'type': 'text', 'label': 'Förnamn', 'hint': 'first_name  given-name  '},
+            {'tag': 'input', 'type': 'password', 'label': 'Lösenord', 'hint': 'login_field   '},
+            {'tag': 'input', 'type': 'tel', 'label': 'Kod', 'hint': 'field_3  cc-csc  '},
+            {'tag': 'input', 'type': 'text', 'label': 'CVC'}]})
+
+        self._snapshot(wa, [frame], frame_eval)
+
+        # [0] is the main page's button; an index the snapshot does not hold is not known to be safe.
+        assert [wa.fill_is_secret(i) for i in range(5)] == [False, False, True, True, True]
+        assert wa.fill_is_secret(5) and wa.fill_is_secret(-1)
+
     def test_frame_elements_merge_with_offset_indices(self):
         wa = make_wa()
         wa._tab = SimpleNamespace(target=FakeTargetInfo('main', 'page', 'https://shop.example/kassa'))

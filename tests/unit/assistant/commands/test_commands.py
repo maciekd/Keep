@@ -1755,18 +1755,29 @@ class TestDescribeDispatcher:
 
     def test_describe_browse_act_with_value_says_filling(self, commands_instance):
         commands_instance.web_access.get_snapshot_label = Mock(return_value="Email")
+        commands_instance.web_access.fill_is_secret = Mock(return_value=False)
         assert commands_instance.describe("browse_act", "2=test@example.com") == \
             "Filling Email with 'test@example.com'"
 
     def test_describe_browse_act_with_enter_marker(self, commands_instance):
         commands_instance.web_access.get_snapshot_label = Mock(return_value="Search")
+        commands_instance.web_access.fill_is_secret = Mock(return_value=False)
         assert commands_instance.describe("browse_act", "2=shampoo\\n") == \
             "Filling Search with 'shampoo' and pressing Enter"
 
     def test_describe_browse_act_batch_describes_each_op(self, commands_instance):
         commands_instance.web_access.get_snapshot_label = Mock(return_value=None)
+        commands_instance.web_access.fill_is_secret = Mock(return_value=False)
         assert commands_instance.describe("browse_act", "2=foo; 3") == \
             "Filling element 2 with 'foo' · Clicking on element 3"
+
+    def test_describe_browse_act_keeps_what_goes_into_a_secret_field_out(self, commands_instance):
+        # Not a vault value: a password the user typed in the chat, a card's security code.
+        commands_instance.web_access.get_snapshot_label = Mock(return_value="Lösenord")
+        commands_instance.web_access.fill_is_secret = Mock(side_effect=lambda idx: idx == 4)
+        text = commands_instance.describe("browse_act", "3=marcus; 4=hunter2-Tr0ub4dor\\n")
+        assert "marcus" in text and "Lösenord" in text and "Enter" in text
+        assert "hunter2" not in text and "Tr0ub4dor" not in text
 
     def test_describe_browse_key_with_index_uses_label(self, commands_instance):
         commands_instance.web_access.get_snapshot_label = Mock(return_value="Search box")
@@ -1807,6 +1818,39 @@ class TestDescribeDispatcher:
                 "Sending iMessage to Alice (+12345678901)"
         finally:
             IMessageIntegration.reset_instance()
+
+
+@pytest.mark.unit
+class TestEchoMasksVaultValues:
+    """A chat's echo is worded from the reply with its placeholders restored: the real value
+    is in the call, and only its masked form may be in the line."""
+    PASSWORD = "c0rrect-H0rse#staple"
+
+    @pytest.fixture
+    def vault(self, tmp_path, monkeypatch):
+        from common.vault import Redactor as redactor_module
+        from common.vault.Vault import Vault
+        vault = Vault(tmp_path / "vault.bin", "pw")
+        vault.add("password", "Shop password", self.PASSWORD, id="shop-password")
+        monkeypatch.setattr(redactor_module, "_storage_redactor", None)
+        with patch.object(Vault, "get_instance", return_value=vault):
+            yield vault
+
+    def test_a_fill_of_an_ordinary_field_shows_the_masked_form(self, commands_instance, vault):
+        commands_instance.web_access.get_snapshot_label = Mock(return_value="Kod")
+        commands_instance.web_access.fill_is_secret = Mock(return_value=False)
+        echo = commands_instance.echo_text("browse_act", [f"7={self.PASSWORD}"])
+        assert "Kod" in echo and self.PASSWORD not in echo
+        assert vault.get("shop-password").masked in echo
+
+    def test_any_commands_description_is_masked(self, commands_instance, vault):
+        echo = commands_instance.echo_text("remember", [f"the shop login is {self.PASSWORD}"])
+        assert "the shop login is" in echo and self.PASSWORD not in echo
+
+    def test_the_bare_call_of_a_command_without_a_description_is_masked(self, commands_instance, vault):
+        commands_instance.cmd_shop_login = lambda *a: ""
+        echo = commands_instance.echo_text("shop_login", ["marcus", self.PASSWORD])
+        assert "shop_login" in echo and "marcus" in echo and self.PASSWORD not in echo
 
 
 # ---------------------------------------------------------------------------

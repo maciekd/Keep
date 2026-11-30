@@ -279,6 +279,24 @@ def stocked_singleton(stocked, monkeypatch):
 
 
 @pytest.mark.unit
+class TestMaskForDisplay:
+    def test_values_become_their_masked_forms(self, stocked_singleton):
+        out = redactor_module.mask_for_display("Filling Card with '4111 1111 1111 1111'")
+        assert out == f"Filling Card with '{stocked_singleton.get('marcus-visa').masked}'"
+        assert "4111" not in out
+
+    def test_a_text_without_a_value_is_left_alone(self, stocked_singleton):
+        text = "Clicking on Logga in"
+        assert redactor_module.mask_for_display(text) is text
+
+    def test_a_vault_that_cannot_open_still_shows_the_line(self, monkeypatch):
+        monkeypatch.setattr(Vault, "get_instance", classmethod(lambda cls: (_ for _ in ()).throw(RuntimeError("locked"))))
+        monkeypatch.setattr(redactor_module, "_storage_redactor", None)
+        text = "Clicking on Logga in"
+        assert redactor_module.mask_for_display(text) is text
+
+
+@pytest.mark.unit
 class TestRedactForStorage:
     def test_values_become_placeholders(self, stocked_singleton):
         out = redactor_module.redact_for_storage("pay with 4111 1111 1111 1111, mail m@mlab.test")
