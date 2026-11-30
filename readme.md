@@ -35,6 +35,7 @@ Talks to you by chat, terminal and voice, and integrates with your life: shoppin
 </table>
 
 <table>
+<tr></tr>
 <tr>
 <td>
 
@@ -60,6 +61,7 @@ curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | b
 ```
 
 <table>
+<tr></tr>
 <tr>
 <td>
 
