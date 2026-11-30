@@ -141,6 +141,72 @@ class TestDownload:
         assert FishLocalModel(Settings()).percent() == 100
 
 
+class TestStoppedWhileFetching:
+    """Other settings or a restart stop a run that may be hours into its 24 GB."""
+
+    @pytest.fixture
+    def loads(self, fish_home, monkeypatch):
+        loaded = []
+        monkeypatch.setattr(fish, "_mlx_load", lambda path: loaded.append(path) or fish_home.model)
+        return loaded
+
+    def test_a_run_stopped_during_its_download_leaves_what_arrived_and_calls_nothing_complete(self, fish_home, loads, monkeypatch):
+        arriving, release = threading.Event(), threading.Event()
+
+        def slow_hub(build, target):
+            (target / "weights.safetensors").write_bytes(b"0" * (SMALL // 2))
+            arriving.set()
+            release.wait(FAILURE_BOUND)
+
+        monkeypatch.setattr(fish, "_hub_download", slow_hub)
+        monkeypatch.setattr(fish, "POLL_SECONDS", 0.01)
+        run = FishLocalModel(Settings())
+        run.start()
+        try:
+            assert arriving.wait(FAILURE_BOUND)
+            run.stop()
+            # the thread ends without waiting for the hub, which is still in its call
+            assert wait_until(lambda: not run._thread.is_alive())
+        finally:
+            release.set()
+
+        assert run.state == fish.STOPPED and loads == []
+        assert not fish.downloaded("4bit")
+        assert fish.on_disk(fish.model_dir("4bit")) == SMALL // 2
+
+    def test_a_run_stopped_as_its_download_ends_does_not_load_the_model(self, fish_home, loads, monkeypatch):
+        run = FishLocalModel(Settings())
+
+        def hub(build, target):
+            (target / "weights.safetensors").write_bytes(b"0" * build.size)
+            run.stop()
+
+        monkeypatch.setattr(fish, "_hub_download", hub)
+        run._run()
+        assert run.state == fish.STOPPED and loads == []
+
+    def test_a_run_stopped_before_it_began_fetches_nothing(self, fish_home, loads):
+        run = FishLocalModel(Settings())
+        run.stop()
+        run._run()
+        assert fish_home.hub == [] and loads == [] and run.state == fish.STOPPED
+
+    def test_a_run_stopped_during_its_warm_up_never_says_it_is_ready(self, fish_home, monkeypatch):
+        fish_home.have()
+        run = FishLocalModel(Settings())
+        generate = fish_home.model.generate
+
+        def stopped_at_the_warm_up(text, **kwargs):
+            if text == fish.WARMUP_TEXT:
+                run.stop()
+            return generate(text, **kwargs)
+
+        monkeypatch.setattr(fish_home.model, "generate", stopped_at_the_warm_up)
+        run._run()
+        assert run.state == fish.STOPPED
+        assert list(run.speak("The door is locked.", lambda: False)) == []
+
+
 class TestOwnVoice:
     def test_the_first_start_makes_a_voice_without_a_reference_and_speaks_in_it_from_then_on(self, fish_home):
         run = _ready()
