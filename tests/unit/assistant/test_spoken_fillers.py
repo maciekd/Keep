@@ -10,11 +10,18 @@ def _phrases(path):
 
 
 @pytest.mark.parametrize("path", LISTS, ids=lambda p: p.stem)
-def test_every_list_has_ten_phrases_and_no_two_alike(path):
+def test_every_list_has_phrases_to_vary_between_and_no_two_alike(path):
     phrases = _phrases(path)
 
-    assert len(phrases) == 10
-    assert len({p.lower() for p in phrases}) == 10
+    assert len(phrases) > SpokenFillers.RECENT + 1
+    assert len({p.lower() for p in phrases}) == len(phrases)
+
+
+@pytest.mark.parametrize("path", LISTS, ids=lambda p: p.stem)
+def test_every_phrase_trails_off(path):
+    """A filler is said while something is still going on: it ends in an ellipsis, which
+    the voice reads as a pause rather than a statement."""
+    assert all(phrase.endswith("...") and not phrase.endswith("....") for phrase in _phrases(path))
 
 
 def test_a_phrase_comes_from_the_list_of_the_request_language():

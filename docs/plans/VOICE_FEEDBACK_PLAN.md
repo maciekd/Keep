@@ -9,11 +9,11 @@ take. The text chat shows every command as a row; voice shows none.
 Two things close the gap:
 
 - **Command rows** on the voice screen, as the chat draws them.
-- **A spoken filler** ("Let me check.") the moment the lookup starts.
+- **A spoken filler** ("Let me check...") the moment the lookup starts.
 
 ```
 <user>  Hey, logs looking good?
-<ai>    Reading the log              ← the line appears, "Let me check." is spoken
+<ai>    Reading the log              ← the line appears, "Let me check..." is spoken
         Hey! Yes, the logs look good.
 ```
 
@@ -108,7 +108,7 @@ server-sound request on the server's speakers, the outposts are muted first.
   that is not stop-and-wait, a second one in the turn, a round that spoke before the command, or a
   language without a list.
 - The filler's audio is delivered and its text is in neither the history nor the text stream.
-- Every list file has ten phrases and no two alike.
+- Every list file has more phrases than a pick leaves out, each ending in an ellipsis, and no two alike.
 
 ## Not in this plan
 
@@ -122,17 +122,18 @@ server-sound request on the server's speakers, the outposts are muted first.
 
 ## The lists
 
-Written in each language, not translated; informal address. Spanish and Portuguese are worded for
+Written in each language, not translated; informal address; each ends in an ellipsis, so the voice trails off
+instead of stating it. Spanish and Portuguese are worded for
 both sides of the Atlantic, since regional variants share a list.
 
-- **en** — Let me check. · One moment. · Let me take a look. · Just a second. · Hang on a sec. · Let me see. · Give me a moment. · Okay, checking now. · Hmm, let me look. · Bear with me.
-- **sv** — Vänta, jag kollar. · Ett ögonblick. · Jag ska se efter. · Två sekunder bara. · Nu ska vi se. · Jag kollar upp det. · Häng kvar lite. · Låt mig titta. · En liten stund. · Mm, jag kollar.
-- **no** — Et øyeblikk. · Jeg skal sjekke. · La meg se. · To sekunder. · Vent litt. · Jeg tar en titt. · Nå skal vi se. · Bare et sekund. · Det finner jeg ut. · Et lite øyeblikk.
-- **da** — Et øjeblik. · Jeg tjekker lige. · Lad mig se. · Lige to sekunder. · Vent lige lidt. · Jeg kigger på det. · Nu skal vi se. · Bare et sekund. · Det finder jeg ud af. · Jeg ser lige efter.
-- **de** — Moment, ich schau mal. · Einen Augenblick. · Ich sehe kurz nach. · Sekunde, bitte. · Mal sehen. · Ich schau gleich nach. · Kleinen Moment noch. · Das prüfe ich kurz. · Warte kurz. · Gleich hab ich's.
-- **nl** — Momentje. · Ik kijk even. · Even kijken. · Een ogenblik. · Ik zoek het op. · Wacht even. · Ik ga het na. · Eén tel. · Even checken. · Komt eraan.
-- **fr** — Un instant. · Je regarde ça. · Laisse-moi vérifier. · Deux petites secondes. · Voyons voir. · Je jette un œil. · Attends, je vérifie. · Ça arrive. · Je m'en occupe. · Une seconde, je regarde.
-- **es** — Un momento. · Déjame ver. · Ahora lo miro. · Dame un segundo. · A ver, a ver. · Déjame revisarlo. · Espera un momentito. · Enseguida te digo. · Lo miro ahora mismo. · Un segundito.
-- **it** — Un attimo. · Fammi controllare. · Do un'occhiata. · Un secondo solo. · Vediamo un po'. · Controllo subito. · Aspetta un momento. · Guardo subito. · Dammi un istante. · Ora verifico.
-- **pt** — Um momento. · Só um instante. · Vou verificar. · Já vejo isso. · Um segundinho. · Vamos ver. · Vou dar uma olhada. · Espera um pouco. · Já te digo. · Deixa ver.
-- **pl** — Chwileczkę. · Już sprawdzam. · Zaraz zobaczę. · Sekundkę. · Daj mi chwilę. · Zobaczmy. · Już patrzę. · Moment, sprawdzę. · Poczekaj chwilę. · Zaraz to sprawdzę.
+- **en** — Let me check... · One moment... · Let me take a look... · Just a second... · Hang on a sec... · Let me see... · Give me a moment... · Okay, checking now... · Hmm, let me look... · Bear with me...
+- **sv** — Vänta, jag kollar... · Ett ögonblick... · Jag ska se efter... · Två sekunder bara... · Nu ska vi se... · Häng kvar lite... · Låt mig titta... · En liten stund... · Mm, jag kollar...
+- **no** — Et øyeblikk... · Jeg skal sjekke... · La meg se... · To sekunder... · Vent litt... · Jeg tar en titt... · Nå skal vi se... · Bare et sekund... · Det finner jeg ut... · Et lite øyeblikk...
+- **da** — Et øjeblik... · Jeg tjekker lige... · Lad mig se... · Lige to sekunder... · Vent lige lidt... · Jeg kigger på det... · Nu skal vi se... · Bare et sekund... · Det finder jeg ud af... · Jeg ser lige efter...
+- **de** — Moment, ich schau mal... · Einen Augenblick... · Ich sehe kurz nach... · Sekunde, bitte... · Mal sehen... · Ich schau gleich nach... · Kleinen Moment noch... · Das prüfe ich kurz... · Warte kurz... · Gleich hab ich's...
+- **nl** — Momentje... · Ik kijk even... · Even kijken... · Een ogenblik... · Ik zoek het op... · Wacht even... · Ik ga het na... · Eén tel... · Even checken... · Komt eraan...
+- **fr** — Un instant... · Je regarde ça... · Laisse-moi vérifier... · Deux petites secondes... · Voyons voir... · Je jette un œil... · Attends, je vérifie... · Ça arrive... · Je m'en occupe... · Une seconde, je regarde...
+- **es** — Un momento... · Déjame ver... · Ahora lo miro... · Dame un segundo... · A ver, a ver... · Déjame revisarlo... · Espera un momentito... · Enseguida te digo... · Lo miro ahora mismo... · Un segundito...
+- **it** — Un attimo... · Fammi controllare... · Do un'occhiata... · Un secondo solo... · Vediamo un po'... · Controllo subito... · Aspetta un momento... · Guardo subito... · Dammi un istante... · Ora verifico...
+- **pt** — Um momento... · Só um instante... · Vou verificar... · Já vejo isso... · Um segundinho... · Vamos ver... · Vou dar uma olhada... · Espera um pouco... · Já te digo... · Deixa ver...
+- **pl** — Chwileczkę... · Już sprawdzam... · Zaraz zobaczę... · Sekundkę... · Daj mi chwilę... · Zobaczmy... · Już patrzę... · Moment, sprawdzę... · Poczekaj chwilę... · Zaraz to sprawdzę...

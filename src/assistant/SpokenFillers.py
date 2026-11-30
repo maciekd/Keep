@@ -8,7 +8,7 @@ from common.logging import info, trace
 
 
 class SpokenFillers:
-    """Picks the short phrase a spoken request says while a lookup runs ("Let me check.").
+    """Picks the short phrase a spoken request says while a lookup runs ("Let me check...").
 
     The lists are `res/fillers/<lang>.txt`, one phrase a line, each written in its own
     language rather than translated. A language without a list has no filler: silence is

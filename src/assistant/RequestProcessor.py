@@ -211,7 +211,7 @@ class RequestProcessor:
         self.turn_started: float | None = None
         self._silent_end_followed_up = False
         self._cap_hit_followed_up = False
-        # The spoken filler ("Let me check."): one a request, decided as its first
+        # The spoken filler ("Let me check..."): one a request, decided as its first
         # stop-and-wait command starts (command_started). The phrase waits here for the
         # round's text feed (_text_only), which hands it to the synthesizer.
         self._filler_decided = False
