@@ -2535,6 +2535,65 @@ class TestTheCheckWritesToAQuietOwner:
         assert [c.kwargs["reason"] for c in telemetry.reactivation_nudge.call_args_list] == [
             self.reactivation.REASON_REFUSED, self.reactivation.REASON_EMPTY]
 
+    def test_a_check_dropped_behind_the_ones_ahead_of_it_is_reported_as_busy(self):
+        mgr, mock_llm = make_manager()
+        telemetry = Mock()
+        step = self.reactivation.due()
+        mgr.activity_check_lock.acquire()       # the check ahead of this one
+        try:
+            with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry), \
+                    patch('assistant.agents.AutonomousActionManager.ACTIVITY_CHECK_LOCK_TIMEOUT_SECONDS', 0):
+                mgr.activity_check(nudge=step)
+            # the lock is the running check's: the dropped one must not have released it
+            assert mgr.activity_check_lock.locked()
+        finally:
+            mgr.activity_check_lock.release()
+
+        reported = telemetry.reactivation_nudge.call_args.kwargs
+        assert (reported["outcome"], reported["reason"]) == (self.reactivation.OUTCOME_UNANSWERED,
+                                                             self.reactivation.REASON_BUSY)
+        mock_llm.think_with_messages.assert_not_called()
+        assert self.reactivation.due().number == step.number
+
+    def test_a_check_the_user_cut_short_before_it_wrote_is_reported_as_having_given_way(self):
+        from assistant.agents.AutonomousActionManager import _UserTookOver
+        mgr, _ = make_manager()
+        telemetry = Mock()
+        step = self.reactivation.due()
+
+        with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry), \
+                patch.object(mgr, '_activity_check_inner', side_effect=_UserTookOver("mid-check")), \
+                patch.object(mgr, 'is_user_interaction_active', return_value=False), \
+                patch.object(mgr, '_retry_when_quiet'):
+            mgr.activity_check(nudge=step)
+
+        assert telemetry.reactivation_nudge.call_args.kwargs["reason"] == self.reactivation.REASON_GAVE_WAY
+
+    def _refused_then(self, fallback_reply):
+        """A check whose model refuses and whose fallback raises or returns *fallback_reply*;
+        the nudge reports and the step the check carried."""
+        mgr, mock_llm = make_manager(prompt_manager=make_mock_prompt_manager())
+        mock_llm.handles_thinking_internally.return_value = True
+        mock_llm.think_with_messages.side_effect = LLMRefusalError("refused")
+        fallback = mock_llm.refusal_fallback.return_value
+        fallback.think_with_messages.side_effect = [fallback_reply]
+        telemetry = Mock()
+        step = self.reactivation.due()
+        with patch.object(self.reactivation.Telemetry, "get_instance", return_value=telemetry):
+            mgr.activity_check(nudge=step)
+        return [c.kwargs for c in telemetry.reactivation_nudge.call_args_list], step
+
+    def test_a_fallback_that_refuses_too_is_reported_as_a_refusal(self):
+        (reported,), step = self._refused_then(LLMRefusalError("refused too"))
+        assert (reported["outcome"], reported["reason"]) == (self.reactivation.OUTCOME_UNANSWERED,
+                                                             self.reactivation.REASON_REFUSED)
+        assert self.reactivation.due().number == step.number
+
+    def test_a_no_from_the_fallback_is_the_answer_and_nothing_is_reported_unanswered(self):
+        (reported,), _ = self._refused_then("NO")
+        assert reported["outcome"] == self.reactivation.OUTCOME_DECLINED and not reported.get("reason")
+        assert self.reactivation.due() is None
+
     def test_a_refusal_after_the_check_posted_does_not_take_the_message_back(self):
         _, step = self.check("", ["post_message(owner, The photo index is done)"])
 

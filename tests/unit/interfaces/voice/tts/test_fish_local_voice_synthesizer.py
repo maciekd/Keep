@@ -164,6 +164,20 @@ class TestTheMonitorsView:
         assert FishLocalModel.current(Settings()) is None
 
 
+class TestHealth:
+    def test_a_voice_clip_deleted_under_a_running_model_is_an_error_that_names_it(self, fish_home, section):
+        clip = fish_home.tmp / "marcus.wav"
+        clip.write_bytes(b"RIFF")
+        section.update(voice=str(clip), voice_text="Hello there.")
+        fish_home.have()
+        engine = FishLocalVoiceSynthesizer()
+        assert wait_until(FishLocalVoiceSynthesizer.ready)
+        assert engine.check_health() is True
+        clip.unlink()
+        with pytest.raises(RuntimeError, match="marcus.wav"):
+            engine.check_health()
+
+
 class TestSynthesis:
     def test_each_unit_is_generated_and_reaches_the_pipeline_as_24k_pcm(self, speaking, fish_home):
         audio = _say(speaking, "Sure, the lights ", "are on. The door is locked.")
@@ -199,6 +213,24 @@ class TestSynthesis:
         speaking._run_synthesis()
         assert speaking.audio_queue.get_nowait() is None
         assert fish_home.model.spoken() == []
+
+    def test_a_reply_streamed_through_the_engine_comes_out_as_audio_and_ends(self, speaking, fish_home):
+        """`start` as the dialog calls it: the LLM's chunks in, PCM out, and an end to the stream."""
+        with patch.object(FishLocalVoiceSynthesizer, "END_OF_STREAM_GRACE_S", 0), \
+                patch.object(speaking, "name_replacements", return_value=[]):
+            audio = list(speaking.start(iter(["The lights ", "are on. The door ", "is locked."])))
+        assert fish_home.model.spoken() == ["The lights are on.", "The door is locked."]
+        seconds_in = 2 * fish_home.model.pieces * 441 / 44100
+        assert abs(sum(len(piece) for piece in audio) / 2 / 24000 - seconds_in) < 0.001
+
+    def test_a_second_reply_does_not_start_with_what_the_last_one_left_unsaid(self, speaking, fish_home):
+        speaking.text_queue.put("left over from a killed reply.")
+        speaking.audio_queue.put(b"\x01\x00" * 240)
+        with patch.object(FishLocalVoiceSynthesizer, "END_OF_STREAM_GRACE_S", 0), \
+                patch.object(speaking, "name_replacements", return_value=[]):
+            audio = list(speaking.start(iter(["Good night."])))
+        assert fish_home.model.spoken() == ["Good night."]
+        assert b"\x01\x00" * 240 not in audio
 
     def test_a_voice_made_anew_gets_phrase_recordings_of_its_own(self, speaking):
         """The phrase cache is keyed by `voice_id`: a re-rolled voice must not answer in the old one's recordings."""
