@@ -20,7 +20,7 @@ from common.logging import error, info, trace
 from interfaces.http import WireFormat
 
 # Keys a JSON POST body may carry in place of query-string args.
-BODY_ARGS = ('query', 'text', 'source', 'user', 'lang', 'ai', 'location')
+BODY_ARGS = ('query', 'text', 'source', 'user', 'fallback_user', 'lang', 'ai', 'location')
 
 
 @dataclass

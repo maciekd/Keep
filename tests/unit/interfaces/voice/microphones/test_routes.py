@@ -384,6 +384,38 @@ class TestAcceptTranscription:
         assert ctx.user is None
         assert ctx.note.startswith("in a group\n") and "not be identified" in ctx.note
 
+    def test_the_fallback_user_is_who_an_unrecognised_voice_is(self, routes, deps):
+        """The app names whose phone it is; no note then says the speaker is unknown."""
+        deps.speaker_identifier().get_last_identified_user.return_value = None
+        ctx = RequestContext()
+        routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "fallback_user": "Frances"}), ctx)
+        assert ctx.user == "Frances" and ctx.note is None
+
+    def test_a_recognised_voice_wins_over_the_fallback_user(self, routes, deps):
+        from interfaces.voice.speaker_id.SpeakerIdentifier import SpeakerIdentifier
+        deps.speaker_identifier().get_last_identified_user.return_value = "charlotte"
+        deps.speaker_identifier().names_of = SpeakerIdentifier.names_of
+        deps.speaker_identifier().is_candidate.return_value = False
+        ctx = RequestContext()
+        routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "fallback_user": "Frances"}), ctx)
+        assert ctx.user == "charlotte"
+
+    @pytest.mark.parametrize("fallback, speaker", [("Frances", "frances"), ("Ingeborg", "charlotte or frances")])
+    def test_the_fallback_user_settles_two_voices_too_close_to_call_when_it_is_one_of_them(self, routes, deps,
+                                                                                         fallback, speaker):
+        from interfaces.voice.speaker_id.SpeakerIdentifier import SpeakerIdentifier
+        deps.speaker_identifier().get_last_identified_user.return_value = SpeakerIdentifier.either_of("frances", "charlotte")
+        deps.speaker_identifier().names_of = SpeakerIdentifier.names_of
+        deps.speaker_identifier().is_candidate.return_value = False
+        ctx = RequestContext()
+        routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "fallback_user": fallback}), ctx)
+        assert ctx.user == speaker
+
+    def test_a_request_that_names_its_user_never_asks_for_the_fallback(self, routes, deps):
+        ctx = RequestContext(user="Marcus")
+        routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "fallback_user": "Frances"}), ctx)
+        assert ctx.user == "Marcus"
+
     def test_a_spoken_turn_is_said_to_be_from_nobody_known_even_before_a_model_is_loaded(self, routes, deps):
         """A server with no voice enrolled loads no speaker model, and its speaker is as
         unknown as one a model failed to match: unsaid, the LLM takes them for whoever the

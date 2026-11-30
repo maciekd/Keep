@@ -275,14 +275,26 @@ class MicrophoneRoutes:
         if not context.user:
             speaker_id = self.deps.speaker_identifier()
             identified_user = speaker_id.get_last_identified_user(max_age_seconds=20.0) if speaker_id else None
+            # Whose phone the app says it is (its settings' name): who the turn is from when the
+            # voice names nobody, and which of two voices too close to call.
+            fallback_user = str(req_data.args.get('fallback_user') or '').strip()
             from assistant import VoiceCandidates
             turn_note = None
+            if identified_user and fallback_user:
+                tied = speaker_id.names_of(identified_user)
+                settled = next((name for name in tied if name.casefold() == fallback_user.casefold()), None)
+                if len(tied) > 1 and settled:
+                    info(f"The voice is '{identified_user}': the client's fallback user settles it as {settled}")
+                    identified_user = settled
             if identified_user:
                 context.user = identified_user
                 info(f"User identified by voice: {identified_user}")
                 if speaker_id.is_candidate(identified_user):
                     turn_note = VoiceCandidates.unnamed_speaker_note(identified_user)
                     info(f"The speaker is the unnamed voice {identified_user}: the turn note asks for the name")
+            elif fallback_user:
+                context.user = fallback_user
+                info(f"Could not identify user using voice: the turn is from the client's fallback user, {fallback_user}")
             elif not text_source and self.deps.voice_id_enabled():
                 # Whether or not a model is loaded or anybody enrolled: unsaid, the LLM takes the
                 # speaker for whoever the turns before were from.
