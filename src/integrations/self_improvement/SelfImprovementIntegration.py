@@ -36,6 +36,7 @@ class SelfImprovementIntegration(Integration):
     show only under the next run's report (#211). A machine with too little memory for
     a build is said when the integration is switched on (`enable_note`) and when a build starts,
     and is no health state."""
+    category = "Keep itself"
 
     def __init__(self):
         super().__init__()

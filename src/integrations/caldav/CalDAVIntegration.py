@@ -26,6 +26,7 @@ class CalDAVIntegration(AccountHealth, Integration, CalendarSource):
     `shown_calendars`. The credentials and calendar names are read from config on every call;
     a changed list of accounts needs restart_integration. The health check tries every account
     and names the failing ones."""
+    category = "Mail & calendar"
     sensitive = True
 
     def __init__(self):

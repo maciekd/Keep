@@ -45,6 +45,7 @@ class AsekoIntegration(Integration):
     shows the last fetch (`last_units`). A reading is `statusValues[...]`, absent when the unit
     lacks the sensor and null when it has nothing to say; `readings` prints only what is there.
     The key is read from config on every call, so a `config_request` takes effect at once."""
+    category = "Home"
 
     @property
     def name(self) -> str:

@@ -24,6 +24,7 @@ class ElevenLabsVoiceSynthesizer(WebSocketVoiceSynthesizer, Integration):
     `close_socket` to end); the older flash/turbo/multilingual models speak the classic
     stream-input protocol (`bos`/`eos` text frames). `tts.elevenlabs.model` picks the model, so
     switching back to an old one is a config change."""
+    category = "Voices"
 
     CONFIG_SECTION = "elevenlabs"
     DEFAULT_MODEL = "eleven_v4_turbo"

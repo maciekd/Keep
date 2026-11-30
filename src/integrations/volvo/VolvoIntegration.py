@@ -79,6 +79,7 @@ class VolvoIntegration(Integration, VehicleProvider):
     navigation command, so those three stay the contract's Unsupported. `needs_2fa` is "the
     owner has to sign in": the monitor shows NEEDS_2FA with the login hint until the paste
     flow completes. Config is read at call time."""
+    category = "Cars"
     login_hint = "volvo_login() from the chat, or the console's Volvo tab"
 
     def __init__(self, session: Optional[requests.Session] = None):

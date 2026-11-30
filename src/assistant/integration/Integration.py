@@ -51,6 +51,8 @@ class Integration(SingletonMixin, ABC):
     # The names it was listed under before a rename: `IntegrationMonitor.find` still answers to
     # them, so a procedure or a memory written with the old name keeps working.
     former_names: tuple[str, ...] = ()
+    # The group the integrations page lists it under: one of `GROUPS` in docs/integrations/build.py.
+    category: str = ""
     # Its data is private (messages, mail, calendar, photos, cameras): the console's Catalog
     # tab tags it so, and the status of IntegrationMonitor carries the flag.
     sensitive: bool = False

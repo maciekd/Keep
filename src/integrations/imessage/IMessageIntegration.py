@@ -61,6 +61,7 @@ class IMessageIntegration(Integration, Feed, SmsCodeReader):
     and echoes its own sends into the history. A chat the assistant's own Messages account
     is in (the iMessage chat interface, when it runs) is left out of the feed: the same
     bubbles reach the history from that side."""
+    category = "Messages"
     sensitive = True
 
     poll_interval = POLL_INTERVAL

@@ -72,6 +72,7 @@ class FishLocalVoiceSynthesizer(VoiceSynthesizer, Integration):
     monitor lists it not configured, with the reason. The text is cut into clause and sentence
     units (ClauseBatcher), each generated in the install's reference voice and streamed as
     24 kHz int16 PCM."""
+    category = "Voices"
 
     CONFIG_SECTION = "fish_local"
     SUPPORTS_EMOTION_TAGS = True

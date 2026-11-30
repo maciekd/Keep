@@ -18,6 +18,7 @@ class CartesiaSonicVoiceSynthesizer(WebSocketVoiceSynthesizer, Integration):
     written.
 
     Streams over the websocket API."""
+    category = "Voices"
 
     # Can render emotion tags; whether the LLM is asked for them is the `tts.emotions`
     # config key (see VoiceSynthesizer.SUPPORTS_EMOTION_TAGS).

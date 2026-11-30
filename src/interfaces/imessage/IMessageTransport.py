@@ -208,6 +208,7 @@ class IMessageTransport(Integration, ChatTransport):
     satellite). Registered with the IntegrationMonitor by class, like the Telegram bot, so
     `restart_integration("iMessage Chat")` rebuilds it with a changed host; its switch is
     `interfaces.imessage.enabled`, not `enabled_integrations`."""
+    category = "Messages"
 
     sensitive = True            # the Catalog tags it: private messages pass through it
     source = SOURCE_IMESSAGE

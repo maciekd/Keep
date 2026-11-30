@@ -19,6 +19,7 @@ class XIntegration(Integration):
     Goes through xAI's server-side x_search tool. Reading individual posts needs no code here:
     the prompt instructs the LLM to rewrite x.com status URLs to api.fxtwitter.com and fetch
     them with open_url()."""
+    category = "Web"
 
     XAI_API_BASE = "https://api.x.ai/v1"
     MODEL = "grok-4.6"

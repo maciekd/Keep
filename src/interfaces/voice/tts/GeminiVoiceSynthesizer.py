@@ -19,6 +19,7 @@ class GeminiVoiceSynthesizer(VoiceSynthesizer, Integration):
     by a prompt.
 
     Streams over a bidirectional stream."""
+    category = "Voices"
 
     # Can render emotion tags; whether the LLM is asked for them is the `tts.emotions`
     # config key (see VoiceSynthesizer.SUPPORTS_EMOTION_TAGS).

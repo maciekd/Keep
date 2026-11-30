@@ -35,6 +35,7 @@ class PlejdIntegration(Integration, HomeAutomation):
     a write it cannot deliver (no link, a Bluetooth error) without raising, so PlejdLink watches
     its writes and judges the link by the Bluetooth client rather than pyplejd's own flag, which
     stays up on a lost client; a command on a dead link first tries one reconnect."""
+    category = "Home"
 
     def __init__(self):
         super().__init__()

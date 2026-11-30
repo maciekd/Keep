@@ -26,6 +26,7 @@ class HueIntegration(Integration, HomeAutomation):
     temperature, motion and light level.
 
     Talks to the bridge directly over its CLIP v2 API; hue_pair earns the application key."""
+    category = "Home"
 
     def __init__(self):
         super().__init__()

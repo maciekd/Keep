@@ -54,6 +54,7 @@ class RingIntegration(Integration, CameraProvider):
     in takes the Ring account and its 2FA code.
 
     Connects to the Ring API."""
+    category = "Cameras"
     sensitive = True
 
     def __init__(self, config_manager: Optional[ConfigManager] = None, config: Optional[Dict[str, Any]] = None):

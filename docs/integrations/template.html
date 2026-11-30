@@ -56,11 +56,18 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .legend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12.5px;color:var(--muted)}
 .legend b{font:500 11.5px var(--mono);color:var(--ink);margin-right:3px}
 
+.groups{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+.groups a{font:500 12.5px var(--sans);padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);text-decoration:none}
+.groups a:hover{color:var(--ink);border-color:var(--faint)}
+.group{scroll-margin-top:16px}
+.group[hidden]{display:none}
+.group h2{font:700 22px/1.2 var(--sans);letter-spacing:-.02em;margin:30px 0 12px;display:flex;align-items:baseline;gap:10px}
+.group h2 span{font:500 12px var(--mono);color:var(--faint);letter-spacing:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;scroll-margin-top:16px}
 .card:target{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 22%,transparent)}
 .card[hidden]{display:none}
-.card h2{font:650 20px/1.2 var(--sans);letter-spacing:-.015em;margin:0;overflow-wrap:anywhere}
+.card h3{font:650 20px/1.2 var(--sans);letter-spacing:-.015em;margin:0;overflow-wrap:anywhere}
 .card p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
 .what{font-weight:500}
 .does{font-size:13.5px;color:var(--muted)}
@@ -101,7 +108,8 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
     <ul class="legend">__LEGEND__</ul>
   </div>
 
-  <main class="grid" id="grid">
+  <nav class="groups" aria-label="Groups">__NAV__</nav>
+  <main id="grid">
 __CARDS__
   </main>
   <p class="none" id="none" hidden>Nothing here by that name. Ask Keep to build it.</p>
@@ -109,12 +117,13 @@ __CARDS__
   <footer class="foot">Built from the source at every push to master: each card is the integration's own docstring, as the console's Catalog tab shows it.</footer>
 </div>
 <script>
-const q = document.getElementById('q'), cards = [...document.querySelectorAll('.card')];
+const q = document.getElementById('q'), cards = [...document.querySelectorAll('.card')], groups = [...document.querySelectorAll('.group')];
 const texts = cards.map(card => card.textContent.toLowerCase());
 q.addEventListener('input', () => {
   const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   let shown = 0;
   cards.forEach((card, i) => shown += !(card.hidden = !words.every(word => texts[i].includes(word))));
+  groups.forEach(group => group.hidden = !group.querySelector('.card:not([hidden])'));
   document.getElementById('none').hidden = shown > 0;
 });
 addEventListener('keydown', e => {

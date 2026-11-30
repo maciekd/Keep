@@ -144,6 +144,7 @@ class WebAccess(Integration):
     Drives a headless Chrome via nodriver for the browse_* commands, web search and page
     fetches. Singleton; the browser lives on a dedicated asyncio loop thread and is started
     lazily."""
+    category = "Web"
     _instance: ClassVar[Optional['WebAccess']] = None
 
     @classmethod

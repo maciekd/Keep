@@ -19,6 +19,7 @@ class FishAudioVoiceSynthesizer(WebSocketVoiceSynthesizer, Integration):
     written.
 
     Streams over the websocket API."""
+    category = "Voices"
 
     # Fish S2.x renders bracket markers ([whisper], [laugh], ...) as audio, so stray
     # tags must reach the API instead of being stripped by the base class — while

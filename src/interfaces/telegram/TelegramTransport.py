@@ -203,6 +203,7 @@ class TelegramTransport(Integration, ChatTransport):
     replies, approval prompts and notifications there.
 
     Runs the bot: updates in, chat-layer rendering out."""
+    category = "Messages"
 
     source = SOURCE_TELEGRAM
     channel = "telegram"

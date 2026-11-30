@@ -100,6 +100,7 @@ class HusdataIntegration(Integration):
 
     One `alldata` read per poll, cached as the last snapshot; the two writes refuse a register
     the pump has not reported. Nothing beyond the gateway's own HTTP API."""
+    category = "Home"
 
     @property
     def name(self) -> str:

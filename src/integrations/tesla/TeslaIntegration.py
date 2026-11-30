@@ -28,6 +28,7 @@ class TeslaIntegration(Integration, VehicleProvider):
 
     A VehicleProvider: the `cars` toolkit and the CURRENT CAR INFO section reach it through
     the fleet, beside the other brands. Talks to the Tessie API; a car's handle is its VIN."""
+    category = "Cars"
 
     TESSIE_API_BASE = "https://api.tessie.com"
     DEFAULT_NAVIGATION_LOCALE = "en-US"

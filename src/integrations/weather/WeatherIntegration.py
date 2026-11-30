@@ -16,6 +16,7 @@ class WeatherIntegration(Integration):
     Fetches the forecast for the home location, so Keep can say what the weather will be.
 
     Uses the YR (met.no) API."""
+    category = "Everyday"
 
     @property
     def name(self) -> str:

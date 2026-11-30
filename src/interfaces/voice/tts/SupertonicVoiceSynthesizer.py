@@ -20,6 +20,7 @@ class SupertonicVoiceSynthesizer(VoiceSynthesizer, Integration):
     Runs the Supertonic ONNX model (Supertone/supertonic). It is batch-only, so the LLM's text
     is cut into clause and sentence units (ClauseBatcher) and its 44.1 kHz float32 audio packed
     as the pipeline's 24 kHz int16 PCM."""
+    category = "Voices"
 
     CONFIG_SECTION = "supertonic"
 

@@ -60,6 +60,7 @@ class SonosIntegration(Integration, MusicSystem):
     Radar) are hidden from a development-mode app's library; a Sonos favorite is the way to reach
     them. The Spotify app keys are required (`config_keys`): search is what the play commands
     start from. Until 2026-11-13 this was "Sonos & Spotify" in the folder `music`."""
+    category = "Music"
 
     former_names = ("Sonos & Spotify",)
 

@@ -56,6 +56,7 @@ class PhotosIntegration(Integration, Feed):
 
     Pours one history row per asset into the dialog history, as a Feed. check_health() verifies
     the library database and, once an hour, that iCloud photo downloads still work."""
+    category = "Photos & files"
     sensitive = True
     mac_only = True
     setup_after = "iCloud"

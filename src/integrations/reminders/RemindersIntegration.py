@@ -54,6 +54,7 @@ class RemindersIntegration(Integration):
     (fetchRemindersMatchingPredicate_completion_), so a fetch waits on the completion with a
     timeout; only open reminders are ever fetched, never the completed history. Two lists of
     the same name: the shared one wins, the shopping list being the one shared with the family."""
+    category = "Everyday"
     sensitive = True
     mac_only = True
 

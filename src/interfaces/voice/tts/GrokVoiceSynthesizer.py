@@ -17,6 +17,7 @@ class GrokVoiceSynthesizer(WebSocketVoiceSynthesizer, Integration):
     Speaks Keep's replies with xAI's Grok TTS, streamed while the answer is still being written.
 
     Streams over the websocket API."""
+    category = "Voices"
 
     CONFIG_SECTION = "grok"
 

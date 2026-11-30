@@ -25,6 +25,7 @@ class ImapMailIntegration(AccountHealth, Integration, MailSource):
     from config on every call, so a password set through config_set works without a rebuild;
     a changed list of accounts needs restart_integration. The health check tries every
     account and names the failing ones."""
+    category = "Mail & calendar"
     sensitive = True
 
     def __init__(self):

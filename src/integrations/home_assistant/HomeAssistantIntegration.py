@@ -79,6 +79,7 @@ class HomeAssistantIntegration(Integration, Feed, HomeAutomation):
     and scenes, controls them, and follows what happens in the house as a feed of events.
 
     One websocket carries the state, the commands and the event subscription."""
+    category = "Home"
 
     poll_interval = POLL_INTERVAL
     item_noun = "events"

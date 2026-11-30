@@ -267,6 +267,7 @@ class ICloudIntegration(Integration):
     The auto-2FA flow needs a reader of the Mac's text messages (`SmsCodeReader`, iMessage):
     with none live no code is requested on a timer — the user enters the one Apple sent, through
     the assistant (icloud_login_code) or the console's iCloud tab."""
+    category = "Everyday"
     sensitive = True
     login_hint = ("Apple texted a 6-digit code and nothing on this Mac reads text messages (the iMessage feed "
                   "is not running), so the user enters it: they tell it to the assistant, which runs "

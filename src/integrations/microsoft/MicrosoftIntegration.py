@@ -64,6 +64,7 @@ class MicrosoftIntegration(AccountHealth, Integration, MailSource, CalendarSourc
     (MicrosoftAuth); one without a token is left out and reported in `accounts_status` and the
     health error with the microsoft_login hint. Config is read at call time; a changed list of
     accounts needs restart_integration. Losing the config deletes the token files."""
+    category = "Mail & calendar"
     sensitive = True
 
     def __init__(self):

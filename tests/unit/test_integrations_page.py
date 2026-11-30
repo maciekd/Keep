@@ -39,9 +39,9 @@ def test_a_card_says_what_the_class_says_of_itself(entries):
     for entry in entries:
         cls = _class(entry)
         said = (cls.config_name(), cls.description(), cls.details(),
-                issubclass(cls, Feed), bool(cls.sensitive), bool(cls.mac_only))
+                issubclass(cls, Feed), bool(cls.sensitive), bool(cls.mac_only), cls.category)
         read = (entry.name, entry.description, entry.details,
-                "feed" in entry.tags, "private data" in entry.tags, "needs macOS" in entry.tags)
+                "feed" in entry.tags, "private data" in entry.tags, "needs macOS" in entry.tags, entry.category)
         assert read == said, entry.cls
 
 
@@ -108,6 +108,7 @@ def test_an_integration_the_page_cannot_name_or_describe_stops_the_build(page, t
         "integrations/boat/BoatIntegration.py": '''
             class BoatIntegration(Integration):
                 """Where the boat is."""
+                category = "Cars"
 
                 @property
                 def name(self):
@@ -115,17 +116,31 @@ def test_an_integration_the_page_cannot_name_or_describe_stops_the_build(page, t
 
             class RaftIntegration(Integration):
                 name = "Raft"
+                category = "Boats"
         '''})
 
     found = page.problems(page.catalog(src))
 
-    assert len(found) == 2
+    assert len(found) == 3
     assert any("BoatIntegration" in p and "name" in p for p in found)
     assert any("RaftIntegration" in p and "description" in p for p in found)
+    assert any("RaftIntegration" in p and "group" in p for p in found)
+
+
+def test_the_cards_stand_under_their_groups_in_the_groups_order_and_an_empty_group_is_left_out(page):
+    first, last = page.GROUPS[0], page.GROUPS[-1]
+    entries = [page.Entry("Raft", "RaftIntegration", "A raft.", "", (), "src/x/Raft.py", last),
+               page.Entry("Boat", "BoatIntegration", "A boat.", "", (), "src/x/Boat.py", first)]
+
+    main = page.render(entries).split("<main", 1)[1]
+
+    assert main.index(first) < main.index("Boat") < main.index(last) < main.index("Raft")
+    assert not any(f">{group} <span>" in main for group in page.GROUPS[1:-1])
 
 
 def test_a_docstring_cannot_write_markup_into_the_page(page):
-    entry = page.Entry("Boat <script>", "BoatIntegration", "Sails <b>fast</b> with `tack`.", "", (), "src/x/Boat.py")
+    entry = page.Entry("Boat <script>", "BoatIntegration", "Sails <b>fast</b> with `tack`.", "", (), "src/x/Boat.py",
+                       page.GROUPS[0])
 
     html = page.render([entry])
 

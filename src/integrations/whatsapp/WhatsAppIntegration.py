@@ -88,6 +88,7 @@ class WhatsAppIntegration(Integration, Feed):
     available makes the phone stop ringing for new messages. `login` pairs on the feed's own
     client and the feed starts in place, since the history arrives on the connection that
     paired and a reconnect would not replay it."""
+    category = "Messages"
     sensitive = True
     login_hint = LOGIN_HINT
 

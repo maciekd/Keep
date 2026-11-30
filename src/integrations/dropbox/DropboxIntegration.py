@@ -57,6 +57,7 @@ class DropboxIntegration(Integration):
     login hint until the paste flow completes — also for a sign-in on file that was issued
     without a file scope (from before the check at the exchange), where the hint names the
     scope and the Permissions tab. Config is read at call time."""
+    category = "Photos & files"
     sensitive = True
     login_hint = "dropbox_login() from the chat"
 

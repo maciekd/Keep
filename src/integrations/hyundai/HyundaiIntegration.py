@@ -135,6 +135,7 @@ class HyundaiIntegration(Integration, VehicleProvider):
     for one the car refuses — both become `Unsupported`, so the LLM hears that instead of a
     stack trace. The commands come back with a tracking id; the state cache is dropped so the
     next prompt refresh picks the result up, and no force refresh is sent."""
+    category = "Cars"
 
     def __init__(
         self,

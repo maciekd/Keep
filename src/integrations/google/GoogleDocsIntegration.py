@@ -110,6 +110,7 @@ class GoogleDocsIntegration(Integration, Feed):
     doc id → epoch of the last revision handled; a doc the map does not know starts at the
     backfill horizon, with the newest revision before it as the baseline when there is one.
     Every poll costs one files.get per doc; the revisions are listed only when modifiedTime moved."""
+    category = "Photos & files"
     sensitive = True
     default_backfill_months = 1
     item_noun = "changes"

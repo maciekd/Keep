@@ -47,6 +47,7 @@ class IndigoIntegration(Integration, Feed, HomeAutomation):
 
     Indigo's REST API for the light and action commands, prompt.txt for the state, and the event
     log as a feed."""
+    category = "Home"
 
     poll_interval = POLL_INTERVAL
     item_noun = "events"

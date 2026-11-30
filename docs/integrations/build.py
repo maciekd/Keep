@@ -5,8 +5,9 @@ the two texts the console's Catalog tab shows for it. Standard library only, so 
 
 Nothing is listed by hand: an integration is a class that descends from `Integration`, its name is its constant
 `name`, and its texts are the first two paragraphs of its docstring (`Integration.description()` / `details()`), all
-read from the source without importing it. Exits 1 when one of them has no constant name or no description;
-`problems()` is the same check for the unit test."""
+read from the source without importing it. The cards stand in groups, the class's constant `category`, in the order of
+`GROUPS`. Exits 1 when one of them has no constant name, no description or no group of that list; `problems()` is
+the same check for the unit test."""
 import argparse
 import ast
 import html
@@ -29,6 +30,9 @@ FOLDERS = "integrations"
 TAGS = {"feed": "what arrives there lands in Keep's history by itself",
         "private data": "messages, mail, calendars, photos or cameras",
         "needs macOS": "left out on a Linux server"}
+# The groups an integration's `category` names, in the order the page shows them.
+GROUPS = ("Home", "Cameras", "Cars", "Music", "Mail & calendar", "Messages", "Photos & files", "Everyday", "Web",
+          "Voices", "Keep itself")
 
 CLASS_HEAD = re.compile(r"^class (\w+)\(([^)]*)\)", re.M)
 
@@ -41,6 +45,7 @@ class Entry(NamedTuple):
     details: str
     tags: tuple[str, ...]
     file: str       # relative to the repository
+    category: str = ""
 
     @property
     def source(self) -> str:
@@ -124,7 +129,7 @@ def catalog(src: Path = SRC) -> list[Entry]:
         tags = [tag for tag, on in (("feed", is_a(cls, FEED)), ("private data", inherited(cls, "sensitive")),
                                     ("needs macOS", inherited(cls, "mac_only"))) if on]
         entries.append(Entry(inherited(cls, "name"), cls, next(iter(paragraphs), ""), next(iter(paragraphs[1:]), ""),
-                             tuple(tags), path.relative_to(src.parent).as_posix()))
+                             tuple(tags), path.relative_to(src.parent).as_posix(), inherited(cls, "category") or ""))
     return sorted(entries, key=lambda e: (e.name or e.cls).lower())
 
 
@@ -134,6 +139,8 @@ def problems(entries: list[Entry]) -> list[str]:
              for e in entries if not e.name]
     found += [f"{e.cls} has no description: open its docstring with what it is, in a few words"
               for e in entries if not e.description]
+    found += [f"{e.cls} has no group: give it a constant `category`, one of {', '.join(GROUPS)}"
+              for e in entries if e.category not in GROUPS]
     names = [e.name for e in entries if e.name]
     found += [f"two integrations are named {name}" for name in sorted({n for n in names if names.count(n) > 1})]
     return found
@@ -145,19 +152,31 @@ def _text(text: str) -> str:
 
 def _card(entry: Entry) -> str:
     tags = "".join(f'<li title="{html.escape(TAGS[tag])}">{html.escape(tag)}</li>' for tag in entry.tags)
-    return (f'<article class="card" id="{html.escape(re.sub(r"[^a-z0-9]+", "-", entry.name.lower()).strip("-"))}">'
-            f"<h2>{html.escape(entry.name)}</h2>"
+    return (f'<article class="card" id="{html.escape(_slug(entry.name))}">'
+            f"<h3>{html.escape(entry.name)}</h3>"
             f'<p class="what">{_text(entry.description)}</p>'
             + (f'<p class="does">{_text(entry.details)}</p>' if entry.details else "")
             + f'<footer><ul class="tags">{tags}</ul>'
             f'<a href="{SOURCE_URL}{html.escape(entry.source)}">source</a></footer></article>')
 
 
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def _group(name: str, entries: list[Entry]) -> str:
+    return (f'<section class="group" id="{_slug(name)}"><h2>{html.escape(name)} <span>{len(entries)}</span></h2>'
+            '<div class="grid">\n' + "\n".join(_card(entry) for entry in entries) + "\n</div></section>")
+
+
 def render(entries: list[Entry]) -> str:
     legend = "".join(f"<li><b>{html.escape(tag)}</b> {html.escape(meaning)}</li>" for tag, meaning in TAGS.items())
     template = (HERE / "template.html").read_text(encoding="utf-8")
+    grouped = {name: [e for e in entries if e.category == name] for name in GROUPS}
+    grouped = {name: cards for name, cards in grouped.items() if cards}
     return (template.replace("__COUNT__", str(len(entries))).replace("__LEGEND__", legend)
-            .replace("__CARDS__", "\n".join(_card(entry) for entry in entries)))
+            .replace("__NAV__", "".join(f'<a href="#{_slug(name)}">{html.escape(name)}</a>' for name in grouped))
+            .replace("__CARDS__", "\n".join(_group(name, cards) for name, cards in grouped.items())))
 
 
 def main() -> int:

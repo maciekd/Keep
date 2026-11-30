@@ -52,6 +52,7 @@ class TelegramFeedIntegration(Integration, Feed):
     Telethon writes a file-backed session the moment its client connects, so a login on the file
     itself made `needs_2fa()` false from the first code request on: the tab said "Connected" and
     the feed opened an unauthorized session."""
+    category = "Messages"
     sensitive = True
     login_hint = "sign the account in with telegram_login(phone) from the console chat"
 

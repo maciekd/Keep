@@ -37,6 +37,7 @@ class UnifiProtectIntegration(Integration, CameraProvider):
     header. The console's certificate is self-signed, so verification is off unless verify_ssl
     says otherwise. A full-quality snapshot is resized to MAX_DIMENSION before it goes to the
     LLM; a camera the console reports as not connected is answered without a request."""
+    category = "Cameras"
     sensitive = True
 
     def __init__(self, config_manager: Optional[ConfigManager] = None, config: Optional[Dict[str, Any]] = None):

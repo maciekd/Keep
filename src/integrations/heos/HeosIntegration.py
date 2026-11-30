@@ -33,6 +33,7 @@ class HeosIntegration(Integration, MusicSystem):
     groups drops the cached lists; while it does not, the status is asked for live as before. A
     cached line is trusted for `STATUS_MAX_AGE` seconds only, so the zones section's occasional look
     of its own asks HEOS again and an event that never arrived does not leave a stale line."""
+    category = "Music"
 
     ID_PREFIXES = ("H-", "Q-")
     FAVORITES_IN_PROMPT = 10

@@ -173,6 +173,7 @@ class FerryIntegration(Integration):
 
     Reads Trafikverket's open data API (`FerryAnnouncement`) with the household's API key on
     every question; nothing is cached or polled."""
+    category = "Everyday"
 
     @property
     def name(self) -> str:
