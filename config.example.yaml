@@ -307,19 +307,22 @@ feeds:
   # everything live, within seconds per photo. New photos always go live.
 
 # Which interfaces the server starts (floxy_ai_server.py). A disabled interface's module
-# is never imported: with voice off, no audio/Whisper/torch/spaCy library is loaded. The
+# is never imported: with voice off, no audio or Whisper library is loaded. The
 # startup check (RequirementsChecker) still verifies requirements-voice.txt, so the assistant
 # can enable voice from the chat (config_set) and the next restart just works. Read at startup only.
+# Voice in the Keep app is not one of these and has no switch: the phone listens and plays, the
+# server speaks the reply through the first enabled and configured TTS engine (enabled_integrations
+# above) and answers as text while there is none. Who is speaking: voice_id below.
 interfaces:
   # false: the HTTP server and the TUI console answer only on this Mac. true: they answer the whole
   # network, which phones (the Keep app) and a TUI on another machine need — and so does anyone on the
   # Wi-Fi: there is no password, whoever reaches the address is the owner. Only on a network you trust.
   lan_access: false
   http:     { enabled: true }               # always on (the others register routes on it); port from argv
-  voice:    { enabled: false }              # VoiceToVoice, off unless set to true; on a Mac it needs mics and speakers on the server, and an ElevenLabs API key. The replies come from the ai.fast tier (Claude by default, like ai.smart).
-                                            # On a Linux server voice is the phone app's alone: the Keep app sends what it
-                                            # heard and plays the spoken reply itself. The server opens no microphone and
-                                            # no speaker there (those need a Mac), so it needs none.
+  voice:    { enabled: false }              # the server's own microphones and speakers: say the wake word in the room and the house
+                                            # answers. macOS only; needs mics and speakers on the server and an ElevenLabs API key
+                                            # (local_outposts below). The replies come from the ai.fast tier (Claude by default,
+                                            # like ai.smart). The Keep app's voice does not need it.
   telegram: { enabled: true }               # the bot + Notifier; also needs telegram_bot.bot_token
   app:      { enabled: true }               # the Keep app's chat (routes under /app on the HTTP server); phones reach it only with lan_access
   imessage: { enabled: false }              # Keep as an iMessage contact of its own; needs the imessage_chat section
@@ -328,11 +331,10 @@ interfaces:
 # macOS only: a Linux server has no microphones or speakers of its own and does not read this section.
 # Server-internal microphone outposts: one virtual outpost per connected mic,
 # transcribed locally with Whisper (MLX, Apple Silicon only). They push text to
-# /stream exactly like remote Android/iOS outposts and join the same voting.
-# On by default whenever the voice interface runs; set false for a server that only
-# serves phone outposts. Without a mic or MLX they log an error and stay off.
+# /stream exactly like the Keep app and join the same voting.
+# Read while interfaces.voice.enabled is on, which is their switch. Without a mic or MLX
+# they log an error and stay off.
 local_outposts:
-  enabled: true
   model_repo: "mlx-community/whisper-large-v3-turbo"  # the default
   exclude_mics: []          # name substrings (case-insensitive) of mics to skip, e.g. ["Bose QC45"] keeps
                             # earphones out; add one with config_set("local_outposts.exclude_mics[0]", "Bose QC45")
@@ -343,9 +345,13 @@ local_outposts:
   auto_recovery: true       # restart a mic whose audio stream stalls
   usb_power_cycle: true     # power-cycle the USB port as the last recovery step
 
-# System for automatic speaker identification
-voice_discovery:
-  enabled: true
+# Who is speaking, recognised from the voice: the Keep app's samples and the server's microphones
+# are matched against the voices enrolled in voice_id/<name>/. The speaker models (torch) load
+# only once there is a voice to recognise.
+voice_id:
+  enabled: true             # false: nobody is recognised by voice and no speaker model is loaded
+  discovery: true           # the nightly run that files a voice heard often and matching nobody, so
+                            # the assistant can ask whose it is; false leaves recognition on
 
 vault:                      # secrets the LLM never sees — the console's Vault tab (VAULT_PLAN.md)
   key: CHANGE_ME            # passphrase that encrypts vault.bin. Lose it and the vault is lost; change it and the

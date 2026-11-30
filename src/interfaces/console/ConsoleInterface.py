@@ -3,7 +3,7 @@
 an owner conversation like Telegram (Notifier broadcasts, approval prompts) and its replies
 run through the shared `ChatSession`; a `HistoryFeed` fills the same pane with the day's
 dialog history. Starts before voice so early log lines show; `attach_voice()` fills the
-Developer ▸ Voice tab and outpost shortcuts in once the voice interface is up."""
+Developer ▸ Voice tab and outpost shortcuts in once the speech and voice interfaces are up."""
 from common.ConfigManager import config
 from common.logging import info
 from interfaces.Interface import Interface, bind_host
@@ -64,8 +64,11 @@ class ConsoleInterface(Interface):
         has): a turn that opens the conversation on a local model prefills behind it."""
         self.console.intro.on_started(fn)
 
-    def attach_voice(self, voice) -> None:
-        self.console.attach_voice(voice.speech_analyzer, voice.outpost_server)
+    def attach_speech(self, speech_analyzer) -> None:
+        self.console.attach_speech(speech_analyzer)
+
+    def attach_outposts(self, outpost_server) -> None:
+        self.console.attach_outposts(outpost_server)
 
     def stop(self) -> None:
         if self.feed is not None:

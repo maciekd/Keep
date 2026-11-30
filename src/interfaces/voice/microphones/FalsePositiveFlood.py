@@ -9,7 +9,7 @@ def report_false_positive_flood():
     """The assistant saw several false-positive wake-ups in a row: we are listening to
     gibberish. Send every outpost back to wake-word mode and have the SpeechAnalyzer
     ignore incoming requests for a few seconds. Installed on Commands.false_positive_reporter
-    by the launcher when the voice interface is running."""
+    by the speech interface when it starts."""
     note("False positive flood! We're listening to gibberish - broadcast wakeword to all Outposts and ignore incoming requests.")
     loop = outpost_server.loop
     if loop and loop.is_running() and not loop.is_closed():

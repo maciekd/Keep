@@ -139,9 +139,10 @@ def _list_length(key: str) -> int:
 
 
 # What `interfaces.<name>.enabled` means when config.yaml does not say — the launcher decides
-# before importing an interface's module (voice pulls in the audio stack), so it cannot read
-# the class's `enabled_by_default`; http is always on and never read. The iMessage chat is off
-# too: it needs an Apple ID of the assistant's own.
+# before importing an interface's module (voice, the server's own microphones and speakers,
+# pulls in the audio stack), so it cannot read the class's `enabled_by_default`; http and speech
+# are always on and never read. The iMessage chat is off too: it needs an Apple ID of the
+# assistant's own.
 INTERFACE_ENABLED_BY_DEFAULT = {"voice": False, "imessage": False}
 _INTERFACE_FLAG_RE = re.compile(r"^interfaces\.([a-z]+)\.enabled$")
 

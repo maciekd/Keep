@@ -45,7 +45,7 @@ class TUIFloxyConsole(AssistantObserver):
     Developer ▸ Crystal tab's.
 
     A process-wide singleton; it observes the Assistant for timing events and is created
-    before the voice interface, which attaches its mics via attach_voice() later. The chat
+    before the speech and voice interfaces, which attach via attach_speech() and attach_outposts() later. The chat
     pane on the Home tab belongs to the ConsoleInterface's ConsoleTransport.
     """
 
@@ -66,9 +66,9 @@ class TUIFloxyConsole(AssistantObserver):
                  chat_pane=None):
         """`chat_pane` is the Home tab's chat (the screen side of the ConsoleTransport; a
         fresh, unconnected pane when None). The dashboard side of the console is fed through
-        the AssistantObserver callbacks. speech_analyzer and outpost_server are None until
-        the voice interface attaches (or forever, when voice is disabled) — the Developer ▸
-        Voice tab and the dashboard then say so."""
+        the AssistantObserver callbacks. speech_analyzer is None until the speech interface
+        attaches — the Developer ▸ Voice tab then says so — and outpost_server until the voice
+        interface does (forever, while the server's own microphones are off)."""
         self.speech_analyzer = speech_analyzer
         self.time_to_silence_detect = -1  # endpointing share of STT (local outposts only)
         self.stt_trigger = ""             # gate that started the winning decode: "rms"/"vad"
@@ -264,16 +264,20 @@ class TUIFloxyConsole(AssistantObserver):
         for ch in text:
             self.input_callback(ch, client_addr)
 
-    def attach_voice(self, speech_analyzer, outpost_server):
-        """Called by the launcher once the voice interface is up (the console starts first
+    def attach_speech(self, speech_analyzer):
+        """Called by the launcher once the speech interface is up (the console starts first
         so early log lines show)."""
         self.speech_analyzer = speech_analyzer
+        info("Console attached to the speech interface (Developer ▸ Voice tab).")
+
+    def attach_outposts(self, outpost_server):
+        """Called by the launcher once the voice interface — the server's own microphones — is up."""
         self.outpost_server = outpost_server
-        info("Console attached to the voice interface (Developer ▸ Voice tab, outpost shortcuts).")
+        info("Console attached to the voice interface (outpost shortcuts).")
 
     def _broadcast_outpost_command(self, command: str):
         if self.outpost_server is None:
-            info(f"Cannot broadcast '{command}': voice interface disabled (no outpost server).")
+            info(f"Cannot broadcast '{command}': the voice interface is off (no outpost server).")
             return
         loop = self.outpost_server.loop
         if loop is None or loop.is_closed():

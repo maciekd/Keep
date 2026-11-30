@@ -1,7 +1,9 @@
 """The VOICES section: carried by the voice toolkit, so it reaches the LLM on the voice channel
-only and only while a voice is open, and gated by the voice interface's switch — an install
-without voice never builds it."""
+only and only while a voice is open, and gated by voice id's switch — an install that
+recognises nobody by voice never builds it."""
 from datetime import date
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -25,8 +27,19 @@ def _file(tmp_path, candidates):
 
 
 @pytest.mark.unit
-def test_the_section_is_gated_by_the_voice_interface_switch_and_carried_by_the_voice_toolkit():
-    assert VoicesSectionGenerator.requires == "interfaces.voice.enabled"
+@pytest.mark.parametrize("config, runs", [({}, True), ({"voice_id.enabled": True}, True),
+                                          ({"voice_id.enabled": False}, False),
+                                          ({"interfaces.voice.enabled": False}, True)])
+def test_the_section_runs_while_voice_id_is_on_which_it_is_by_default(config, runs):
+    """`voice_id.enabled` is a contract with config.yaml. The server's own microphones
+    (`interfaces.voice.enabled`) are not the gate: the app's voice is recognised without them."""
+    import assistant.prompt.PromptSectionGenerator as base
+    with patch.object(base, "config", SimpleNamespace(get=lambda key, default=None: config.get(key, default))):
+        assert VoicesSectionGenerator.enabled_by(monitor=None) is runs
+
+
+@pytest.mark.unit
+def test_the_section_is_carried_by_the_voice_toolkit():
     assert Toolkits.CARRIED_SECTIONS["voices"] == "voice", "the list goes out with the voice toolkit, not the prompt"
     assert not VoicesSectionGenerator.heading, "a carried section has no heading of its own in the prompt"
     assert "voices" in PromptManager.SECTION_ORDER, "a section has a pinned place"

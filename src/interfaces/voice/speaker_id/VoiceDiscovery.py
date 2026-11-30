@@ -31,12 +31,10 @@ from typing import Callable, Optional
 import numpy as np
 
 from assistant import VoiceCandidates
-from common.ConfigManager import ConfigManager
 from common.Paths import CACHE_DIR, LOG_DIR, VOICE_ID_DIR
-from interfaces.voice.speaker_id import EnrollmentRefresh
+from interfaces.voice.speaker_id import EnrollmentRefresh, VoiceId
 from common.logging import error, info, trace
 
-CONFIG_KEY = "voice_discovery"   # the one config section: `enabled` (default true); the rest is tuned here
 HOUR = 5              # the hour of the nightly run
 DAYS = 7              # how many days of recordings a run looks at
 MIN_CLIPS = 100       # a voice is filed once it has this many clips...
@@ -75,12 +73,6 @@ class Clip:
     @property
     def day(self) -> date:
         return datetime.fromtimestamp(self.mtime).date()
-
-
-def enabled() -> bool:
-    """`voice_discovery.enabled` of config.yaml, on unless the key says otherwise."""
-    section = ConfigManager.get_instance().get(CONFIG_KEY, {})
-    return bool(section.get("enabled", True)) if isinstance(section, dict) else True
 
 
 def one_per_utterance(clips: list, gap: float = UTTERANCE_GAP, alike: float = DUPLICATE_SIM) -> list:
@@ -257,13 +249,12 @@ class VoiceDiscovery:
     # --- the hour loop -------------------------------------------------------------------
 
     def start(self) -> None:
-        if not (self._enabled if self._enabled is not None else enabled()):
-            info("Voice discovery is off (voice_discovery.enabled)")
+        if not (self._enabled if self._enabled is not None else VoiceId.discovery_enabled()):
+            info("Voice discovery is off (voice_id.enabled, voice_id.discovery)")
             return
         now = datetime.now()
         if now.hour == self.hour:
-            # A boot inside the run hour: the speaker identifier is still loading and a run now
-            # would embed nothing, and a restart after tonight's run must not run it twice.
+            # A boot inside the run hour: a restart after tonight's run must not run it twice.
             self._last_run_date = now.date()
             info(f"Voice discovery: started inside the {self.hour:02d}:00 hour, tonight counts as done")
         self._running = True
@@ -468,8 +459,8 @@ class VoiceDiscovery:
 
     @staticmethod
     def _identifier():
-        from interfaces.voice.speaker_id.SpeakerIdentifier import SpeakerIdentifier
-        return SpeakerIdentifier.get_instance()
+        """The identifier, its models loaded by the run that first needs them."""
+        return VoiceId.load()
 
     def _default_embedder(self) -> Optional[Embedder]:
         identifier = self._identifier()

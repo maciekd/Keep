@@ -15,6 +15,10 @@ with a warning and is not tested. A machine without a screen is the normal case.
 
 **Decided**:
 - **Voice is split: the phones' side runs on Linux, the server's own audio stays on the Mac.**
+  *(2026-11-30: the split is now two interfaces on every system — `SpeechInterface`, always on,
+  is the phones' side, and `interfaces.voice.enabled` switches `VoiceInterface`, the server's own
+  audio, which does not start off the Mac; `local_outposts.enabled` and `local_audio` are gone.
+  What follows describes the first form.)*
   A Linux server with `interfaces.voice.enabled` is what the tree already calls a phone-only
   server. *Runs*: everything the iOS app uses in its default mode — TTS and the audio reply
   streamed over `/stream`, `/stream_text`, `/identify_voice`, `/upload_audio_session`, `/log` —

@@ -280,6 +280,20 @@ def test_the_local_ai_runner_reaches_nothing_outside_the_process(tmp_path, call,
         call(_a_runner(tmp_path))
 
 
+# Guarded since the speech interface starts with every server (interfaces/voice/SpeechInterface):
+# voice id loads its models through `VoiceId.load`, whose one door the conftest refuses, and looks
+# for somebody to recognise in a folder that is not this install's.
+@pytest.mark.unit
+def test_the_speaker_models_are_not_loaded_over_this_installs_voices():
+    from common.Paths import VOICE_ID_DIR
+    from interfaces.voice.speaker_id import VoiceId
+    from interfaces.voice.speaker_id.SpeakerIdentifier import SpeakerIdentifier
+    assert SpeakerIdentifier.VOICE_ID_DIR != VOICE_ID_DIR and not SpeakerIdentifier.has_voices()
+    with pytest.raises(RuntimeError, match="speaker models"):
+        VoiceId.load()
+    assert SpeakerIdentifier.get_instance() is None
+
+
 # Guarded since Fish Local TTS (interfaces/voice/tts/FishLocalModel): its download and its load
 # each go through one function, which the conftest refuses.
 @pytest.mark.unit

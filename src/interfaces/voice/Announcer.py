@@ -121,12 +121,8 @@ class Announcer:
 
 
 def destination_name() -> Optional[str]:
-    """The name the room's speakers answer to, or None when there is no room to register:
-    local outposts off (the server has no mics of its own, so no speakers in a room either)
-    or no `local_outposts.location` to name it by."""
-    if not config.get('local_outposts.enabled', True):
-        trace("Announcer: local outposts are disabled, no room to register as a destination")
-        return None
+    """The name the room's speakers answer to, or None when `local_outposts.location` does
+    not name the room."""
     location = (config.get('local_outposts.location', "") or "").strip().lower()
     if not location:
         info("Announcer: local_outposts.location is not set, the speakers are not a destination")

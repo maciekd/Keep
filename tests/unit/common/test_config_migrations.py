@@ -1,6 +1,8 @@
 """ConfigMigrations: the move of the `email`, `icloud_email` and `calendar` sections into the
 accounts lists, run on temp copies — each mapping, the enabled-integrations rename, the
-commented-out originals, idempotence, and a file without the old sections left untouched."""
+commented-out originals, idempotence, and a file without the old sections left untouched; and
+the voice keys of 2026-11-30 — the outposts' switch folded into the voice interface's, the
+discovery's into voice id's."""
 import os
 
 import pytest
@@ -185,6 +187,139 @@ class TestTheFile:
     def test_a_file_that_is_not_yaml_is_left_alone(self, config_file):
         config_file.write_text("email: [unclosed\n")
         assert ConfigMigrations.run(str(config_file)) == []
+
+
+OLD_VOICE = """\
+# the household's config
+interfaces:
+  lan_access: true
+  voice:    { enabled: true }      # VoiceToVoice
+  telegram: { enabled: true }
+
+# the server's microphones
+local_outposts:
+  enabled: false
+  location: Kitchen        # where the mics are
+  exclude_mics: []
+
+voice_discovery:
+  enabled: false
+
+vault:
+  key: real-passphrase
+"""
+
+
+def _voice_config(voice, outposts, discovery=None):
+    """A config.yaml text with the old keys set as given; None leaves the key out."""
+    lines = ["interfaces:", "  telegram: { enabled: true }"]
+    if voice is not None:
+        lines.append(f"  voice: {{ enabled: {str(voice).lower()} }}")
+    lines.append("local_outposts:")
+    if outposts is not None:
+        lines.append(f"  enabled: {str(outposts).lower()}")
+    lines.append("  location: Kitchen")
+    if discovery is not None:
+        lines += ["voice_discovery:", f"  enabled: {str(discovery).lower()}"]
+    lines += ["vault:", "  key: real-passphrase"]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.unit
+class TestVoiceKeys:
+    """`interfaces.voice.enabled`, `local_outposts.*` and `voice_id.discovery` are a contract with
+    config.yaml: what an install had switched on or off before the split it has after it."""
+
+    @pytest.mark.parametrize("voice, outposts, microphones_after", [
+        (True, True, True),       # the house listened and still does
+        (True, False, False),     # a phone-only install: the phones need no switch now
+        (False, True, False),     # voice was off, the outposts' own default beside it
+        (False, False, False),
+        (None, False, False),     # no voice key at all means off, as before
+    ])
+    def test_the_servers_microphones_stay_as_they_were(self, config_file, voice, outposts, microphones_after):
+        config_file.write_text(_voice_config(voice, outposts))
+        ConfigMigrations.run(str(config_file))
+        data = _load(config_file)
+        assert "enabled" not in data["local_outposts"], "the outposts have no switch of their own any more"
+        assert data["local_outposts"]["location"] == "Kitchen"
+        assert bool(((data["interfaces"].get("voice") or {}).get("enabled", False))) is microphones_after
+        assert data["interfaces"]["telegram"] == {"enabled": True}
+
+    def test_a_listening_house_changes_one_key_only(self, config_file):
+        config_file.write_text(_voice_config(True, True))
+        changes = ConfigMigrations.run(str(config_file))
+        assert len(changes) == 1 and "local_outposts.enabled" in changes[0]
+
+    @pytest.mark.parametrize("discovery, kept", [(False, {"discovery": False}), (True, None)])
+    def test_the_discoverys_switch_moves_under_voice_id(self, config_file, discovery, kept):
+        """Off stays off under its new name; on was the default and writes nothing."""
+        config_file.write_text(_voice_config(True, None, discovery))
+        ConfigMigrations.run(str(config_file))
+        data = _load(config_file)
+        assert "voice_discovery" not in data
+        assert data.get("voice_id") == kept
+
+    def test_voice_id_takes_the_old_sections_place_and_the_comments_survive(self, config_file):
+        config_file.write_text(OLD_VOICE)
+        ConfigMigrations.run(str(config_file))
+        text = config_file.read_text()
+        assert list(_load(config_file)) == ["interfaces", "local_outposts", "voice_id", "vault"]
+        assert text.startswith("# the household's config\n") and "# where the mics are" in text
+        assert "# VoiceToVoice" in text and "lan_access: true" in text
+
+    def test_an_existing_voice_id_section_keeps_what_it_says(self, config_file):
+        config_file.write_text("voice_id:\n  enabled: false\n  discovery: true\nvoice_discovery:\n  enabled: false\n")
+        ConfigMigrations.run(str(config_file))
+        assert _load(config_file) == {"voice_id": {"enabled": False, "discovery": True}}
+
+    def test_the_second_run_finds_nothing_and_a_backup_holds_the_file_as_it_was(self, config_file):
+        config_file.write_text(OLD_VOICE)
+        assert ConfigMigrations.run(str(config_file))
+        after_first = config_file.read_text()
+        assert not ConfigMigrations.needed(_load(config_file))
+        assert ConfigMigrations.run(str(config_file)) == []
+        assert config_file.read_text() == after_first
+        backup, = (config_file.parent / "backups").iterdir()
+        assert backup.read_text() == OLD_VOICE
+
+    def test_nothing_changed_for_the_household_so_there_is_no_note(self, config_file):
+        config_file.write_text(OLD_VOICE)
+        assert ConfigMigrations.run(str(config_file))
+        assert ConfigMigrations.take_note() is None
+
+    def test_with_the_mail_sections_too_the_note_tells_of_the_mail_alone(self, config_file):
+        config_file.write_text(OLD + "local_outposts:\n  enabled: true\n")
+        changes = ConfigMigrations.run(str(config_file))
+        note = ConfigMigrations.take_note()
+        assert any("local_outposts" in change for change in changes)
+        assert "imap.accounts" in note and "local_outposts" not in note
+
+    @pytest.mark.parametrize("text", [
+        "interfaces:\n  voice: { enabled: true }\nlocal_outposts:\n  location: Kitchen\n",
+        "voice_id:\n  enabled: false\n",
+        "local_outposts: []\n",
+    ])
+    def test_a_config_already_in_the_new_layout_is_not_rewritten(self, config_file, text):
+        config_file.write_text(text)
+        os.utime(config_file, (1_000_000, 1_000_000))
+        assert not ConfigMigrations.needed(_load(config_file))
+        assert ConfigMigrations.run(str(config_file)) == []
+        assert os.stat(config_file).st_mtime == 1_000_000
+
+    def test_the_example_config_needs_no_migration(self):
+        """A fresh install copies from it, and CI runs the suite on it: a key the migration
+        removes must not come back through the example."""
+        from common.Paths import AISERVER_DIR
+        assert not ConfigMigrations.needed(yaml.safe_load((AISERVER_DIR / "config.example.yaml").read_text()))
+
+    def test_config_manager_serves_the_migrated_keys_on_load(self, config_file, monkeypatch):
+        config_file.write_text(OLD_VOICE)
+        monkeypatch.setenv("FLOXY_CONFIG", str(config_file))
+        manager = ConfigManager()
+        assert manager.get("interfaces.voice.enabled") is False
+        assert manager.get("voice_id.discovery") is False
+        assert manager.get("local_outposts.enabled", "gone") == "gone"
 
 
 @pytest.mark.unit

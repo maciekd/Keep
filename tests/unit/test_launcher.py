@@ -1,5 +1,6 @@
-"""floxy_ai_server.build() with the voice interface disabled must import nothing voice-
-related — the Telegram-only install boots on the base requirements alone (Phase 6)."""
+"""floxy_ai_server.build(): every server runs the speech interface (what the phone app's voice
+needs), and with the voice interface disabled it imports nothing of the server's own microphones
+and speakers and loads no model."""
 import logging
 from contextlib import contextmanager
 import pathlib
@@ -10,11 +11,18 @@ import pytest
 
 from common.ConfigManager import config
 
-VOICE_MODULE_PREFIXES = ("interfaces.voice", "sounddevice", "torch", "speechbrain", "mlx_whisper", "silero_vad", "spacy")
+# The server's own audio (the voice interface and what it alone imports) and the model libraries
+# no start may load: spaCy and torch wait for a spoken request or an enrolled voice.
+SERVER_AUDIO_PREFIXES = ("interfaces.voice.VoiceInterface", "interfaces.voice.server_audio",
+                         "interfaces.voice.microphones.local_outposts.LocalOutpost",
+                         "interfaces.voice.microphones.local_outposts.bootstrap",
+                         "interfaces.voice.microphones.local_outposts.WhisperWorker",
+                         "sounddevice", "torch", "speechbrain", "mlx_whisper", "silero_vad", "spacy")
 
 
-def _voice_modules():
-    return sorted(m for m in sys.modules if m.startswith(VOICE_MODULE_PREFIXES))
+def _server_audio_modules():
+    return sorted(m for m in sys.modules if m.startswith(SERVER_AUDIO_PREFIXES))
+
 
 
 @pytest.fixture
@@ -31,12 +39,27 @@ def telegram_only_config():
         yield
 
 
+@contextmanager
+def _quiet_speech():
+    """The speech interface's start without the machine; yields the stand-in for `VoiceId.start`.
+    What it hands the assistant's classes is put back when the test is over."""
+    with patch('interfaces.voice.speaker_id.VoiceId.start') as voice_id_start, \
+         patch('interfaces.voice.speaker_id.VoiceDiscovery.VoiceDiscovery.start'), \
+         patch('interfaces.voice.SpeechInterface.SpeechInterface._register_tts_integrations'), \
+         patch('assistant.commands.Commands.Commands.false_positive_reporter', None), \
+         patch('assistant.commands.DebugCommands.DebugCommands.voice_discovery', None):
+        yield voice_id_start
+
+
 @pytest.fixture
 def quiet_heavy_startup():
     """Everything that would talk to the world: LLM pre-heat, integrations, agents, the bot,
     both history markers (they would otherwise land in the suite's database), the first-run
     files (the memory stub and first_run.json would land in the developer's checkout), and the
-    launchd agent of the developer's account, which build() brings to the `watchdog` key. No LLM
+    launchd agent of the developer's account, which build() brings to the `watchdog` key. The
+    speech interface, which every build starts, keeps its routes and factories and loses what
+    reaches the machine: the speaker models, the nightly discovery over the real recordings and
+    the TTS engines' registration (tested in interfaces/voice/test_speech_interface.py). No LLM
     backend is built either — the CacheAuditor is stubbed whole and the handlers' DialogManagers
     get a fake per tier: the fast tier is Gemini by default and importing its client is ~0.3 s,
     paid by the first test on each worker that built one."""
@@ -55,24 +78,25 @@ def quiet_heavy_startup():
          patch('assistant.agents.AutonomousActionManager.AutonomousActionManager.get_instance') as autonomous, \
          patch('assistant.prompt.PromptSectionGenerator.PromptSectionGenerator.start'), \
          patch('interfaces.telegram.TelegramTransport.TelegramTransport.start') as bot_start, \
+         _quiet_speech() as voice_id_start, \
          patch('common.TempMonitor.TempMonitor.check_installed'):
-        yield {"monitor": monitor, "bot_start": bot_start, "autonomous": autonomous, "pipeline": pipeline}
+        yield {"monitor": monitor, "bot_start": bot_start, "autonomous": autonomous, "pipeline": pipeline,
+               "voice_id_start": voice_id_start}
 
 
 @pytest.mark.unit
 class TestTelegramOnlyBoot:
-    def test_no_voice_module_is_imported(self, telegram_only_config, quiet_heavy_startup):
+    def test_nothing_of_the_servers_own_audio_is_imported(self, telegram_only_config, quiet_heavy_startup):
         # Other tests in the session may already have imported the voice stack; only
         # modules that appear *during* build() count.
-        before = set(_voice_modules())
+        before = set(_server_audio_modules())
         import floxy_ai_server
         server = floxy_ai_server.build(8999, running_as_testsuite=False)
         try:
-            new_voice_modules = sorted(set(_voice_modules()) - before)
-            assert not new_voice_modules, f"voice-less boot imported: {new_voice_modules}"
-            assert [i.name for i in server.interfaces] == ["http", "telegram"]
-            assert server.http.deps.voice_enabled is False
-            assert server.http.deps.text_stream is None and server.http.deps.microphone_routes is None
+            new_modules = sorted(set(_server_audio_modules()) - before)
+            assert not new_modules, f"a boot without the voice interface imported: {new_modules}"
+            assert [i.name for i in server.interfaces] == ["http", "speech", "telegram"]
+            assert server.http.deps.server_sound is False, "no speakers of the server's own are running"
             hub = quiet_heavy_startup["bot_start"].call_args[0][0]
             assert hub.assistant is server.assistant
             assert server.interface("telegram").transport in hub.transports
@@ -80,13 +104,68 @@ class TestTelegramOnlyBoot:
         finally:
             server.stop()
 
-    def test_handlers_are_built_without_voice_factories(self, telegram_only_config, quiet_heavy_startup):
+    def test_handlers_can_speak_to_a_phone_and_have_no_server_speakers(self, telegram_only_config, quiet_heavy_startup):
+        """The speech interface wires every handler — TTS, the turn gate, the app's overlay — and
+        /stream votes and publishes through the same objects. The playback is the voice interface's."""
         import floxy_ai_server
         server = floxy_ai_server.build(8999, running_as_testsuite=False)
         try:
+            speech = server.interface("speech")
             handler = server.assistant._handler_factory()
-            assert handler.playback is None and handler.turn_gate is None
-            assert handler.voice_factory is None and handler.text_stream is None
+            assert handler.playback is None
+            assert handler.voice_factory is not None
+            assert handler.turn_gate.speech_analyzer is speech.speech_analyzer
+            assert handler.text_stream is speech.text_stream is server.http.deps.text_stream
+            assert server.http.deps.microphone_routes is speech.microphone_routes is not None
+            quiet_heavy_startup["voice_id_start"].assert_called_once()
+        finally:
+            server.stop()
+
+    def test_the_voice_flag_on_a_mac_starts_the_servers_own_audio_after_speech(self, quiet_heavy_startup, on_a_mac):
+        """`interfaces.voice.enabled` is a contract with config.yaml. The voice interface is
+        built over the running speech interface, and from then on a server_sound request plays."""
+        import floxy_ai_server
+        import interfaces.voice.VoiceInterface as voice_module
+        built = []
+
+        class FakeVoice(voice_module.VoiceInterface):
+            def __init__(self, port, speech, running_as_testsuite=False):
+                built.append((port, speech, running_as_testsuite))
+                self.outpost_server = Mock()
+
+            def start(self, assistant, app):
+                pass
+
+            def stop(self):
+                pass
+
+        real_get = config.get
+        overrides = {'interfaces.voice.enabled': True, 'interfaces.console.enabled': False,
+                     'interfaces.telegram.enabled': False, 'interfaces.app.enabled': False}
+        with patch.object(config, 'get', side_effect=lambda key, default=None: overrides.get(key, real_get(key, default))), \
+                patch.object(voice_module, "VoiceInterface", FakeVoice):
+            server = floxy_ai_server.build(8999, running_as_testsuite=False)
+        try:
+            assert [i.name for i in server.interfaces] == ["http", "speech", "voice"]
+            assert built == [(8999, server.interface("speech"), False)]
+            assert server.http.deps.server_sound is True
+        finally:
+            server.stop()
+
+    def test_the_voice_flag_on_linux_starts_no_voice_interface(self, quiet_heavy_startup, monkeypatch):
+        """The server's own microphones need a Mac: the flag left on starts nothing there, and
+        the speech interface — the phone app's voice — runs all the same."""
+        from common import Platform
+        import floxy_ai_server
+        monkeypatch.setattr(Platform, "current", lambda: Platform.LINUX)
+        real_get = config.get
+        overrides = {'interfaces.voice.enabled': True, 'interfaces.console.enabled': False,
+                     'interfaces.telegram.enabled': False, 'interfaces.app.enabled': False}
+        with patch.object(config, 'get', side_effect=lambda key, default=None: overrides.get(key, real_get(key, default))):
+            server = floxy_ai_server.build(8999, running_as_testsuite=False)
+        try:
+            assert [i.name for i in server.interfaces] == ["http", "speech"]
+            assert server.http.deps.server_sound is False
         finally:
             server.stop()
 
@@ -192,7 +271,7 @@ class TestInterfaceFlags:
             import floxy_ai_server
             server = floxy_ai_server.build(8999, running_as_testsuite=False)
         try:
-            assert [i.name for i in server.interfaces] == ["http"]
+            assert [i.name for i in server.interfaces] == ["http", "speech"]
         finally:
             server.stop()
         from interfaces.Interface import Interface
@@ -209,7 +288,7 @@ class TestInterfaceFlags:
             import floxy_ai_server
             server = floxy_ai_server.build(8999, running_as_testsuite=False)
         try:
-            assert [i.name for i in server.interfaces] == ["http"]
+            assert [i.name for i in server.interfaces] == ["http", "speech"], "http and speech have no flag"
             quiet_heavy_startup["bot_start"].assert_not_called()
         finally:
             server.stop()
@@ -225,7 +304,7 @@ class TestInterfaceFlags:
             import floxy_ai_server
             server = floxy_ai_server.build(8999, running_as_testsuite=False)
         try:
-            assert [i.name for i in server.interfaces] == ["http", "app"]
+            assert [i.name for i in server.interfaces] == ["http", "speech", "app"]
             assert server.interface("app").transport in ChatHub.get_instance().transports
         finally:
             server.stop()
@@ -245,7 +324,7 @@ class TestInterfaceFlags:
         with patch.object(config, 'get', side_effect=lambda key, default=None: overrides.get(key, real_get(key, default))):
             server = floxy_ai_server.build(8999, running_as_testsuite=False)
             try:
-                assert [i.name for i in server.interfaces] == ["http", "imessage"]
+                assert [i.name for i in server.interfaces] == ["http", "speech", "imessage"]
                 transport = server.interface("imessage").transport
                 assert isinstance(transport, IMessageTransport)
                 assert transport._thread is None, "nobody is on its lists: it must not poll"
@@ -273,6 +352,7 @@ class TestInterfaceFlags:
         assert floxy_ai_server._enabled("telegram", running_as_testsuite=True) is False
         assert floxy_ai_server._enabled("console", running_as_testsuite=True) is False
         assert floxy_ai_server._enabled("http", running_as_testsuite=True) is True
+        assert floxy_ai_server._enabled("speech", running_as_testsuite=True) is True, "the suite's /stream votes and speaks"
         with patch.object(config, 'get', side_effect=lambda key, default=None: default):
             assert floxy_ai_server._enabled("console", running_as_testsuite=False) is True
 

@@ -172,6 +172,21 @@ def test_a_core_section_follows_the_config_key_it_requires(manager):
 
 
 @pytest.mark.unit
+def test_a_required_key_the_config_does_not_hold_means_its_default(manager):
+    """`requires_default` is what the key means unset: a section on by default runs on a config
+    that never mentions its key, and stops when the key says false."""
+    import assistant.prompt.PromptSectionGenerator as base
+    keys = {}
+    with patch.object(base, "config", SimpleNamespace(get=lambda key, default=None: keys.get(key, default))), \
+            patch.object(SaunaSectionGenerator, "requires_default", True):
+        manager.monitor.notify()
+        assert "sauna" in manager.sections
+        keys["sauna.enabled"] = False
+        manager.monitor.notify()
+        assert "sauna" not in manager.sections
+
+
+@pytest.mark.unit
 def test_the_block_keeps_section_order_and_leaves_out_a_section_with_nothing_to_say(manager):
     manager.monitor.folders.update(kettle=True, garage=True)
     manager.monitor.notify()

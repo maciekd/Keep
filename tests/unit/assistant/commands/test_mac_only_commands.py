@@ -99,13 +99,24 @@ class TestMacOnlyIntegrationInTheSetupCommands:
 
 @pytest.mark.unit
 class TestMacOnlyConfig:
-    @pytest.mark.parametrize("key", ["local_outposts.enabled", "local_outposts.location",
+    @pytest.mark.parametrize("key", ["interfaces.voice.enabled", "local_outposts.location",
                                      "local_outposts.exclude_mics[0]"])
     def test_the_servers_own_audio_is_not_configured_on_linux(self, commands, linux, key):
+        """The voice interface's flag is the microphones' switch — a contract with config.yaml:
+        written on Linux it would start nothing, so the LLM is told instead."""
         with patch.object(commands, "background_command") as write:
-            answer = commands.cmd_config_set(key, "kitchen")
+            answer = commands.cmd_config_set(key, "true")
         write.assert_not_called()
         assert "only on a Mac" in answer
+
+    @pytest.mark.parametrize("key", ["interfaces.telegram.enabled", "interfaces.lan_access", "voice_id.enabled"])
+    def test_the_other_interface_flags_and_voice_id_are_written_on_linux(self, commands, linux, key):
+        """Only the voice flag of the `interfaces` section needs a Mac; the phone app's voice
+        and who is speaking are settings of every server."""
+        assert Commands._needs_mac(key) is None
+        with patch.object(commands, "background_command") as write:
+            assert commands.cmd_config_set(key, "false") is None
+        write.assert_called_once()
 
     def test_the_watchdog_key_answers_that_systemd_restarts_the_server(self, commands, linux):
         with patch.object(commands, "background_command") as write:
@@ -132,7 +143,7 @@ class TestMacOnlyConfig:
         hint = Commands._restart_hint(Watchdog.KEY)
         assert "systemd" in hint and "launchd agent" not in hint.split("systemd")[1]
 
-    @pytest.mark.parametrize("key", ["local_outposts.location", Watchdog.KEY, "owner_name"])
+    @pytest.mark.parametrize("key", ["local_outposts.location", "interfaces.voice.enabled", Watchdog.KEY, "owner_name"])
     def test_on_a_mac_the_same_keys_are_written(self, commands, mac, key):
         with patch.object(commands, "background_command") as write:
             assert commands.cmd_config_set(key, "true") is None

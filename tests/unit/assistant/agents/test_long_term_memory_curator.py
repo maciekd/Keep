@@ -155,17 +155,27 @@ class TestCurationPeriod:
         assert "This run covers 2026-09-10 14:03 to 2026-09-10 16:30." in prompt
         assert "{PERIOD}" not in prompt
 
-    @pytest.mark.parametrize("voice_enabled", [True, False])
-    def test_stt_note_only_when_the_voice_interface_is_enabled(self, voice_enabled):
-        config = Mock()
-        config.get.side_effect = lambda key, default=None: voice_enabled if key == 'interfaces.voice.enabled' else default
+    @pytest.mark.parametrize("spoken", [True, False])
+    def test_stt_note_only_for_a_household_that_speaks_to_the_assistant(self, spoken):
+        """Speech has no switch, so the history is asked: a spoken turn is stored under the
+        voice channel's name."""
+        from assistant.ChannelProfile import SOURCE_VOICE
         curator = LongTermMemoryCurator(llm=Mock(), test_mode=True)
         curator.llm.think.return_value = "# Memory"
-        with patch('assistant.agents.LongTermMemoryCurator.ConfigManager.get_instance', return_value=config):
-            curator.curate_memory_with_data(interaction_history="", calendar_data="", current_memory="")
+        curator.floxy_db = Mock()
+        curator.floxy_db.has_history_from.side_effect = lambda source: spoken and source == SOURCE_VOICE
+        curator.curate_memory_with_data(interaction_history="", calendar_data="", current_memory="")
         prompt = curator.llm.think.call_args.kwargs['system_message']
-        assert ("misheard phrases" in prompt) is voice_enabled
+        assert ("misheard phrases" in prompt) is spoken
         assert "{STT_NOTE}" not in prompt
+
+    def test_a_curator_without_a_history_keeps_the_stt_note(self):
+        """The test-mode curator the memory suites run has no database to ask."""
+        curator = LongTermMemoryCurator(llm=Mock(), test_mode=True)
+        curator.llm.think.return_value = "# Memory"
+        assert curator.floxy_db is None
+        curator.curate_memory_with_data(interaction_history="", calendar_data="", current_memory="")
+        assert "misheard phrases" in curator.llm.think.call_args.kwargs['system_message']
 
     def test_dates_mean_midnight(self):
         curator = self._curator()

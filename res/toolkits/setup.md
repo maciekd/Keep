@@ -36,21 +36,20 @@ by default, voice off. They are read at startup only: after flipping one offer `
 <!-- mac -->
 the user approves it in the chat). `interfaces.lan_access` (false: the server answers this Mac only) is what the
 phone app needs. Warn before turning it on: no password, anyone on the Wi-Fi is then the owner.
-The server's microphones are on with it (`local_outposts.enabled`; a phone-only install
-sets it false); `local_outposts.location` names their room, the destination the speakers answer to in `post_message`
-(read at voice start; set it and restart). The voice speaks through the
+`interfaces.voice.enabled` is the server's own microphones and speakers; `local_outposts.location` names their room,
+the destination the speakers answer to in `post_message` (read at voice start; set it and restart). Voice in the phone
+app needs neither and has no switch. A spoken reply goes through the
 <!-- /mac -->
 <!-- linux -->
 the user approves it in the chat). `interfaces.lan_access` (false: the server answers this machine only) is what the
 phone app needs. Warn before turning it on: no password, anyone on the Wi-Fi is then the owner.
-Voice on this server is the phone app's: a Linux server has no microphones or speakers of its own, the
-`local_outposts` settings need a Mac, and a reply is spoken on the phone. The voice speaks through the
+Voice on this server is the phone app's and has no switch: `interfaces.voice.enabled` and the `local_outposts`
+settings are a server's own microphones and speakers, which need a Mac. A spoken reply goes through the
 <!-- /linux -->
 first enabled and configured TTS engine. On by default: "ElevenLabs TTS" (needs `api_keys.elevenlabs`), or with
 `local_backend` set "Supertonic TTS" (local, no key). Swedish prefers "Gemini TTS" (`enable_integration("Gemini TTS")`,
 needs `google_service_account`). The others are opt-in: enable one and disable the default. Without an engine that can
-speak, voice requests are answered as text. An engine exists only while voice runs: turn
-`interfaces.voice.enabled` on and restart before enabling one.
+speak, voice requests are answered as text. `voice_id.enabled` (default true) is recognising who speaks by their voice.
 
 `restart_integration(name: str)` — rebuilds an integration with the current config and reports its state.
 

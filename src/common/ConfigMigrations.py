@@ -6,7 +6,14 @@ and `Gmail` / `iCloud Email` in `enabled_integrations` became `IMAP Mail`. An ol
 moved, then left in place commented out (`# migrated <date>`), so the file explains itself and a
 second run finds nothing to do. ruamel keeps every other comment. What moved is logged line by
 line and summarised in `pending_note`, which the launcher posts as a system note once the dialog
-history is up (this module is `common`, below the assistant)."""
+history is up (this module is `common`, below the assistant).
+
+2026-11-30: voice became two things with a switch each. The spoken side of a request (TTS, voice
+id — what the phone app's voice runs on) is on every server; `interfaces.voice.enabled` is now
+the server's own microphones and speakers alone, which `local_outposts.enabled` used to switch
+inside it, and `voice_discovery.enabled` is `voice_id.discovery`. The old keys are taken out and
+what they said is kept: voice on with the outposts off becomes voice off. Nothing changes for the
+household, so this one leaves no note."""
 import io
 import re
 import time
@@ -26,6 +33,9 @@ OLD_MAIL_INTEGRATIONS = ("gmail", "icloudemail")
 # old section -> the name and preset of the imap account it becomes
 MAIL_SECTIONS = {"email": ("Gmail", "gmail"), "icloud_email": ("iCloud", "icloud")}
 CALENDAR_SECTION = "calendar"
+OUTPOSTS_SECTION = "local_outposts"
+DISCOVERY_SECTION = "voice_discovery"
+VOICE_ID_SECTION = "voice_id"
 BACKUP_DIR = CACHE_DIR / "config-backups"
 
 # The note for the household, set by the last run that changed something and taken once.
@@ -37,10 +47,17 @@ def _integration_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", re.sub(r"&|\band\b", "", str(name).lower()))
 
 
+def _voice_needed(data: dict) -> bool:
+    outposts = data.get(OUTPOSTS_SECTION)
+    return (isinstance(outposts, dict) and "enabled" in outposts) or DISCOVERY_SECTION in data
+
+
 def needed(data: dict) -> bool:
     """Whether a loaded config.yaml (plain dicts) still has something to migrate."""
     if not isinstance(data, dict):
         return False
+    if _voice_needed(data):
+        return True
     if any(isinstance(data.get(section), dict) for section in (*MAIL_SECTIONS, CALENDAR_SECTION)):
         return True
     listed = data.get(ENABLED_KEY) or []
@@ -105,8 +122,38 @@ def _account(fields: list[tuple[str, object]]) -> CommentedMap:
     return account
 
 
+def migrate_voice(data: CommentedMap) -> list[str]:
+    """The voice keys of 2026-11-30, in place; returns one line per change."""
+    done: list[str] = []
+    outposts = data.get(OUTPOSTS_SECTION)
+    if isinstance(outposts, dict) and "enabled" in outposts:
+        mics_on = bool(outposts.pop("enabled"))
+        done.append(f"{OUTPOSTS_SECTION}.enabled removed (interfaces.voice.enabled is the switch of the "
+                    f"server's own microphones and speakers)")
+        interfaces = data.get("interfaces")
+        voice = interfaces.get("voice") if isinstance(interfaces, dict) else None
+        if not mics_on and isinstance(voice, dict) and voice.get("enabled"):
+            voice["enabled"] = False
+            done.append("interfaces.voice.enabled: false (the server's microphones were off; "
+                        "the phone app's voice needs no switch)")
+    if DISCOVERY_SECTION in data:
+        position = list(data.keys()).index(DISCOVERY_SECTION)
+        old = data.pop(DISCOVERY_SECTION)
+        data.ca.items.pop(DISCOVERY_SECTION, None)
+        done.append(f"{DISCOVERY_SECTION} removed ({VOICE_ID_SECTION}.discovery is its switch)")
+        if isinstance(old, dict) and old.get("enabled") is False:
+            voice_id = data.get(VOICE_ID_SECTION)
+            if not isinstance(voice_id, dict):
+                voice_id = CommentedMap()
+                data.insert(position, VOICE_ID_SECTION, voice_id)
+            voice_id.setdefault("discovery", False)
+            done.append(f"{VOICE_ID_SECTION}.discovery: false (the discovery was off)")
+    return done
+
+
 def migrate(data: CommentedMap, date_text: str) -> list[str]:
-    """Apply every mapping to the round-trip tree in place; returns one line per change."""
+    """Apply the mail and calendar mappings to the round-trip tree in place; returns one line
+    per change."""
     done: list[str] = []
     yaml = _yaml()
     comments: dict[str, list[str]] = {}
@@ -200,7 +247,8 @@ def run(path: str) -> list[str]:
         trace("Config migration: nothing to migrate")
         return []
     date_text = time.strftime("%Y-%m-%d")
-    done = migrate(data, date_text)
+    moved = migrate(data, date_text)
+    done = moved + migrate_voice(data)
     if not done:
         trace("Config migration: the old sections held nothing to move")
         return []
@@ -210,8 +258,11 @@ def run(path: str) -> list[str]:
     PrivateFile.write(file, dumped.getvalue())
     for line in done:
         info(f"Config migration: {line}")
-    pending_note = ("Config: the mail and calendar settings were moved to the new accounts layout — "
-                    + "; ".join(done) + ". The old sections stay in config.yaml commented out.")
+    if moved:
+        pending_note = ("Config: the mail and calendar settings were moved to the new accounts layout — "
+                        + "; ".join(moved) + ". The old sections stay in config.yaml commented out.")
+    else:
+        trace("Config migration: nothing the household needs telling")
     return done
 
 

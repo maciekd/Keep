@@ -47,9 +47,12 @@ from common.StderrLogger import StderrLogger
 init(autoreset=True, strip=False)
 
 # Start order; stop() runs in reverse. http first (owns the Quart app), console early so
-# its log tab sees the rest of the boot, voice before telegram (the Notifier), then the phone
-# app's chat, imessage last (its approvals are asked in the chats started before it).
-INTERFACE_ORDER = ("http", "console", "voice", "telegram", "app", "imessage")
+# its log tab sees the rest of the boot, speech (the spoken side of a request, on every server)
+# and then voice (the server's own microphones and speakers, which it hands to speech) before
+# telegram (the Notifier), then the phone app's chat, imessage last (its approvals are asked in
+# the chats started before it).
+INTERFACE_ORDER = ("http", "console", "speech", "voice", "telegram", "app", "imessage")
+ALWAYS_ON = ("http", "speech")   # every other interface registers routes on http; speech has no switch
 
 
 def _interface_class(name: str):
@@ -60,6 +63,9 @@ def _interface_class(name: str):
     if name == "console":
         from interfaces.console.ConsoleInterface import ConsoleInterface
         return ConsoleInterface
+    if name == "speech":
+        from interfaces.voice.SpeechInterface import SpeechInterface
+        return SpeechInterface
     if name == "voice":
         from interfaces.voice.VoiceInterface import VoiceInterface
         return VoiceInterface
@@ -77,10 +83,10 @@ def _interface_class(name: str):
 
 def _enabled(name: str, running_as_testsuite: bool) -> bool:
     """`interfaces.<name>.enabled`, with ConfigStore.INTERFACE_ENABLED_BY_DEFAULT (voice off) when
-    unset — decided before the interface's module is imported."""
+    unset — decided before the interface's module is imported. http and speech have no flag."""
     from common import ConfigStore
-    if name == "http":
-        return True  # every other interface registers routes on its app
+    if name in ALWAYS_ON:
+        return True
     if name in ("telegram", "console", "app", "imessage") and running_as_testsuite:
         # The prompt suite runs one server per worker; a console per server would mean each
         # racing for the one TUI port and a tui.py client landing in a test server — and an
@@ -436,14 +442,18 @@ def build(port: int, running_as_testsuite: bool = False) -> Server:
         from assistant.Telemetry import Telemetry
         Telemetry.get_instance().start(prompt_stats=prompt_manager.get_section_stats)
 
-    # The voice interface (if enabled) supplies the playback/TTS/turn-gate factories; it is
-    # started below, before Assistant.start() fills the handler pool.
+    # The speech interface supplies the TTS and turn-gate factories, and the playback one while
+    # the voice interface runs; both are started below, before Assistant.start() fills the
+    # handler pool.
     interfaces = []
+
+    def _started(name: str):
+        return next((i for i in interfaces if i.name == name), None)
 
     def _new_request_handler() -> RequestProcessor:
         """The only place a RequestProcessor is built: fully wired for this process's interfaces."""
-        voice = next((i for i in interfaces if i.name == "voice"), None)
-        return RequestProcessor(**(voice.handler_kwargs() if voice else {}))
+        speech = _started("speech")
+        return RequestProcessor(**(speech.handler_kwargs() if speech else {}))
 
     assistant = Assistant(prompt_manager, _new_request_handler, _pool_size(running_as_testsuite))
 
@@ -457,18 +467,24 @@ def build(port: int, running_as_testsuite: bool = False) -> Server:
             continue
         if name == "http":
             iface = cls(port)
+        elif name == "speech":
+            iface = cls(running_as_testsuite)
         elif name == "voice":
-            iface = cls(port, running_as_testsuite)
+            iface = cls(port, _started("speech"), running_as_testsuite)
         else:
             iface = cls()
         http = interfaces[0] if interfaces else None
         iface.start(assistant, http.app if http else None)
         interfaces.append(iface)
-        if name == "voice":
-            http.attach_voice(iface.text_stream, iface.microphone_routes)
-            console = next((i for i in interfaces if i.name == "console"), None)
+        console = _started("console")
+        if name == "speech":
+            http.attach_speech(iface.text_stream, iface.microphone_routes)
             if console is not None:
-                console.attach_voice(iface)
+                console.attach_speech(iface.speech_analyzer)
+        elif name == "voice":
+            http.attach_server_audio()
+            if console is not None:
+                console.attach_outposts(iface.outpost_server)
     note(f"Interfaces started: {', '.join(i.name for i in interfaces)}")
 
     if not running_as_testsuite:

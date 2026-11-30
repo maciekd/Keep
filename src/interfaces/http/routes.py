@@ -26,41 +26,26 @@ BODY_ARGS = ('query', 'text', 'source', 'user', 'lang', 'ai', 'location')
 @dataclass
 class HttpDeps:
     assistant: Assistant
-    # The iOS /stream_text overlay channel (interfaces/voice/ios); None without voice.
+    # The iOS /stream_text overlay channel (interfaces/voice/ios); None until the speech
+    # interface attaches.
     text_stream: Any = None
-    # Cross-mic vote / Scribe gate / speaker id (interfaces/voice/microphones); None without voice.
+    # The transcription vote / Scribe gate / speaker id (interfaces/voice/microphones); None
+    # until the speech interface attaches.
     microphone_routes: Any = None
-    # False when no voice interface runs in this process: audio-mode clients get text instead.
-    voice_enabled: bool = True
-    # False on a server without speakers of its own (common/Platform): a server_sound request
-    # is answered as text.
+    # False while the voice interface — the server's own speakers — is not running: a
+    # server_sound request is answered as text.
     server_sound: bool = True
 
 
-_voiceless_audio_client_reported = False
 _server_sound_reported = False
 
 
-def _downgrade_audio_client(context: RequestContext) -> RequestContext:
-    """A voice-less process cannot synthesize audio: answer an `audio/mpeg` client with the
-    TextChat rendering (text/plain, streamed tokens) rather than an empty audio body."""
-    global _voiceless_audio_client_reported
-    message = (f"Audio-mode request from {context.source} but the voice interface is disabled — "
-               f"answering as TextChat text.")
-    if _voiceless_audio_client_reported:
-        trace(message)
-    else:
-        _voiceless_audio_client_reported = True
-        info(message)
-    return replace(context, source=SOURCE_TEXT_CHAT, text_only=True)
-
-
 def _downgrade_server_sound(context: RequestContext) -> RequestContext:
-    """A server without speakers of its own cannot play the reply: a `server_sound` request
-    (the app in its server-sound mode) gets the TextChat rendering instead of silence."""
+    """A server whose own speakers are not running cannot play the reply: a `server_sound`
+    request (the app in its server-sound mode) gets the TextChat rendering instead of silence."""
     global _server_sound_reported
-    message = (f"Server-sound request from {context.source}, and this server has no speakers of its own — "
-               f"answering as TextChat text.")
+    message = (f"Server-sound request from {context.source}, and this server's own speakers are not running "
+               f"(interfaces.voice.enabled) — answering as TextChat text.")
     if _server_sound_reported:
         trace(message)
     else:
@@ -96,8 +81,6 @@ def build_blueprint(deps: HttpDeps) -> Blueprint:
             context = RequestContext.from_request_data(req_data)
             if context.server_sound and not deps.server_sound:
                 context = _downgrade_server_sound(context)
-            elif not deps.voice_enabled and not context.text_only and not context.server_sound:
-                context = _downgrade_audio_client(context)
             query = req_data.args.get('query', '')
             request_id = req_data.args.get('request_id')
 
@@ -124,7 +107,7 @@ def build_blueprint(deps: HttpDeps) -> Blueprint:
             if deps.microphone_routes is not None:
                 rejection = deps.microphone_routes.accept_transcription(req_data, context)
             else:
-                trace("No microphone routes (voice interface disabled) — dispatching without a cross-mic vote.")
+                trace("No microphone routes (no speech interface attached) — dispatching without a transcription vote.")
             if query:
                 # Every text the server hears, before the vote's verdict drops it.
                 observers().on_request_received(context, mic=args.get('mic', ''),

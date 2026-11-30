@@ -99,6 +99,15 @@ class SpeakerIdentifier:
         cls._instance = cls()
         return cls._instance
 
+    @classmethod
+    def has_voices(cls) -> bool:
+        """Whether voice_id/ holds anybody to recognise — an enrolled user or one of the
+        discovery's unnamed voices. Read from the folders, without the models."""
+        if not cls.VOICE_ID_DIR.is_dir():
+            return False
+        return any(wav for folder in cls.VOICE_ID_DIR.iterdir() if folder.is_dir()
+                   for wav in folder.rglob("*.wav"))
+
     def __init__(self):
         # Import heavy ML libraries here (runs in background thread)
         global np, torch, F, torchaudio

@@ -50,11 +50,19 @@ DEVICE_WORDS = {
 # Lazy loading of spaCy
 _nlp = None
 _nlp_lock = threading.Lock()
+_preload_started = False
 
 
 def preload_spacy():
-    """Trigger spaCy loading in a background thread. Call during server startup."""
-    threading.Thread(target=_get_nlp, daemon=True).start()
+    """Load spaCy on a background thread, once: at the start of a server that listens through
+    its own microphones, else when the first spoken request arrives — its reply is seconds
+    away, the model a fraction of one."""
+    global _preload_started
+    if _preload_started or _nlp is not None:
+        return
+    _preload_started = True
+    trace("Loading spaCy for the sentence-completeness model")
+    threading.Thread(target=_get_nlp, name="SpacyPreload", daemon=True).start()
 
 
 def _get_nlp():

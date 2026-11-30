@@ -67,7 +67,7 @@ class DialogManager:
     def __init__(self, web_request_handler, test_suite_mode: bool = False,
                  voice_factory: "Callable[[str | None], VoiceSynthesizer] | None" = None):
         """voice_factory builds the TTS synthesizer for a request language (see
-        interfaces.voice.tts.VoiceFactory). None means no voice interface in this process:
+        interfaces.voice.tts.VoiceFactory). None means no speech interface in this process:
         select_voice leaves self.voice None and every reply is text-only."""
         fast_llm_name, fast_model = parse_llm_config('fast')
         smart_llm_name, smart_model = parse_llm_config('smart')

@@ -128,6 +128,25 @@ def test_get_interaction_history(floxy_db):
 
 
 @pytest.mark.unit
+def test_has_history_from_tells_whether_a_channel_was_ever_used(floxy_db):
+    """What the memory curator asks to learn whether the household speaks to the assistant."""
+    now = time.time()
+    assert not floxy_db.has_history_from("VoiceToVoice"), "an empty history holds no channel"
+    floxy_db.add_history_entry("user", "good morning", now, source="Telegram")
+    floxy_db.add_history_entry("assistant", "good morning Marcus", now + 1)
+    assert floxy_db.has_history_from("Telegram")
+    assert not floxy_db.has_history_from("VoiceToVoice")
+    floxy_db.add_history_entry("user", "turn off the lights", now + 2, source="VoiceToVoice", location="Kitchen")
+    assert floxy_db.has_history_from("VoiceToVoice")
+
+
+@pytest.mark.unit
+def test_has_history_from_answers_no_when_the_database_cannot_be_read(floxy_db, tmp_path):
+    floxy_db.db_path = str(tmp_path / "no-such-folder" / "floxy.db")
+    assert floxy_db.has_history_from("VoiceToVoice") is False
+
+
+@pytest.mark.unit
 def test_get_interaction_history_skips_the_command_results_the_caller_names(floxy_db):
     # The predicate sees the result body without the "result:" header RequestProcessor adds;
     # a command row it declines stays in, and without a predicate every command row stays in.

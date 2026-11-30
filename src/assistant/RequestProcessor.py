@@ -183,9 +183,9 @@ class RequestProcessor:
                  turn_gate_factory: "Callable[[Callable[[], bool], Callable[[], str]], VoiceTurnGate] | None" = None,
                  text_stream: "TextStreamRegistry | None" = None):
         """playback_factory builds the server-speaker playback for this handler, given a
-        callable that reports whether the request was killed. None (no voice interface in
-        this process) means audio is only ever streamed back to the client. voice_factory
-        builds the TTS synthesizer per request language (interfaces.voice.tts.VoiceFactory);
+        callable that reports whether the request was killed. None (the voice interface, the
+        server's own speakers, is not running) means audio is only ever streamed back to the
+        client. voice_factory builds the TTS synthesizer per request language (interfaces.voice.tts.VoiceFactory);
         None means every reply is text-only. turn_gate_factory builds the reply-timing gate
         (interfaces.voice.VoiceTurnGate) the same way; None means the first sound of a reply
         is never held back. text_stream is the iOS /stream_text overlay channel the reply's
@@ -273,7 +273,7 @@ class RequestProcessor:
 
     def publish_text_event(self, request_id: str | None, event: dict):
         """Mirror a reply event ({"type": "token"|"user", ...}) to the iOS text overlay for
-        `request_id`. No-op without a text stream (no voice interface) or request_id."""
+        `request_id`. No-op without a text stream (no speech interface) or request_id."""
         if self.text_stream is not None:
             self.text_stream.publish(request_id, event)
 

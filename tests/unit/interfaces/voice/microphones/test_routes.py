@@ -28,6 +28,15 @@ def _handler(user_input, performing=True, with_gate=True):
     return h
 
 
+@pytest.fixture(autouse=True)
+def spacy_preload(monkeypatch):
+    """A spoken request warms spaCy for the reply's turn gate; no test loads the real model."""
+    import interfaces.voice.microphones.routes as routes_mod
+    preload = Mock()
+    monkeypatch.setattr(routes_mod, "preload_spacy", preload)
+    return preload
+
+
 @pytest.fixture
 def deps():
     running = Queue(maxsize=10)
@@ -41,6 +50,7 @@ def deps():
         wake_word="Michelle",
         configured_languages=lambda: ["en-US", "sv-SE"],
         speaker_identifier=lambda: speaker,
+        voice_id_enabled=lambda: True,      # whatever the config under test says
         stt_confidence_monitor=lambda: monitor,
         volume_controller=SimpleNamespace(current_noise_db=40.2, current_volume=55.0),
     )
@@ -144,10 +154,18 @@ class TestRoutes:
         h.kill.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_identify_voice_503_without_identifier(self, app, deps):
+    async def test_a_sample_nobody_can_identify_is_answered_unknown_and_not_stored(self, app, deps, monkeypatch):
+        """No identifier is the normal state of a server with voice id off or nobody enrolled:
+        the app gets an answer, not an error, and the server keeps no recording of the voice."""
+        import interfaces.voice.microphones.routes as routes_mod
+        saved = Mock()
+        monkeypatch.setattr(routes_mod, "save_pcm_wav", saved)
         deps.speaker_identifier = lambda: None
         response = await app.test_client().post('/identify_voice', data=b"\x00\x01")
-        assert response.status_code == 503
+        assert response.status_code == 200
+        answer = await response.get_json()
+        assert answer["speaker"] == "unknown" and answer["confidence"] == 0
+        saved.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_identify_voice_400_without_audio(self, app):
@@ -366,11 +384,38 @@ class TestAcceptTranscription:
         assert ctx.user is None
         assert ctx.note.startswith("in a group\n") and "not be identified" in ctx.note
 
-    def test_without_a_speaker_identifier_nothing_is_said_about_the_voice(self, routes, deps):
+    def test_a_spoken_turn_is_said_to_be_from_nobody_known_even_before_a_model_is_loaded(self, routes, deps):
+        """A server with no voice enrolled loads no speaker model, and its speaker is as
+        unknown as one a model failed to match: unsaid, the LLM takes them for whoever the
+        turns before were from."""
         deps.speaker_identifier = lambda: None
         ctx = RequestContext()
         routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "mic": "kitchen"}), ctx)
-        assert ctx.note is None
+        assert ctx.user is None and "not be identified" in ctx.note
+
+    @pytest.mark.parametrize("identifier_loaded", [True, False])
+    def test_with_voice_id_off_nothing_is_said_about_the_voice(self, routes, deps, identifier_loaded):
+        """Off, nobody is ever recognised: a note on every spoken turn would say nothing."""
+        deps.voice_id_enabled = lambda: False
+        if not identifier_loaded:
+            deps.speaker_identifier = lambda: None
+        ctx = RequestContext()
+        routes.accept_transcription(_req({"query": "who am I", "confidence": "0.9", "mic": "kitchen"}), ctx)
+        assert ctx.user is None and ctx.note is None
+
+    def test_a_typed_request_has_no_voice_to_identify(self, routes, deps):
+        ctx = RequestContext()
+        routes.accept_transcription(_req({"query": "who am I", "text": "1"}), ctx)
+        assert ctx.user is None and ctx.note is None
+
+    def test_a_spoken_request_warms_spacy_and_a_typed_one_does_not(self, routes, spacy_preload):
+        """The turn gate judges a spoken sentence with spaCy; on a server without microphones
+        of its own the first spoken request is what loads it."""
+        routes.accept_transcription(_req({"query": "good morning", "text": "1"}), RequestContext())
+        spacy_preload.assert_not_called()
+        routes.accept_transcription(_req({"query": "turn on the lights", "confidence": "0.9"},
+                                         headers={"User-Agent": "Keep/1 CFNetwork/1490 Darwin/23"}), RequestContext())
+        spacy_preload.assert_called_once()
 
     def test_explicit_user_is_kept(self, routes, deps):
         deps.speaker_identifier().get_last_identified_user.return_value = "Marcus"

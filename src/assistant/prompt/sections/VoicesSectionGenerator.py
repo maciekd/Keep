@@ -8,10 +8,11 @@ class VoicesSectionGenerator(PromptSectionGenerator):
     as the discovery files or refreshes one or a name_voice ends one. The `voice`
     toolkit carries it (Toolkits.CARRIED_SECTIONS): the list goes out with the toolkit's
     reference on the voice channel, left out while no voice is open, and never stands in the
-    prompt itself. Runs only while the voice interface is on, the discovery being its nightly
-    job."""
+    prompt itself. Runs only while voice id is on (`voice_id.enabled`, on by default): off,
+    nobody is recognised and no voice is waiting for a name."""
     key = "voices"
-    requires = "interfaces.voice.enabled"
+    requires = "voice_id.enabled"
+    requires_default = True
 
     def __init__(self, prompt_manager):
         super().__init__(prompt_manager, "Voices")

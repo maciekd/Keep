@@ -168,8 +168,10 @@ class Commands:
     # Commands that act on the Mac itself: on any other system `run` refuses them and the
     # toolkit texts leave them out.
     MAC_ONLY_COMMANDS = Toolkits.MAC_ONLY_COMMANDS
-    # Config sections that only mean something on a Mac: `config_set` says so instead of writing.
-    MAC_ONLY_CONFIG = {"local_outposts": "The server's own microphones and speakers"}
+    # Config sections and keys that only mean something on a Mac: `config_set` says so instead
+    # of writing.
+    MAC_ONLY_CONFIG = {"local_outposts": "The server's own microphones and speakers",
+                       "interfaces.voice.enabled": "The server's own microphones and speakers"}
     # Actions whose effect is the answer: a request ending on them without a word stays
     # silent. Any other command ending a silent request gets one more round to reply
     # (RequestProcessor._reply_owed). restart_server reports through a system note;
@@ -196,7 +198,7 @@ class Commands:
         return self._mail_access()
 
     false_positive_timestamps = deque(maxlen=10)
-    # Installed by the launcher when the voice interface is running
+    # Installed by the speech interface when it starts
     # (interfaces.voice.microphones.FalsePositiveFlood.report_false_positive_flood);
     # None in a text-only process.
     false_positive_reporter: Callable[[], None] | None = None
@@ -1906,6 +1908,8 @@ class Commands:
                                'was listed as not configured, restart_integration("iMessage Chat") starts it.')
     SERVER_RESTART_HINT = ("The server reads interfaces.* only at startup — offer restart_server "
                            "(developer toolkit) for the change to take effect.")
+    VOICE_ID_HINT = ("The server reads voice_id.* only at startup — offer restart_server "
+                     "(developer toolkit) for the change to take effect.")
     # The FTUE assistant once saved api_keys.gemini, found no integration owning it in the
     # listing and concluded the key is read at startup — then offered a server restart mid-setup.
     # The consumers that matter for setup build their LLM on first use, so say so.
@@ -1941,6 +1945,8 @@ class Commands:
             return cls.TELEMETRY_HINT
         if key.startswith("interfaces."):
             return cls.SERVER_RESTART_HINT
+        if key.startswith("voice_id."):
+            return cls.VOICE_ID_HINT
         if key.startswith("telegram_bot."):
             return cls.TELEGRAM_RESTART_HINT if key.split("[", 1)[0] in cls.TELEGRAM_RESTART_KEYS else cls.TELEGRAM_LIVE_HINT
         if key.startswith("imessage_chat."):
@@ -1980,7 +1986,7 @@ class Commands:
             return None
         if key == Watchdog.KEY:
             return cls.WATCHDOG_ON_LINUX
-        what = cls.MAC_ONLY_CONFIG.get(key.split(".", 1)[0].split("[", 1)[0])
+        what = cls.MAC_ONLY_CONFIG.get(key) or cls.MAC_ONLY_CONFIG.get(key.split(".", 1)[0].split("[", 1)[0])
         return Platform.mac_only(what) if what else None
 
     def _run_config_set(self, key: str, value: str) -> str:
@@ -2289,9 +2295,9 @@ class Commands:
     @staticmethod
     def report_fp_flood():
         if Commands.false_positive_reporter is None:
-            info("No voice interface — false-positive flood report ignored.")
+            info("No speech interface — false-positive flood report ignored.")
             return
-        note("False positive flood! We're listening to gibberish - reporting to the voice interface.")
+        note("False positive flood! We're listening to gibberish - reporting to the speech interface.")
         Commands.false_positive_reporter()
 
     def cmd_turn_on(self, parameter_string: str) -> str:

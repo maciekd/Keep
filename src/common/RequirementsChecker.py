@@ -79,9 +79,10 @@ def _version_from_direct_ref(name: str, url: str) -> str | None:
 class RequirementsChecker:
     """Verifies at startup that the Python version and pinned requirements match what is installed.
 
-    Both groups are checked whatever the config enables: the assistant can switch the voice
-    interface on from the chat (config_set "interfaces.voice.enabled"), and the restart that
-    follows must not be the first time the install learns it lacks requirements-voice.txt.
+    Both groups are checked whatever the config enables: the phone app's voice runs on every
+    server, and the assistant can switch the server's own microphones on from the chat
+    (config_set "interfaces.voice.enabled") — the restart that follows must not be the first
+    time the install learns it lacks requirements-voice.txt.
     Any missing or mismatched package aborts the server with install instructions.
     A pin whose environment marker (`; sys_platform == "darwin"`) is false for this interpreter
     is not checked — pip does not install it here either.

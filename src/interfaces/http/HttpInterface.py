@@ -8,7 +8,7 @@ import signal
 import threading
 
 from assistant.commands.formats.CommandFormats import CommandFormats
-from common import Platform, Version
+from common import Version
 from common.ConfigManager import config
 from common.logging import error, info, note, trace
 from interfaces.http import CrossSiteGuard
@@ -58,7 +58,7 @@ class HttpInterface(Interface):
         from quart import Quart
         self.app = Quart("floxy_ai_server")
         CrossSiteGuard.install(self.app)
-        self.deps = HttpDeps(assistant=assistant, voice_enabled=False, server_sound=Platform.is_mac())
+        self.deps = HttpDeps(assistant=assistant, server_sound=False)
         register_stream_route(self.app, self.deps)
 
         @self.app.route('/health')
@@ -77,12 +77,16 @@ class HttpInterface(Interface):
 
         info(f"HTTP interface created on port {self.port} (/stream, /health).")
 
-    def attach_voice(self, text_stream, microphone_routes) -> None:
-        """Wire the voice interface's /stream hooks (iOS overlay channel, cross-mic vote)."""
+    def attach_speech(self, text_stream, microphone_routes) -> None:
+        """Wire the speech interface's /stream hooks (iOS overlay channel, the transcription vote)."""
         self.deps.text_stream = text_stream
         self.deps.microphone_routes = microphone_routes
-        self.deps.voice_enabled = True
-        info("HTTP /stream now uses the voice interface's text stream and microphone gate.")
+        info("HTTP /stream now uses the speech interface's text stream and transcription vote.")
+
+    def attach_server_audio(self) -> None:
+        """The voice interface is up: a `server_sound` request plays through the server's speakers."""
+        self.deps.server_sound = True
+        info("HTTP /stream now answers a server_sound request through the server's speakers.")
 
     async def serve(self) -> None:
         """Run hypercorn until SIGINT/SIGTERM (or `request_shutdown()`)."""

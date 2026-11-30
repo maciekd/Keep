@@ -1,10 +1,12 @@
-"""An Interface is one way for people to reach the assistant: HTTP, VoiceToVoice, Telegram,
-the TUI console, the phone app's chat, iMessage. Each is a self-contained unit the launcher starts only when its
-`interfaces.<name>.enabled` flag says so — a disabled interface's module is never even
-imported, which is what lets a Telegram-only install boot on the base requirements.
+"""An Interface is one way for people to reach the assistant: HTTP, speech (the spoken side of a
+request, which the phone app's voice runs on), voice (the server's own microphones and speakers),
+Telegram, the TUI console, the phone app's chat, iMessage. Each is a self-contained unit the
+launcher starts only when its `interfaces.<name>.enabled` flag says so — a disabled interface's
+module is never even imported, so a server that does not listen through its own microphones
+loads no audio library. HTTP and speech have no flag: every server runs them.
 
 Start order (see floxy_ai_server.build): http first (it owns the Quart app the others
-register routes on), then console, voice, telegram, app, imessage. `stop()` runs in reverse."""
+register routes on), then console, speech, voice, telegram, app, imessage. `stop()` runs in reverse."""
 from abc import ABC, abstractmethod
 
 from common import Platform
@@ -54,8 +56,8 @@ class Interface(ABC):
 
     name: str = ""
     # What `interfaces.<name>.enabled` means when the config does not say. Voice is off: it
-    # needs requirements-voice.txt, microphones and speakers; so is iMessage, which needs an
-    # Apple ID of the assistant's own.
+    # needs a Mac with microphones and speakers; so is iMessage, which needs an Apple ID of
+    # the assistant's own.
     enabled_by_default: bool = True
 
     @classmethod

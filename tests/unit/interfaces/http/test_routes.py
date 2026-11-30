@@ -166,27 +166,6 @@ def post(app, path, json):
     return asyncio.run(run())
 
 
-class TestVoicelessAudioClient:
-    """A process without the voice interface answers audio-mode clients with text (Phase 6)."""
-
-    def test_audio_client_gets_textchat_text_not_empty_audio(self, assistant):
-        a = Quart(__name__)
-        register(a, HttpDeps(assistant=assistant, voice_enabled=False))
-        r, body = get(a, "/stream?query=hi", headers={"User-Agent": "Floxy/1 CFNetwork/1.0"})
-        assert r.status_code == 200
-        assert "text/plain" in r.headers["Content-Type"]
-        assert body.decode() == "Hello\x1eDone!\x1e"
-        context, _ = assistant.calls[0]
-        assert context.source == "TextChat" and context.text_only
-
-    def test_text_and_server_sound_clients_are_untouched(self, assistant):
-        a = Quart(__name__)
-        register(a, HttpDeps(assistant=assistant, voice_enabled=False))
-        get(a, "/stream?text=true&source=VoiceToVoice&query=hi")
-        get(a, "/stream?server_sound=true&source=VoiceToVoice&query=hi")
-        assert [c.source for c, _ in assistant.calls] == ["VoiceToVoice", "VoiceToVoice"]
-        assert assistant.calls[0][0].text_only and assistant.calls[1][0].server_sound
-
 class TestStreamRoute:
     def test_text_query_renders_legacy_wire(self, app, assistant):
         r, body = get(app, "/stream?text=true&test=true&source=VoiceToVoice&query=hi")
@@ -277,7 +256,7 @@ class TestStreamRoute:
         assert b"internal error" in body
         text_stream.close.assert_called_once_with("r5")
 
-    def test_voiceless_process_has_no_mic_gate_or_text_stream(self, assistant):
+    def test_before_the_speech_interface_attaches_there_is_no_vote_or_text_stream(self, assistant):
         a = Quart(__name__)
         register(a, HttpDeps(assistant=assistant))
         r, body = get(a, "/stream?query=hi&text=true&source=TextChat&request_id=r6")
@@ -286,33 +265,55 @@ class TestStreamRoute:
 
 
 class TestServerSoundWithoutSpeakers:
-    """A server without speakers of its own (not a Mac) cannot play a reply: the app in its
-    server-sound mode is answered as text, voice interface or not."""
+    """A server whose own speakers are not running (the voice interface off, or not a Mac)
+    cannot play a reply: the app in its server-sound mode is answered as text."""
 
-    @pytest.mark.parametrize("voice_enabled", [True, False])
-    def test_a_server_sound_request_gets_the_reply_as_text(self, assistant, voice_enabled):
+    def test_a_server_sound_request_gets_the_reply_as_text(self, assistant):
         a = Quart(__name__)
-        register(a, HttpDeps(assistant=assistant, voice_enabled=voice_enabled, server_sound=False))
+        register(a, HttpDeps(assistant=assistant, server_sound=False))
         r, body = get(a, "/stream?server_sound=true&source=VoiceToVoice&query=hi")
         assert "text/plain" in r.headers["Content-Type"]
         assert body.decode() == "Hello\x1eDone!\x1e"
         context, _ = assistant.calls[0]
         assert context.text_only and not context.server_sound
 
-    def test_an_audio_request_still_gets_audio(self, assistant):
+    def test_an_audio_request_is_never_turned_into_text(self, assistant):
+        """The phone's player takes whatever body comes back for audio, so a request for a
+        spoken reply stays one on every server — with no TTS engine it gets an empty audio body
+        and the text over /stream_text, never text where audio was asked for."""
         a = Quart(__name__)
-        register(a, HttpDeps(assistant=assistant, voice_enabled=True, server_sound=False))
-        r, _ = get(a, "/stream?source=VoiceToVoice&query=hi")
+        register(a, HttpDeps(assistant=assistant, server_sound=False))
+        r, _ = get(a, "/stream?query=hi", headers={"User-Agent": "Keep/1 CFNetwork/1.0"})
         context, _ = assistant.calls[0]
         assert not context.text_only and r.headers["Content-Type"] == "audio/mpeg"
 
-    def test_the_http_interface_offers_server_sound_on_a_mac_alone(self, monkeypatch):
+    def test_a_server_sound_request_plays_once_the_speakers_are_attached(self, assistant):
+        a = Quart(__name__)
+        register(a, HttpDeps(assistant=assistant, server_sound=True))
+        get(a, "/stream?server_sound=true&source=VoiceToVoice&query=hi")
+        context, _ = assistant.calls[0]
+        assert context.server_sound and context.source == "VoiceToVoice"
+
+    @pytest.mark.parametrize("system", ["MAC", "LINUX"])
+    def test_the_http_interface_offers_server_sound_only_once_the_voice_interface_attaches(self, monkeypatch, system):
+        """Being a Mac is not having speakers that run: until the voice interface says so the
+        interface answers server-sound requests as text, on either system."""
         from common import Platform
         from interfaces.http.HttpInterface import HttpInterface
-        offered = {}
-        for system in (Platform.MAC, Platform.LINUX):
-            monkeypatch.setattr(Platform, "current", lambda system=system: system)
-            interface = HttpInterface(8888)
-            interface.start(Mock())
-            offered[system] = interface.deps.server_sound
-        assert offered == {Platform.MAC: True, Platform.LINUX: False}
+        monkeypatch.setattr(Platform, "current", lambda: getattr(Platform, system))
+        interface = HttpInterface(8888)
+        interface.start(Mock())
+        assert interface.deps.server_sound is False
+        interface.attach_server_audio()
+        assert interface.deps.server_sound is True
+
+    def test_the_speech_interface_brings_the_overlay_and_the_vote_to_stream(self, assistant):
+        from interfaces.http.HttpInterface import HttpInterface
+        interface = HttpInterface(8888)
+        interface.start(assistant)
+        text_stream, mic_routes = Mock(), Mock()
+        mic_routes.accept_transcription.return_value = "lost the vote"
+        interface.attach_speech(text_stream, mic_routes)
+        r, _ = get(interface.app, "/stream?query=hi&request_id=r9")
+        assert r.status_code == 204 and assistant.calls == [], "the vote's verdict stops the request"
+        text_stream.close.assert_called_once_with("r9")

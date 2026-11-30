@@ -117,6 +117,8 @@ class TestDraw:
         analyzer = FakeAnalyzer(candidates=[phrase("hello there", 1)], accepted=[phrase("hello there", 1)])
         assert any("hello there" in line for line in draw(analyzer, 80, 16))
 
-    def test_without_the_voice_interface_the_tab_says_so(self):
+    def test_before_the_speech_interface_attaches_the_tab_shows_a_notice_and_no_tables(self):
+        """The console starts first: until the analyzer is attached there is nothing to list."""
         lines = draw(None)
-        assert any("interfaces.voice.enabled" in line for line in lines)
+        assert any("Voice" in line for line in lines), "the notice card"
+        assert not any("Candidates" in line or "Accepted" in line for line in lines)

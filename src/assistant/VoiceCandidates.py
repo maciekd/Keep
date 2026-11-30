@@ -1,11 +1,11 @@
 """The voices the house keeps hearing that have no name yet, one folder each under
-`voice_id/candidates/<id>/`. The voice interface's nightly discovery files a candidate when a
+`voice_id/candidates/<id>/`. The speech interface's nightly discovery files a candidate when a
 voice matching no enrolled speaker recurs over enough days, with a dozen of its clearest clips, the
 facts the prompt shows (how often, which days and hours, what it says) and the centroid of its
 embedding; the VOICES section the voice toolkit carries lists them. The SpeakerIdentifier enrolls a candidate
 under its id, so when the voice speaks the turn note asks the assistant for the name, and the
 answer ends the candidate: `name_voice` moves the clips into `voice_id/<name>/`, the enrollment
-the identifier reloads on its own. The assistant never imports the voice interface: the folder is
+the identifier reloads on its own. The assistant never imports the speech interface: the folder is
 the whole contract between the two, as `memory/` is for the curator. Every named candidate
 leaves a trail under `log/voice_id/`."""
 import json

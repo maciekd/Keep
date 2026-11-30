@@ -180,12 +180,6 @@ class TestRegistration:
         assert Destinations.send("kitchen", "<b>The pasta</b> is done.") == ""
         assert playbacks[0].chunks and voice.spoken == ["The pasta is done."]
 
-    def test_disabled_outposts_register_no_room(self):
-        announcer, _, _ = make()
-        with self._config({'local_outposts.enabled': False, 'local_outposts.location': 'Kitchen'}):
-            assert register_room(announcer) is None
-        assert Destinations.names() == []
-
     def test_no_location_registers_no_room(self):
         announcer, _, _ = make()
         with self._config({'local_outposts.location': ''}):

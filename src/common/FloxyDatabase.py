@@ -847,6 +847,19 @@ class FloxyDatabase:
 
         return rows[:limit]
 
+    def has_history_from(self, source: str) -> bool:
+        """Whether the dialog history holds a turn that came in through *source* (a channel's
+        name, as `history.source` stores it)."""
+        with self.lock:
+            try:
+                conn = sqlite3.connect(self.db_path)
+                found = conn.execute("SELECT 1 FROM history WHERE source = ? LIMIT 1", (source,)).fetchone()
+                conn.close()
+                return found is not None
+            except sqlite3.Error as e:
+                error(f"Error looking for {source} turns in the history: {e}")
+                return False
+
     def is_query_common(self, query: str) -> bool:
         """
         Check if a query is common (appears more than 2 times in the database).

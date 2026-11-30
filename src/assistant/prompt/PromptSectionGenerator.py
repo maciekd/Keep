@@ -27,9 +27,9 @@ class PromptSectionGenerator(ABC):
 
     A folder's generator runs only while the folder's integration is on; a core generator may
     tie itself to a contract the same way with `needs` (the calendar section to the calendar
-    sources), or to a config.yaml key with `requires` (the voices section to the voice
-    interface's `interfaces.voice.enabled`). PromptManager starts and stops them as the
-    IntegrationMonitor's verdict changes; the config key is read at each verdict.
+    sources), or to a config.yaml key with `requires` (the voices section to voice id's
+    `voice_id.enabled`). PromptManager starts and stops them as the IntegrationMonitor's
+    verdict changes; the config key is read at each verdict.
     """
     key: str = ""
     # The heading line the section stands under in the {INTEGRATION_DATA} block, hashes
@@ -39,8 +39,10 @@ class PromptSectionGenerator(ABC):
     intro: str = ""
     # A core generator's contract: it runs while an enabled integration implements it.
     needs: type | None = None
-    # A config.yaml key that must be true for the generator to run, read at each verdict.
+    # A config.yaml key that must be true for the generator to run, read at each verdict;
+    # `requires_default` is what the key means while the config does not say.
     requires: str | None = None
+    requires_default: bool = False
 
     @classmethod
     def folder(cls) -> str | None:
@@ -54,7 +56,7 @@ class PromptSectionGenerator(ABC):
         (`folder_enabled`), or the contract it `needs` (`contract_enabled`) — and not while the
         config key it `requires` is off. A generator tied to none of these is always on; one
         whose integration is not registered yet is not."""
-        if cls.requires is not None and not config.get(cls.requires, False):
+        if cls.requires is not None and not config.get(cls.requires, cls.requires_default):
             return False
         if cls.folder() is not None:
             return monitor.folder_enabled(cls.folder()) is True

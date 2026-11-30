@@ -1,7 +1,8 @@
-"""HTTP routes the microphone outposts (Android, iOS, local mics) call, plus the cross-mic
-vote /stream runs before dispatching a transcription. Registered as a Quart blueprint by the
-launcher when the voice interface is enabled; everything it needs arrives through
-MicrophoneDeps, never by importing the launcher.
+"""HTTP routes whoever listens for the server calls — the Keep app, a local microphone — plus
+the transcription vote /stream runs before dispatching one. Registered as a Quart blueprint by
+the speech interface on every server; everything it needs arrives through MicrophoneDeps, never
+by importing the launcher. The routes only the server's own microphones call (the wake word, the
+Scribe verdicts, the end sound) answer and do nothing while the voice interface is off.
 """
 import asyncio
 import os
@@ -15,8 +16,9 @@ from assistant.AssistantEvents import observers
 from common.STTConfidenceMonitor import STTConfidenceMonitor
 from common.audio_log import save_pcm_wav
 from common.logging import info, trace, error, fine, note, external_info, external_trace, external_fine
+from interfaces.voice.microphones.speech_analysis.SentenceCompletenessDetector import preload_spacy
 from interfaces.voice.microphones.speech_analysis.SpeechAnalyzer import SpeechAnalyzer
-from interfaces.voice.speaker_id import SpeakerIdentifier
+from interfaces.voice.speaker_id import SpeakerIdentifier, VoiceId
 
 
 @dataclass
@@ -26,14 +28,17 @@ class MicrophoneDeps:
     running_handlers returns the in-flight WebRequestHandlers (each with a `turn_gate`,
     `request_context`, `is_performing_request`, `kill()`) — Assistant.running_handlers; the
     routes only ever read them. speaker_identifier / stt_confidence_monitor are callables so the lazily-created
-    singletons are looked up at call time, like the launcher did."""
+    singletons are looked up at call time: the identifier is None while voice id is off or its
+    models are not loaded (speaker_id/VoiceId)."""
     running_handlers: Callable[[], list]
     speech_analyzer: SpeechAnalyzer
     wake_word: str
     configured_languages: Callable[[], list]
-    # The server's own speakers; None on a server without local audio (common/Platform).
+    # The server's own speakers, set by the voice interface when it starts; None without it.
     play_sound: Any = None
-    speaker_identifier: Callable[[], Optional[SpeakerIdentifier]] = SpeakerIdentifier.get_instance
+    speaker_identifier: Callable[[], Optional[SpeakerIdentifier]] = VoiceId.identifier
+    # Whether speakers are told apart at all: on, a spoken turn nobody was recognised in says so.
+    voice_id_enabled: Callable[[], bool] = VoiceId.enabled
     stt_confidence_monitor: Callable[[], STTConfidenceMonitor] = STTConfidenceMonitor.get_instance
     # Optional: exposes current_noise_db / current_volume for the wake-word log line.
     volume_controller: Any = None
@@ -182,6 +187,8 @@ class MicrophoneRoutes:
         ios_app = 'CFNetwork' in user_agent
         text_source = 'text' in req_data.args
 
+        if not text_source:
+            preload_spacy()   # the reply's turn gate judges the sentence; a no-op once loaded
         if ios_app or text_source:
             trace("Running text mode, reset SpeechAnalyzer since that app doesn't support that.")
             analyzer.clean()
@@ -276,11 +283,13 @@ class MicrophoneRoutes:
                 if speaker_id.is_candidate(identified_user):
                     turn_note = VoiceCandidates.unnamed_speaker_note(identified_user)
                     info(f"The speaker is the unnamed voice {identified_user}: the turn note asks for the name")
-            elif speaker_id:
+            elif not text_source and self.deps.voice_id_enabled():
+                # Whether or not a model is loaded or anybody enrolled: unsaid, the LLM takes the
+                # speaker for whoever the turns before were from.
                 turn_note = VoiceCandidates.unrecognised_speaker_note()
                 info("Could not identify user using voice: the turn note says the speaker is not known")
             else:
-                info("Could not identify user using voice (no speaker identifier).")
+                info("No speaker to identify: a typed request, or voice id is off.")
             if turn_note:
                 context.note = f"{context.note}\n{turn_note}" if context.note else turn_note
 
@@ -398,7 +407,7 @@ class MicrophoneRoutes:
         async def end():
             try:
                 if deps.play_sound is None:
-                    trace("No end sound: this server has no speakers of its own")
+                    trace("No end sound: the server's own speakers are not running (the voice interface is off)")
                     return "", 204
                 info("Playing end sound")
                 deps.play_sound.playsound_end()
@@ -439,7 +448,9 @@ class MicrophoneRoutes:
             try:
                 speaker_id = deps.speaker_identifier()
                 if speaker_id is None:
-                    return {"error": "Speaker identification not initialized"}, 503
+                    trace("Voice sample not identified: voice id is off, or its models are not loaded "
+                          "(nobody enrolled yet, or still loading)")
+                    return {"speaker": "unknown", "confidence": 0.0}, 200
 
                 sample_rate = int(request.headers.get('X-Sample-Rate', '16000'))
                 bit_depth = int(request.headers.get('X-Bit-Depth', '16'))

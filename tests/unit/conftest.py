@@ -238,6 +238,20 @@ _fish_local_module._mlx_load = _no_real_fish_load
 _fish_local_module.MODELS_DIR = _NO_SUCH_MAC / "fish_local" / "models"
 _fish_local_module.VOICE_DIR = _NO_SUCH_MAC / "fish_local" / "voice"
 
+# The speech interface starts with every server, and voice id with it: torch and SpeechBrain load
+# over the household's enrolled voices. That goes through one door, refused here, and the folder
+# the voices are looked for in points away from this Mac; a test fakes `create_instance` or builds
+# its identifier without __init__.
+from interfaces.voice.speaker_id.SpeakerIdentifier import SpeakerIdentifier as _SpeakerIdentifier
+
+
+def _no_real_speaker_models(cls):
+    raise RuntimeError("a unit test tried to load the speaker models over this install's enrolled voices")
+
+
+_SpeakerIdentifier.create_instance = classmethod(_no_real_speaker_models)
+_SpeakerIdentifier.VOICE_ID_DIR = _NO_SUCH_MAC / "voice_id"
+
 
 @pytest.fixture(autouse=True)
 def integrations_enabled_unless_said_otherwise():

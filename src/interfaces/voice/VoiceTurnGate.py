@@ -3,8 +3,8 @@
 Holds the first sound of a reply until it is natural to speak: the user has stopped
 talking (sentence completeness, VAD onset pings, growing transcripts) and, for a
 Whisper wake-word fire, Scribe has had its chance to veto. One gate per request
-handler; the launcher installs a factory on RequestProcessor when the voice interface
-is enabled, and the microphone routes arm the per-request signals through it.
+handler; the speech interface's factory builds it for RequestProcessor, and the microphone
+routes arm the per-request signals through it.
 """
 import time
 from typing import TYPE_CHECKING, Callable
@@ -26,7 +26,7 @@ class VoiceTurnGate:
 
     Waits for the user to stop talking (sentence completeness, VAD onset pings, growing
     transcripts) and, for a Whisper wake-word fire, gives Scribe its chance to veto. One
-    gate per request handler, built by the voice interface's turn_gate_factory.
+    gate per request handler, built by the speech interface's turn_gate_factory.
     """
 
     MINIMUM_SECONDS_TO_WAIT_BEFORE_SPEAKING = 0.6

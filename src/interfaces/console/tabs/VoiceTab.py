@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from interfaces.voice.microphones.speech_analysis.SpeechAnalyzer import Phrase
 
 PENDING = "–"
-DISABLED = "voice interface disabled (interfaces.voice.enabled: false)"
+DISABLED = "the speech interface has not started yet"
 HINTS = "Mic: the best microphone  +n more microphones  ·W Whisper  ·S Scribe"
 
 SCORE_METER_W = 10

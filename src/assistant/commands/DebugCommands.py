@@ -20,7 +20,7 @@ A command returns a human-readable string that is relayed back as the reply.
     //first_run [stage <name>|reset] - the first-run pipeline's state; force a stage or delete the state (FTUE testing)
     //toolkits      - the toolkits with their size and whether each is in the LLM's history window
     //toolkit <name> - the reference of one toolkit as the LLM receives it
-    //voice_discover - run the nightly voice discovery now (the voice interface hands over its run)
+    //voice_discover - run the nightly voice discovery now (the speech interface hands over its run)
     //testcase [comment] - mail the last prompt sent to the LLM, with the reply and your comment, as a test case
 """
 
@@ -150,9 +150,9 @@ class DebugCommands:
     """Handles the `//NAME` debug queries that are intercepted before they reach the LLM.
     `history` is the assistant's MessageHistory, for the commands that leave a system row
     in the dialog (//memory_curate's completion); None when there is no assistant."""
-    # The voice interface's `VoiceDiscovery.run` while the discovery is on (the assistant never
+    # The speech interface's `VoiceDiscovery.run` while the discovery is on (the assistant never
     # imports the interfaces, so the interface hands it over, as it does the false-positive
-    # reporter); None when the voice interface is off, in testsuite mode or the discovery disabled.
+    # reporter); None in testsuite mode and while voice id or its discovery is off.
     voice_discovery: Callable[[], dict] | None = None
     _voice_discovery_lock = threading.Lock()
 
@@ -448,8 +448,8 @@ class DebugCommands:
     def cmd_VOICE_DISCOVER(self, args: str) -> str:
         """//voice_discover: run the nightly voice discovery now — the week's clips clustered, the recurring unknown voices filed as candidates, the known ones offered to the enrollments; runs in the background, the summary lands in the log and the dialog."""
         if DebugCommands.voice_discovery is None:
-            info("//voice_discover: no voice discovery to run (voice interface off, testsuite mode or voice_discovery.enabled false)")
-            return "The voice discovery is not running: the voice interface is off, in testsuite mode, or voice_discovery.enabled is false."
+            info("//voice_discover: no voice discovery to run (testsuite mode, or voice_id.enabled / voice_id.discovery false)")
+            return "The voice discovery is not running: voice_id.enabled or voice_id.discovery is false, or this is the testsuite."
         if not DebugCommands._voice_discovery_lock.acquire(blocking=False):
             info("//voice_discover: a run is already in progress")
             return "A voice discovery run is already in progress; its summary lands in the log and the dialog."

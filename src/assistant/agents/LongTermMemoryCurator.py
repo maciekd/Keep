@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, date
 from pathlib import Path
 
 from .. import Destinations, MemoryFile, WatchList
+from ..ChannelProfile import SOURCE_VOICE
 from ..Memos import Memos
 from ..Procedures import Procedures
 from ..llm import create_llm, parse_llm_config
@@ -768,9 +769,12 @@ class LongTermMemoryCurator:
         else:
             period_text = "the recent interactions below"
 
-        voice_enabled = bool(ConfigManager.get_instance().get('interfaces.voice.enabled', False))
-        trace(f"Memory curation prompt: STT note {'included' if voice_enabled else 'skipped'} "
-              f"(interfaces.voice.enabled={voice_enabled})")
+        # Speech needs no switch (the app's voice runs on every server), so the history says
+        # whether this household speaks to the assistant at all; a test-mode curator has no
+        # history to ask and keeps the note.
+        spoken = self.floxy_db is None or bool(self.floxy_db.has_history_from(SOURCE_VOICE))
+        trace(f"Memory curation prompt: STT note {'included' if spoken else 'skipped'} "
+              f"({'a' if spoken else 'no'} {SOURCE_VOICE} turn in the history)")
         word_count = self.word_count(current_memory)
         info(f"Rem: current memory bank is {word_count} words (limit {MEMORY_WORD_LIMIT})")
         prompt = PROMPT.replace("{WATCHLIST}", WatchList.render(self.watchlist_dir)) \
@@ -785,7 +789,7 @@ class LongTermMemoryCurator:
             .replace("{PROCEDURE_WHEN_CHARS}", str(Procedures.WHEN_CHARS)) \
             .replace("{PERIOD}", period_text) \
             .replace("{FOLLOWS}", FOLLOWS_NOTE if more_follow else "") \
-            .replace("{STT_NOTE}", STT_NOTE if voice_enabled else "") \
+            .replace("{STT_NOTE}", STT_NOTE if spoken else "") \
             .replace("{TIPS}", self._tips_prompt()) \
             .replace("{IN_PROMPT}", self._in_prompt())
         full_prompt = prompt.replace("{CURRENT_MEMORY}", current_memory)

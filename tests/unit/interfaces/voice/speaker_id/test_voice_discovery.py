@@ -3,6 +3,7 @@ voices, the enrollment refresh and the embedding cache."""
 import os
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -244,21 +245,38 @@ def test_transcripts_skip_fragments_and_repeats():
     assert VoiceDiscovery._transcripts(names) == ["what s for dinner", "turn off the lights please"]
 
 
-def test_the_discovery_is_on_unless_the_config_turns_it_off(monkeypatch):
-    from common.ConfigManager import ConfigManager
-    manager = ConfigManager.get_instance()
-    monkeypatch.setattr(manager, "_config", {"owner_name": "Marcus"})
-    assert vd.enabled()
-    monkeypatch.setattr(manager, "get", lambda key, default=None: "not a section")
-    assert vd.enabled()
-    monkeypatch.setattr(manager, "get", lambda key, default=None: {"enabled": False})
-    assert not vd.enabled()
+@pytest.mark.parametrize("on", [True, False])
+def test_the_server_discovery_starts_only_while_voice_id_says_so(tmp_path, monkeypatch, on):
+    """Built without an `enabled` of its own, as the speech interface builds it, the discovery
+    follows voice id's switch (speaker_id/VoiceId, tested in test_voice_id.py)."""
+    monkeypatch.setattr(vd.VoiceId, "discovery_enabled", lambda: on)
+    discovery = Fake(tmp_path).discovery(tmp_path, enabled=None)
+    monkeypatch.setattr(discovery, "_loop", lambda: None)
+    discovery.start()
+    assert (discovery._thread is not None) is on
 
 
 def test_a_disabled_discovery_does_not_start(tmp_path):
     discovery = Fake(tmp_path).discovery(tmp_path, enabled=False)
     discovery.start()
     assert discovery._thread is None
+
+
+def test_the_speaker_models_are_loaded_only_by_a_run_with_clips_to_embed(tmp_path, monkeypatch):
+    """Nothing loads torch at start on a server with no voice enrolled: the first run that
+    finds a new recording does, through VoiceId.load — and a run with none loads nothing."""
+    fake = Fake(tmp_path)
+    identifier = SimpleNamespace(embed_clip=fake.embed)
+    loads = []
+    monkeypatch.setattr(vd.VoiceId, "load", lambda: loads.append(1) or identifier)
+    discovery = VoiceDiscovery(audio_dir=fake.audio, cache_file=tmp_path / "cache" / "emb.npz",
+                               candidates_dir=tmp_path / "candidates", voice_id_dir=tmp_path / "voice_id",
+                               enabled=True, min_clips=30)
+    assert discovery.run(NOW)["clips"] == 0
+    assert loads == [], "a night without recordings must not load the models"
+    fake.voice(0, 5, days=[1])
+    assert discovery.run(NOW)["clips"] == 5
+    assert loads and fake.calls == 5
 
 
 def test_a_known_voice_with_a_clear_margin_refreshes_the_persons_samples(tmp_path):

@@ -7,7 +7,7 @@ package it starts. See LocalOutpostManager for the actual outpost machinery.
 import threading
 import traceback
 
-from common.logging import info, error, trace
+from common.logging import error, trace
 from common.ConfigManager import config
 from interfaces.voice.microphones.OutpostServer import outpost_server
 from interfaces.voice.microphones.local_outposts.LocalOutpostManager import LocalOutpostManager
@@ -16,15 +16,11 @@ from interfaces.voice.tts.VoiceSynthesizer import VoiceSynthesizer
 
 
 def start_local_outposts(port, running_as_testsuite=False):
-    """Spin up server-internal mic outposts if enabled. Boots on a background thread
-    because warming up the Whisper model can take a few seconds — we don't want to
-    delay the web server coming up. Returns the manager (for clean shutdown) or None."""
+    """Spin up the server-internal mic outposts — what the voice interface is for, so there is
+    no switch of their own. Boots on a background thread because warming up the Whisper model
+    can take a few seconds — we don't want to delay the web server coming up. No mic or no MLX
+    just logs an error. Returns the manager (for clean shutdown), None in the testsuite."""
     if running_as_testsuite:
-        return None
-    # On by default: a server that enables voice usually wants its own mics; a phone-only
-    # server sets local_outposts.enabled: false. No mic or no MLX just logs an error below.
-    if not config.get('local_outposts.enabled', True):
-        info("Local mic outposts disabled (local_outposts.enabled is false).")
         return None
 
     manager = LocalOutpostManager(
