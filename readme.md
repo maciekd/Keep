@@ -51,6 +51,7 @@ You can have Keep running in minutes:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash
 ```
+The installer asks which AI you want to use.
 <br>
 <br>
 
