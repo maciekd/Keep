@@ -7,14 +7,13 @@
 <meta name="description" content="A zoomable map of the Keep server’s architecture, with one sentence on every package, module and class.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:opsz,wght@14..32,400..700&display=swap">
 <style>
 :root{
   --ground:#EDF0F5; --surface:#FFFFFF; --surface-2:#F5F7FA; --ink:#141A2B; --muted:#5A6378; --faint:#8A93A8; --line:#D6DBE5;
   --amber:#B36C05; --teal:#0F7F79; --violet:#5B4BD6; --rose:#BC3F5B; --lime:#4A8516; --slate:#5F6E86;
   --accent:var(--amber); --halo:rgba(237,240,245,.92);
-  --display:"Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --sans:"IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --sans:"Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono:"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --r:10px;
 }
@@ -42,11 +41,11 @@ button{font:inherit;color:inherit}
 @media (max-width:900px){#wave{display:none}}
 .brand{position:relative}
 .eyebrow{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
-h1{font:800 clamp(38px,6vw,64px)/.95 var(--display);letter-spacing:-.035em;margin:10px 0 10px;text-wrap:balance}
+h1{font:700 clamp(36px,5.6vw,60px)/1 var(--sans);letter-spacing:-.035em;margin:10px 0 10px;text-wrap:balance}
 h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .lede{margin:0;max-width:58ch;color:var(--muted);text-wrap:pretty}
 .stats{position:relative;display:grid;grid-template-columns:repeat(3,auto);gap:10px 26px}
-.stat b{display:block;font:700 26px/1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat b{display:block;font:700 26px/1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .stat span{font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 
 /* toolbar */
@@ -81,7 +80,7 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 #chart .n.hover>circle{stroke:var(--ink);stroke-width:1.6px}
 #chart .n.sel>circle{stroke:var(--ink);stroke-width:2.4px}
 #chart text{font-family:var(--mono);fill:var(--ink);paint-order:stroke;stroke:var(--halo);stroke-width:3px;stroke-linejoin:round;pointer-events:none;text-anchor:middle;dominant-baseline:central;transition:opacity .35s}
-#chart text.pkg{font-family:var(--display);font-weight:700;letter-spacing:.01em}
+#chart text.pkg{font-family:var(--sans);font-weight:600;letter-spacing:0}
 #chart text.dim{fill:var(--muted)}
 #chart .labels{transition:opacity .35s}
 #chart .labels.fading{opacity:0;transition:opacity .12s}
@@ -99,9 +98,9 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .card-in{animation:cardin .45s cubic-bezier(.2,.8,.2,1)}
 @keyframes cardin{from{opacity:.0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .kind{display:inline-flex;align-items:center;gap:7px;font:500 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--h)}
-.panel h2{font:750 clamp(24px,2.6vw,32px)/1.05 var(--display);letter-spacing:-.025em;margin:8px 0 6px;overflow-wrap:anywhere;text-wrap:balance}
+.panel h2{font:700 clamp(22px,2.4vw,28px)/1.15 var(--sans);letter-spacing:-.02em;margin:8px 0 6px;overflow-wrap:anywhere;text-wrap:balance}
 .path{font:12.5px var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.desc{font:400 18px/1.45 var(--sans);margin:0;text-wrap:pretty}
+.desc{font:400 17px/1.5 var(--sans);margin:0;text-wrap:pretty}
 .more summary{display:inline-block;list-style:none;cursor:pointer;font:500 12.5px var(--mono);color:var(--h);text-decoration:underline;text-underline-offset:3px}
 .more summary::-webkit-details-marker{display:none}
 .more summary::after{content:"More info…"}

@@ -7,15 +7,14 @@
 <meta name="description" content="Every integration of Keep, the home assistant you talk to: what each one is and what it does for you.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:opsz,wght@14..32,400..700&display=swap">
 <style>
 /* The colours and type of the Keep Atlas (docs/atlas/template.html), in the hue the atlas draws the integrations in. */
 :root{
   --ground:#EDF0F5; --surface:#FFFFFF; --surface-2:#F5F7FA; --ink:#141A2B; --muted:#5A6378; --faint:#8A93A8; --line:#D6DBE5;
   --teal:#0F7F79; --rose:#BC3F5B; --lime:#4A8516; --slate:#5F6E86;
   --accent:var(--lime);
-  --display:"Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --sans:"IBM Plex Sans", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --sans:"Inter", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono:"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 @media (prefers-color-scheme: dark){
@@ -33,12 +32,12 @@ a{color:inherit}
 
 .top{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;padding-block:28px 22px}
 .eyebrow{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
-h1{font:800 clamp(38px,6vw,64px)/.95 var(--display);letter-spacing:-.035em;margin:10px 0 12px;text-wrap:balance}
+h1{font:700 clamp(36px,5.6vw,60px)/1 var(--sans);letter-spacing:-.035em;margin:10px 0 12px;text-wrap:balance}
 h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .lede{margin:0;max-width:60ch;color:var(--muted);text-wrap:pretty}
 .side{display:grid;gap:14px;justify-items:end}
 .stat{text-align:right}
-.stat b{display:block;font:700 44px/1 var(--display);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.stat b{display:block;font:700 44px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .stat span{font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .links{display:flex;gap:8px}
 .btn{display:inline-flex;align-items:center;padding:8px 15px;border-radius:999px;border:1px solid var(--line);font:600 13px var(--sans);text-decoration:none;transition:transform .15s}
@@ -61,7 +60,7 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:8px;scroll-margin-top:16px}
 .card:target{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in oklab,var(--accent) 22%,transparent)}
 .card[hidden]{display:none}
-.card h2{font:750 22px/1.1 var(--display);letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}
+.card h2{font:650 20px/1.2 var(--sans);letter-spacing:-.015em;margin:0;overflow-wrap:anywhere}
 .card p{margin:0;text-wrap:pretty;overflow-wrap:anywhere}
 .what{font-weight:500}
 .does{font-size:13.5px;color:var(--muted)}
