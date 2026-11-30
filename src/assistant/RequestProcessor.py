@@ -25,6 +25,7 @@ from assistant.commands.OrphanedCommands import orphan_registry
 from assistant import FirstRun
 from assistant.commands import ToolkitPreloader
 from assistant.ChannelProfile import profile_for
+from assistant.SpokenFillers import SpokenFillers
 from assistant.llm.AbstractLLM import api_error_message
 
 # ServerPlayback, VoiceTurnGate and the TTS synthesizers are only ever constructed by the
@@ -210,6 +211,12 @@ class RequestProcessor:
         self.turn_started: float | None = None
         self._silent_end_followed_up = False
         self._cap_hit_followed_up = False
+        # The spoken filler ("Let me check."): one a request, decided as its first
+        # stop-and-wait command starts (command_started). The phrase waits here for the
+        # round's text feed (_text_only), which hands it to the synthesizer.
+        self._filler_decided = False
+        self._filler: str | None = None
+        self._filler_given_at = 0.0
         self._cut_round_result: str | None = None  # the second cut round's command result, for the history
         self._cut_round_parts: list[str] = []
         self.first_sound_chunk = True
@@ -349,9 +356,14 @@ class RequestProcessor:
             raise
 
     def _handle_first_audio_chunk(self, chunk_time: float):
-        info(f"First sound chunk: {chunk_time}s ({self.dialog_manager.voice.impl_name()}).")
+        synthesis_time = chunk_time
+        if self._filler_given_at:
+            # A filler is the round's first sound, synthesised from when it was handed over
+            # and not from the round's first token; the gate below still counts from the token.
+            synthesis_time, self._filler_given_at = round(time.time() - self._filler_given_at, 2), 0.0
+        info(f"First sound chunk: {synthesis_time}s ({self.dialog_manager.voice.impl_name()}).")
         # The cache-hit flag is set before any cached chunk is queued, so it is already accurate here.
-        observers().on_first_sound_chunk(chunk_time,
+        observers().on_first_sound_chunk(synthesis_time,
                                          getattr(self.dialog_manager.voice, "last_served_from_cache", False))
         if not self._wait_for_natural_timing(chunk_time):
             raise RequestKilledException()
@@ -478,6 +490,8 @@ class RequestProcessor:
                     self._tts_events.put(item)
                 else:
                     yield item
+                yield from self._take_filler()
+            yield from self._await_filler()
         except RequestKilledException:
             raise
         except Exception as e:
@@ -490,6 +504,51 @@ class RequestProcessor:
             self.dialog_manager.llm_response_raw += self.LLM_OUTAGE_HISTORY_MARKER
             self.dialog_manager._surface_notice(notice)
             yield notice
+
+    # Runs on: command worker thread, as a command is about to run (CommandProcessor).
+    def command_started(self, command_name: str):
+        """Decides the request's spoken filler: a reply that has said nothing when its first
+        stop-and-wait command starts covers the wait for the result with a short phrase.
+        After such a command the round writes nothing more, so the filler never meets reply
+        text; a command whose effect is the answer ("turn on the lamp") gets none."""
+        dm = self.dialog_manager
+        if self._filler_decided or self.ctx is None or self.ctx.test or self.ctx.text_only or dm.voice is None:
+            return
+        if not dm.command_processor.commands.is_stop_and_wait(command_name):
+            trace(f"No filler for {command_name}: its result is not waited for")
+            return
+        self._filler_decided = True
+        if self._said_something():
+            trace(f"No filler for {command_name}: the reply has spoken already")
+            return
+        self._filler = SpokenFillers.pick(self.ctx.lang)
+        if self._filler:
+            info(f"Filler {self._filler!r} covers the wait for {command_name}")
+
+    def _said_something(self) -> bool:
+        return any(dm.llm_response.strip() for dm in self._rounds)
+
+    # Runs on: the TTS collect_text thread, inside the round's text feed.
+    def _take_filler(self) -> Generator[str, None, None]:
+        """The filler that is due, as text for the synthesizer: spoken in the reply's own
+        voice and through the reply's own audio path, and no part of the reply — not in
+        llm_response, the history or the text stream."""
+        phrase, self._filler = self._filler, None
+        if phrase:
+            self._filler_given_at = time.time()
+            yield phrase + " "
+
+    def _await_filler(self) -> Generator[str, None, None]:
+        """At the end of a round's text: a round that said nothing may have commands that
+        have not started yet (the worker holds the first at the turn gate), one of which
+        can still make the filler due. The text feed stays open until they have started —
+        no sound is held back by it, since the round has none."""
+        cp = self.dialog_manager.command_processor
+        if not self._filler_decided and not self.ctx.text_only and not self._said_something():
+            while (not self._filler_decided and not self.is_killed
+                   and (cp.command_being_processed or not cp.command_queue.empty())):
+                time.sleep(0.01)
+        yield from self._take_filler()
 
     def stream_response(self) -> Generator[AssistantEvent, None, None]:
         """One LLM round as events: Token (text mode) or AudioChunk (client-played audio;
@@ -1079,8 +1138,8 @@ class RequestProcessor:
             self._restore_outposts_if_muted()
 
     def _ensure_outposts_muted(self):
-        """Mute the local mic outposts before the first sound of this reply — the thinking
-        filler or the first audio chunk, whichever comes first. Applies to server-speaker AND
+        """Mute the local mic outposts before the first sound of this reply — its first
+        audio chunk, a spoken filler included. Applies to server-speaker AND
         client-streamed audio: a phone playing the reply in the same room would otherwise be
         transcribed by a local outpost. No-op without a voice interface."""
         if self.playback:

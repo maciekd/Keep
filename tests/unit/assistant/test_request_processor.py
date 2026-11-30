@@ -47,6 +47,9 @@ def handler():
     h._rounds = []
     h._silent_end_followed_up = False
     h._cap_hit_followed_up = False
+    h._filler_decided = False
+    h._filler = None
+    h._filler_given_at = 0.0
     h._cut_round_result = None
     h.dialog_manager = Mock()
     h.dialog_manager.reply_to_llm = "User: hello how are you"
@@ -143,6 +146,9 @@ class TestHandleBackgroundCommands:
         h._rounds = []
         h._silent_end_followed_up = False
         h._cap_hit_followed_up = False
+        h._filler_decided = False
+        h._filler = None
+        h._filler_given_at = 0.0
         h._cut_round_result = None
         h.request_context = RequestContext(
             user_input="hello",
@@ -1113,6 +1119,10 @@ def full_handler():
     h.dialog_manager.ai.prefers_byte_prefix_tail.return_value = False
     h.request_data = RequestData("GET", "/api", {"query": "hello"}, {"User-Agent": "test"})
     h._cut_round_result = None
+    h._rounds = [h.dialog_manager]
+    h._filler_decided = False
+    h._filler = None
+    h._filler_given_at = 0.0
     return h
 
 
@@ -1967,35 +1977,148 @@ class TestWaitForAudioAndNotifyOutposts:
 # TestRestoreOutpostsIfMuted / TestEnsureOutpostsMuted (delegation)
 # ---------------------------------------------------------------------------
 
-class TestNotifyThinkingStarted:
-    """The thinking filler is routed through the handler's ServerPlayback, which mutes
-    the outposts before the filler sounds (see test_server_playback.TestPlayThinkingFiller
-    for the ordering and language tests). DialogManager only decides *whether* to play."""
+class TestSpokenFiller:
+    """A spoken request that has said nothing when its first stop-and-wait command starts
+    says a short phrase while the result is fetched. The phrase goes to the synthesizer
+    through the round's text feed and is no part of the reply."""
 
-    def _dialog_manager(self, full_handler, server_sound, lang=None):
-        from assistant.DialogManager import DialogManager
-        dm = DialogManager.__new__(DialogManager)
-        dm.web_request_handler = full_handler
-        full_handler.request_context = RequestContext(
-            source="VoiceToVoice", location="Kitchen", user="TestUser", user_input="hi",
-            server_sound=server_sound, lang=lang,
-        )
-        return dm
+    @pytest.fixture
+    def speaking(self, full_handler):
+        from assistant.commands.Commands import Commands
+        full_handler.request_context.lang = "en-US"
+        full_handler.text_stream = Mock()
+        dm = full_handler.dialog_manager
+        dm.llm_response = ""
+        dm.command_processor.commands.is_stop_and_wait = Commands.is_stop_and_wait
+        dm.command_processor.command_being_processed = False
+        dm.command_processor.command_queue.empty.return_value = True
+        return full_handler
 
-    def test_server_sound_plays_filler_through_playback_with_request_lang(self, full_handler):
-        dm = self._dialog_manager(full_handler, server_sound=True, lang="sv-SE")
-        dm.notify_thinking_started()
-        full_handler.playback.play_thinking_filler.assert_called_once_with("sv-SE")
+    @staticmethod
+    def _english():
+        from assistant.SpokenFillers import SpokenFillers
+        return [line.strip() + " " for line in (SpokenFillers.DIR / "en.txt").read_text().splitlines()]
 
-    def test_not_server_sound_does_nothing(self, full_handler):
-        dm = self._dialog_manager(full_handler, server_sound=False)
-        dm.notify_thinking_started()
-        full_handler.playback.play_thinking_filler.assert_not_called()
+    def _spoken(self, handler, llm_stream=()):
+        return list(handler._text_only(iter(llm_stream)))
 
-    def test_playback_failure_is_swallowed(self, full_handler):
-        dm = self._dialog_manager(full_handler, server_sound=True)
-        full_handler.playback.play_thinking_filler.side_effect = RuntimeError("afplay missing")
-        dm.notify_thinking_started()
+    def test_the_first_lookup_of_a_silent_reply_is_covered(self, speaking):
+        speaking.command_started("open_url")
+
+        (phrase,) = self._spoken(speaking)
+        assert phrase in self._english()
+
+    def test_the_filler_is_no_part_of_the_reply(self, speaking):
+        speaking.command_started("open_url")
+
+        self._spoken(speaking)
+
+        assert speaking.dialog_manager.llm_response == ""
+        speaking.text_stream.publish.assert_not_called()
+
+    def test_a_command_whose_effect_is_the_answer_gets_none(self, speaking):
+        speaking.command_started("turn_on")
+
+        assert self._spoken(speaking) == []
+
+    def test_one_filler_a_request(self, speaking):
+        speaking.command_started("open_url")
+        first = self._spoken(speaking)
+        speaking.command_started("google")
+
+        assert len(first) == 1
+        assert self._spoken(speaking) == []
+
+    def test_a_reply_that_spoke_before_the_lookup_gets_none(self, speaking):
+        speaking.dialog_manager.llm_response = "Let me look that up."
+        speaking.command_started("open_url")
+
+        assert self._spoken(speaking) == []
+
+    def test_a_language_without_a_list_stays_silent(self, speaking):
+        speaking.request_context.lang = "fi-FI"
+        speaking.command_started("open_url")
+
+        assert self._spoken(speaking) == []
+
+    def test_a_typed_request_gets_none(self, speaking):
+        speaking.request_context.text_only = True
+        speaking.command_started("open_url")
+
+        assert self._spoken(speaking) == []
+
+    def test_a_test_suite_request_gets_none(self, speaking):
+        speaking.request_context.test = True
+        speaking.command_started("open_url")
+
+        assert self._spoken(speaking) == []
+
+    def test_the_filler_comes_while_the_round_still_streams(self, speaking):
+        def llm_stream():
+            yield Thinking("first call written")
+            speaking.command_started("open_url")
+            yield Thinking("second call written")
+            raise AssertionError("the filler was not handed over before the stream went on")
+
+        feed = speaking._text_only(llm_stream())
+
+        assert next(feed) in self._english()
+
+    def test_the_feed_waits_for_a_command_held_at_the_turn_gate(self, speaking):
+        """The round's stream can end before the worker has started its command: the feed
+        stays open until it has, or the filler would be lost."""
+        cp = speaking.dialog_manager.command_processor
+        cp.command_being_processed = True
+
+        def the_worker_starts_the_command(_seconds):
+            speaking.command_started("open_url")
+            cp.command_being_processed = False
+
+        with patch("assistant.RequestProcessor.time.sleep", side_effect=the_worker_starts_the_command):
+            (phrase,) = self._spoken(speaking)
+
+        assert phrase in self._english()
+
+    def test_the_feed_of_a_round_that_spoke_does_not_wait_for_its_commands(self, speaking):
+        speaking.dialog_manager.llm_response = "Turning it on."
+        speaking.dialog_manager.command_processor.command_being_processed = True
+
+        with patch("assistant.RequestProcessor.time.sleep", side_effect=AssertionError("waited")):
+            assert self._spoken(speaking, ["Turning it on."]) == ["Turning it on."]
+
+    def test_a_killed_request_stops_waiting(self, speaking):
+        speaking.dialog_manager.command_processor.command_being_processed = True
+        speaking.is_killed = True
+
+        with patch("assistant.RequestProcessor.time.sleep", side_effect=AssertionError("waited")):
+            assert self._spoken(speaking) == []
+
+    def test_the_filler_leaves_as_the_rounds_audio(self, speaking):
+        """A round of commands alone has no sound of its own: the filler is its audio, sent
+        the way a reply's is, with the outposts muted first."""
+        dm = speaking.dialog_manager
+        dm.voice.start.side_effect = lambda text: (chunk.encode() for chunk in text)
+        dm.stream_llm_response.return_value = iter(())
+        speaking.command_started("open_url")
+
+        events = list(speaking.stream_response())
+
+        (audio,) = [e for e in events if isinstance(e, AudioChunk)]
+        assert audio.data.decode() in self._english()
+        speaking.playback.ensure_outposts_muted.assert_called_once()
+
+    def test_the_fillers_first_chunk_is_timed_from_its_hand_over(self, speaking, mock_tui_console):
+        """The round's first token is long past when the filler goes out: the synthesis
+        time shown is the filler's own, while the turn gate still counts from the token."""
+        speaking.command_started("open_url")
+        with patch("assistant.RequestProcessor.time.time", return_value=1000.0):
+            self._spoken(speaking)
+        with patch("assistant.RequestProcessor.time.time", return_value=1000.25), \
+             patch.object(speaking, "_wait_for_natural_timing", return_value=True) as gate:
+            speaking._handle_first_audio_chunk(3.0)
+
+        mock_tui_console.on_first_sound_chunk.assert_called_once_with(0.25, ANY)
+        gate.assert_called_once_with(3.0)
 
 
 # ---------------------------------------------------------------------------

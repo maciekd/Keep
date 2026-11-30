@@ -1,5 +1,39 @@
-"""The wording of a command echo's completion note: "done after 4s, received 345 chars"."""
+"""The wording of a command echo's completion note: "done after 4s, received 345 chars", and
+the echo of a spoken request, which has no chat to stand in."""
+import itertools
 import time
+import uuid
+from typing import Callable
+
+from common.logging import trace
+
+_order = itertools.count(1)
+
+
+class StreamEcho:
+    """A command's echo on the text stream of the spoken request that ran it (the Keep app's
+    voice mode reads it beside the reply's text): one `command` line as the command starts
+    and one as it ends, under one id. `item` is the app chat's `command` item without
+    `result` and `images` (docs/plans/APP_CHAT_PLAN.md), so the app decodes both alike:
+    `at` is when the command started and `order` rises from one command to the next."""
+
+    def __init__(self, text: str, publish: Callable[[dict], None]):
+        self.id = uuid.uuid4().hex
+        self.text = text
+        self._at = time.time()
+        self._order = next(_order)
+        self._publish = publish
+        self._send("running", "")
+
+    def complete(self, detail: str):
+        # The contract carries no verdict, only describe_completion's words.
+        self._send("failed" if detail.startswith("failed") else "done", detail)
+
+    def _send(self, state: str, detail: str):
+        trace(f"Command line on the text stream: {self.text!r} is {state}")
+        self._publish({"type": "command",
+                       "item": {"id": self.id, "kind": "command", "at": self._at, "order": self._order,
+                                "text": self.text, "state": state, "detail": detail}})
 
 
 def describe_completion(started: float, result=None, failed: bool = False) -> str:

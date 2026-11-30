@@ -9,7 +9,7 @@ from common.DevelopmentConfig import LOCAL_DEVELOPMENT_MODE
 from .CommandParser import CommandParser
 from .formats.CommandFormats import CommandFormats
 from .formats.RescueFormat import RescueFormat
-from .CommandEcho import describe_completion
+from .CommandEcho import StreamEcho, describe_completion
 from .Commands import Commands
 from common.logging import error, trace, info, note, fine, masked_for_log
 from assistant.AssistantEvents import CommandRan, Thinking, ThinkingDone, observers
@@ -272,6 +272,7 @@ class CommandProcessor:
                     self.commands._current_profile = self._profile_for(dialog_manager)
                     self.commands._current_context = self._context_for(dialog_manager)
                     self.commands.turn_started = self._turn_started_for(dialog_manager)
+                    self._announce_start(command_name, dialog_manager)
                     result = self._run_echoed(command_name, params, params_display, dialog_manager)
                     if result:
                         error_msg = f"Command {self._label(command_name, params_display)} returned an error: \"{result}\"."
@@ -310,21 +311,24 @@ class CommandProcessor:
     @staticmethod
     def _complete_echo(echo, detail: str, result=None):
         try:
-            notifier().complete_command_notification(echo, detail, result)
+            if isinstance(echo, StreamEcho):
+                echo.complete(detail)
+            else:
+                notifier().complete_command_notification(echo, detail, result)
         except Exception as e:
             error(f"Failed to complete command notification: {e}")
 
     # The channel profile decides whether the user is reading (echo the command to the
-    # chat) or talking (VoiceToVoice: no echo); autonomous runs have no user. Returns the
-    # notifier's handle for the echo, or None when nothing was shown.
+    # chat) or talking (VoiceToVoice: no chat echo, a line on the request's text stream when
+    # it has one); autonomous runs have no user. Returns the handle the echo is completed
+    # with, or None when nothing was shown.
     def _echo_command(self, command_name: str, params, params_display: str, dialog_manager):
         profile = self._profile_for(dialog_manager)
         if dialog_manager is None:
             trace(f"Skipping the chat echo for autonomous command {command_name}({params_display})")
             return None
         if not profile.command_notifications:
-            trace(f"Skipping the chat echo for {profile.name} command {command_name}({params_display})")
-            return None
+            return self._echo_on_text_stream(command_name, params, params_display, dialog_manager, profile)
         try:
             text = self.commands.echo_text(command_name, params)
             if not text:
@@ -339,6 +343,38 @@ class CommandProcessor:
         except Exception as e:
             error(f"Failed to send command notification: {e}")
             return None
+
+    # Runs on: command worker thread. The Keep app's voice mode shows what a spoken request
+    # is running from the lines of its text stream (`/stream_text`, keyed by the request_id
+    # the app sent); a request without one (an outpost, iMessage) shows nothing.
+    def _echo_on_text_stream(self, command_name: str, params, params_display: str, dialog_manager,
+                             profile: ChannelProfile):
+        request_id = getattr(dialog_manager, "request_id", None)
+        handler = getattr(dialog_manager, "web_request_handler", None)
+        if not request_id or handler is None:
+            trace(f"Skipping the chat echo for {profile.name} command {command_name}({params_display})")
+            return None
+
+        def publish(event: dict):
+            if dialog_manager.is_killed:
+                trace(f"Request {request_id} was killed — no command line on its closed text stream")
+                return
+            handler.publish_text_event(request_id, event)
+
+        try:
+            text = self.commands.echo_text(command_name, params)
+            return StreamEcho(text, publish) if text else None
+        except Exception as e:
+            error(f"Failed to put the command on the text stream: {e}")
+            return None
+
+    # Runs on: command worker thread, as a command is about to run — past the turn gate and
+    # any approval. A spoken request may cover the wait for its result with a filler.
+    @staticmethod
+    def _announce_start(command_name: str, dialog_manager):
+        started = getattr(getattr(dialog_manager, "web_request_handler", None), "command_started", None)
+        if callable(started):
+            started(command_name)
 
     # Runs on: command worker thread. Blocks until the user approves/denies via the chat
     # buttons — asked in the chat the request came from, so another person's chat never
@@ -721,9 +757,6 @@ class CommandProcessor:
                     result += content[i:start_pos]
                     self.in_thinking_tag = True
                     self.thinking_start_time = time.time()
-                    # Cover the silent thinking gap with a short spoken filler.
-                    if dialog_manager is not None:
-                        dialog_manager.notify_thinking_started()
                     i = start_pos + tag_len
                 else:
                     remaining = content[i:]

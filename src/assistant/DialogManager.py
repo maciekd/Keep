@@ -150,31 +150,6 @@ class DialogManager:
         self.thinking = False  # Whether to use native thinking for this request
         self.request_id: str | None = None  # Correlates this request with the /stream_text endpoint
 
-    # Runs on: request thread (called from CommandProcessor the moment a
-    # <thinking> block opens during token streaming).
-    def notify_thinking_started(self):
-        """Play a short filler ("Hmm...", "Let's see...") to cover the silent gap while
-        the model emits its <thinking> tokens. Server speakers only, and only when the
-        handler has a server playback (i.e. a voice interface is running) — the playback
-        mutes the mic outposts before the filler sounds, so ordering stays synchronous."""
-        try:
-            ctx = self.web_request_handler.ctx
-        except AttributeError:
-            return
-        if not getattr(ctx, "server_sound", False):
-            return
-        playback = getattr(self.web_request_handler, "playback", None)
-        if playback is None:
-            info("No server playback in this process — thinking filler skipped.")
-            return
-        # Use the request's language (Whisper for local outposts, the client for apps)
-        # so the filler matches the reply language; the playback falls back to the
-        # server's configured default when unknown.
-        try:
-            playback.play_thinking_filler(getattr(ctx, "lang", None))
-        except Exception as e:
-            fine(f"Failed to play thinking filler: {e}")
-
     def select_ai(self, ctx):
         if ctx.images:
             self.ai = self.ai_vision

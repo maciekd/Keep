@@ -8,7 +8,6 @@ import numpy as np
 import sounddevice as sd
 
 from assistant.AssistantEvents import observers
-from common.Language import language_code
 from common.RequestKilledException import RequestKilledException
 from common.logging import info, trace, note, error, fine
 from .DynamicServerVolumeController import DynamicServerVolumeController
@@ -392,25 +391,10 @@ class ServerPlayback:
             error(f"Failed to broadcast '{command}' to outposts: "
                   f"{'cancelled' if problem is None else f'{type(problem).__name__}: {problem}'}")
 
-    def play_thinking_filler(self, lang: str | None):
-        """Play a short spoken filler ("Hmm...", "Let's see...") over the LLM's thinking
-        phase. It is the first sound of the reply, so the local mic outposts are muted
-        first — or they transcribe the filler ("Hold on") and the open follow-up listen
-        window sends it back as a query. `lang` is the request language; None falls back
-        to the configured default. No samples for that language -> silence."""
-        try:
-            self.ensure_outposts_muted()
-        except Exception as e:
-            fine(f"Failed to mute outposts before thinking filler: {e}")
-        PlaySound.get_instance().playsound_thinking(language_code(lang))
-
     def ensure_outposts_muted(self):
-        """Mute the local mic outposts before the FIRST server sound of this reply —
-        the spoken 'thinking' filler (DialogManager.notify_thinking_started) or the first
-        response audio chunk, whichever comes first — so the mic never transcribes Floxy's
-        own voice and feeds it back as a follow-up query. (The filler plays during the LLM
-        thinking phase, well before the first response chunk; muting only at that chunk left
-        the filler audible, and the still-open listen window accepted it as a follow-up.)
+        """Mute the local mic outposts before the FIRST server sound of this reply — its
+        first audio chunk, a spoken filler included — so the mic never transcribes Floxy's
+        own voice and feeds it back as a follow-up query.
 
         Idempotent within a reply: the first caller claims the mute and broadcasts 'stop';
         later callers are no-ops. Paired with the end-of-reply unmute (finish_reply) and

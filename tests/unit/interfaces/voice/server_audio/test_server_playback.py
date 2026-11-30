@@ -584,8 +584,8 @@ class TestEnsureOutpostsMuted:
     def test_idempotent_second_call_is_noop(self, playback):
         playback._outposts_muted = False
         with patch.object(ServerPlayback, "_broadcast_outpost_command") as mock_bc:
-            playback.ensure_outposts_muted()  # thinking filler mutes first…
-            playback.ensure_outposts_muted()  # …first audio chunk must not re-broadcast
+            playback.ensure_outposts_muted()
+            playback.ensure_outposts_muted()  # a later chunk must not re-broadcast
         mock_bc.assert_called_once_with("stop")
 
     def test_broadcast_uses_injected_outpost_server(self, playback):
@@ -653,43 +653,3 @@ class TestEnsureOutpostsMuted:
         with patch(f"{MOD}.asyncio.run_coroutine_threadsafe", return_value=mock_future):
             playback._broadcast_outpost_command("stop")
         mock_future.result.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# play_thinking_filler
-# ---------------------------------------------------------------------------
-
-class TestPlayThinkingFiller:
-    """The thinking filler plays during the LLM thinking phase, before the first response
-    chunk. The outposts must be muted first, or they hear the filler and the open follow-up
-    listen window sends it back as a query (the 'Hold on.' loop seen in prod)."""
-
-    def test_mutes_outposts_before_playing(self, playback):
-        order = []
-        with patch.object(playback, "ensure_outposts_muted", side_effect=lambda: order.append("mute")), \
-             patch(f"{MOD}.PlaySound") as mock_ps:
-            mock_ps.get_instance.return_value.playsound_thinking.side_effect = lambda *a: order.append("play")
-            playback.play_thinking_filler("en-US")
-        assert order == ["mute", "play"]
-
-    def test_mute_failure_does_not_block_the_filler(self, playback):
-        with patch.object(playback, "ensure_outposts_muted", side_effect=RuntimeError("no loop")), \
-             patch(f"{MOD}.PlaySound") as mock_ps:
-            playback.play_thinking_filler("en-US")
-        mock_ps.get_instance.return_value.playsound_thinking.assert_called_once_with("en")
-
-    def test_uses_request_language_subtag(self, playback):
-        """The filler picked must match the reply language, not a fixed default —
-        otherwise a Swedish reply gets an English "Hmm…". The BCP-47 tag is reduced to
-        its subtag because PlaySound groups samples by folder name (en/, sv/, …)."""
-        with patch.object(playback, "ensure_outposts_muted"), \
-             patch(f"{MOD}.PlaySound") as mock_ps:
-            playback.play_thinking_filler("sv-SE")
-        mock_ps.get_instance.return_value.playsound_thinking.assert_called_once_with("sv")
-
-    def test_falls_back_to_configured_language_when_lang_is_none(self, playback):
-        with patch.object(playback, "ensure_outposts_muted"), \
-             patch(f"{MOD}.PlaySound") as mock_ps, \
-             patch("common.Language.configured_language", return_value="en-US"):
-            playback.play_thinking_filler(None)
-        mock_ps.get_instance.return_value.playsound_thinking.assert_called_once_with("en")

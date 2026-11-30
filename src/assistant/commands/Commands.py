@@ -32,7 +32,7 @@ from assistant.ChannelProfile import AUTONOMOUS
 from assistant.Notifier import SecretRejected, notifier
 from assistant.SystemNote import system_note
 from assistant.Telemetry import Telemetry
-from .CommandEcho import describe_completion
+from .CommandEcho import StreamEcho, describe_completion
 from assistant.integration import CameraProvider as cameras
 from assistant.integration import VehicleProvider as vehicles
 from assistant.integration.music import MusicSystem as music
@@ -2465,7 +2465,10 @@ class Commands:
     @staticmethod
     def _complete_echo(echo, detail: str, result=None):
         try:
-            notifier().complete_command_notification(echo, detail, result)
+            if isinstance(echo, StreamEcho):
+                echo.complete(detail)
+            else:
+                notifier().complete_command_notification(echo, detail, result)
         except Exception as e:
             error(f"Failed to complete command notification: {e}")
 
