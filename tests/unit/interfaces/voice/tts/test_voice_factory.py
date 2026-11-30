@@ -12,7 +12,8 @@ from interfaces.voice.tts.CartesiaSonicVoiceSynthesizer import CartesiaSonicVoic
 from interfaces.voice.tts.ElevenLabsVoiceSynthesizer import ElevenLabsVoiceSynthesizer
 from interfaces.voice.tts.GeminiVoiceSynthesizer import GeminiVoiceSynthesizer
 from interfaces.voice.tts.SupertonicVoiceSynthesizer import SupertonicVoiceSynthesizer
-from interfaces.voice.tts.VoiceFactory import ENGINES, create_voice, engine_order
+from interfaces.voice.tts.FishLocalVoiceSynthesizer import FishLocalVoiceSynthesizer
+from interfaces.voice.tts.VoiceFactory import ENGINES, create_voice, engine_order, silent_reason
 
 
 @pytest.fixture
@@ -103,6 +104,72 @@ def test_no_engine_means_text_only(engines):
         if cls is not ElevenLabsVoiceSynthesizer:
             engines.disable(cls)
     assert create_voice("en") is None
+
+
+def _only(engines, *kept):
+    for cls in ENGINES:
+        if cls not in kept:
+            engines.disable(cls)
+
+
+@pytest.mark.unit
+def test_nothing_stands_in_the_way_while_an_engine_can_speak(engines):
+    assert silent_reason() == ""
+
+
+@pytest.mark.unit
+def test_an_engine_behind_one_without_its_key_still_speaks(engines):
+    """ElevenLabs without its key and Cartesia configured: Cartesia speaks, so nothing is in the way."""
+    engines.unconfigure(ElevenLabsVoiceSynthesizer, "api_keys.elevenlabs")
+    _only(engines, ElevenLabsVoiceSynthesizer, CartesiaSonicVoiceSynthesizer)
+    assert silent_reason() == ""
+
+
+@pytest.mark.unit
+def test_the_default_engine_without_its_key_is_the_one_to_set_up(engines):
+    """A fresh cloud install: ElevenLabs on and keyless, nothing else on. The person is sent
+    to Keep for it, by the engine's name and without the key's config path."""
+    engines.unconfigure(ElevenLabsVoiceSynthesizer, "api_keys.elevenlabs")
+    _only(engines, ElevenLabsVoiceSynthesizer)
+    reason = silent_reason()
+    assert "ElevenLabs" in reason and "Keep" in reason
+    assert "api_keys" not in reason and "TTS" not in reason
+
+
+@pytest.mark.unit
+def test_a_disabled_engine_is_never_the_one_named(engines, monkeypatch):
+    """A Swedish install tries Gemini first; disabled, it is not what the person is told to set up."""
+    monkeypatch.setattr('common.Language.configured_language', lambda: 'sv-SE')
+    engines.unconfigure(ElevenLabsVoiceSynthesizer, "api_keys.elevenlabs")
+    _only(engines, ElevenLabsVoiceSynthesizer)
+    reason = silent_reason()
+    assert "ElevenLabs" in reason and "Gemini" not in reason
+
+
+@pytest.mark.unit
+def test_an_engine_still_loading_is_not_something_to_set_up(engines, monkeypatch):
+    """Fish Local alone, its model on the way: waiting is all there is to do."""
+    monkeypatch.setattr(FishLocalVoiceSynthesizer, "ready", classmethod(lambda cls: False))
+    monkeypatch.setattr(FishLocalVoiceSynthesizer, "not_ready_reason", classmethod(lambda cls: "downloading"))
+    _only(engines, FishLocalVoiceSynthesizer)
+    reason = silent_reason()
+    assert "Fish Local" in reason and "set up" not in reason
+
+
+@pytest.mark.unit
+def test_with_every_engine_off_no_engine_is_named(engines):
+    _only(engines)
+    reason = silent_reason()
+    assert reason and not any(cls.config_name().removesuffix(" TTS") in reason for cls in ENGINES)
+
+
+@pytest.mark.unit
+def test_asking_why_never_constructs_an_engine_that_is_off(engines, monkeypatch):
+    monkeypatch.setattr(SupertonicVoiceSynthesizer, "__init__",
+                        lambda self: (_ for _ in ()).throw(AssertionError("constructed a disabled engine")))
+    engines.unconfigure(ElevenLabsVoiceSynthesizer, "api_keys.elevenlabs")
+    _only(engines, ElevenLabsVoiceSynthesizer)
+    assert silent_reason()
 
 
 @pytest.mark.unit

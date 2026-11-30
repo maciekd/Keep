@@ -1,6 +1,7 @@
-"""The /stream_text endpoint: streams the reply's text token-by-token as NDJSON,
-correlated with an in-flight /stream request via request_id, so the iOS app can show
-the spoken text as it is generated. Registered by the launcher when voice is enabled."""
+"""What the Keep app's voice asks beside `/stream`: `/stream_text` streams the reply's text
+token by token as NDJSON, correlated with an in-flight /stream request via request_id, so the
+app can show the spoken text as it is generated; `/voice_ready` says whether a reply can be
+spoken at all, which the app asks before it opens voice mode. Registered by the speech interface."""
 import asyncio
 import functools
 import json
@@ -10,6 +11,7 @@ from quart import Blueprint, Response, request
 
 from common.logging import info, trace
 from interfaces.voice.ios.TextStreamRegistry import TextStreamRegistry
+from interfaces.voice.tts import VoiceFactory
 
 IDLE_TIMEOUT_SECONDS = 30.0
 # Backstop for any /stream path that returns without ever closing the stream (the
@@ -67,9 +69,15 @@ def build_blueprint(registry: TextStreamRegistry) -> Blueprint:
         response.timeout = None  # Disable Quart's 60s RESPONSE_TIMEOUT for streaming
         return response
 
+    @bp.route('/voice_ready', methods=['GET'])
+    async def voice_ready():
+        """`ready`, and while it is false the `reason` the app shows instead of opening voice mode."""
+        reason = VoiceFactory.silent_reason()
+        return {"ready": not reason, "reason": reason}, 200
+
     return bp
 
 
 def register(app, registry: TextStreamRegistry) -> None:
     app.register_blueprint(build_blueprint(registry))
-    info("iOS text-stream route registered (/stream_text).")
+    info("The app's voice routes registered (/stream_text, /voice_ready).")

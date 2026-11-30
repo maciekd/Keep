@@ -37,6 +37,47 @@ def engine_order(lang: str | None) -> list[type]:
     return ([preferred] if preferred else []) + [cls for cls in ENGINES if cls is not preferred]
 
 
+DISABLED, NOT_READY, UNCONFIGURED = "disabled", "not ready", "not configured"
+
+
+def _able(cls) -> tuple[VoiceSynthesizer | None, str, str]:
+    """A fresh instance of the engine when it can speak now; else None, which of the three
+    stands in its way and the words for the log. A disabled or not-ready engine is judged on
+    the class alone and never constructed."""
+    if not cls.enabled(config):
+        return None, DISABLED, "disabled"
+    if not cls.ready():
+        return None, NOT_READY, f"not ready ({cls.not_ready_reason()})"
+    impl = cls()
+    missing = impl.missing_config_keys()
+    if missing:
+        return None, UNCONFIGURED, f"missing {', '.join(missing)}"
+    return impl, "", ""
+
+
+def silent_reason() -> str:
+    """Why no reply can be spoken, in words for the person about to talk to Keep; "" while an
+    engine can speak. It names the first engine that is on — the one whose key or finished
+    download would give Keep its voice."""
+    held = None
+    for cls in engine_order(None):
+        impl, why_not, detail = _able(cls)
+        if impl is not None:
+            trace(f"Voice can speak: {cls.config_name()}")
+            return ""
+        if held is None and why_not != DISABLED:
+            held = (cls, why_not, detail)
+    if held is None:
+        info("No TTS engine is enabled: voice has nothing to speak through")
+        return "No voice is turned on. Ask Keep to help you set one up."
+    cls, why_not, detail = held
+    engine = cls.config_name().removesuffix(" TTS")
+    info(f"No TTS engine can speak: {cls.config_name()} {detail}")
+    if why_not == NOT_READY:
+        return f"{engine} is not ready yet."
+    return f"Ask Keep to help you set up {engine}."
+
+
 def create_voice(lang: str | None) -> VoiceSynthesizer | None:
     """Build the TTS synthesizer for a request language: the first engine in engine_order
     that is enabled, ready and configured, behind the on-disk CachedVoiceSynthesizer. None when
@@ -51,17 +92,9 @@ def create_voice(lang: str | None) -> VoiceSynthesizer | None:
     code = language_code(lang)
     skipped = []
     for cls in engine_order(lang):
-        name = cls.config_name()
-        if not cls.enabled(config):
-            skipped.append(f"{name} disabled")
-            continue
-        if not cls.ready():
-            skipped.append(f"{name} not ready ({cls.not_ready_reason()})")
-            continue
-        impl = cls()
-        missing = impl.missing_config_keys()
-        if missing:
-            skipped.append(f"{name} missing {', '.join(missing)}")
+        impl, _, detail = _able(cls)
+        if impl is None:
+            skipped.append(f"{cls.config_name()} {detail}")
             continue
         trace(f"Voice for lang={lang} ({code}): {type(impl).__name__}"
              + (f" (skipped: {'; '.join(skipped)})" if skipped else ""))

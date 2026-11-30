@@ -134,7 +134,7 @@ MODULES = {
     'src/assistant/prompt/sections/HomeSectionGenerator.py': 'Polls the active home backend and renders the lights, sensors, variables and actions for the prompt.',
     'src/assistant/prompt/sections/MemorySectionGenerator.py': 'Keeps the prompt’s memory section in sync with the memory bank, reloading as soon as the file changes.',
     'src/assistant/prompt/sections/VaultSectionGenerator.py': 'Lists the vault’s secrets as placeholders for the prompt: id, description and kind, never a value.',
-    'src/interfaces/voice/ios/routes.py': 'The /stream_text endpoint: streams the reply text token by token so the iOS app can show it while it speaks.',
+    'src/interfaces/voice/ios/routes.py': 'What the app\'s voice asks beside /stream: the reply text token by token while it speaks, and whether a reply can be spoken at all.',
     'src/interfaces/voice/microphones/local_outposts/scribe_status.py': 'Whether ElevenLabs Scribe came up at boot, shared by the outpost manager and the wake-word gate.',
     'src/interfaces/http/WireFormat.py': 'Serializes AssistantEvents into the legacy /stream bytes the iOS app, Android outposts and tests understand.',
     'src/common/ConfigStore.py': 'Writes one value into config.yaml and reports which keys are set, without ever handing a value on.',
