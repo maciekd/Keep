@@ -716,6 +716,11 @@ class ICloudIntegration(Integration):
         except (ValueError, KeyError, TypeError, OSError):
             return "a refused sign-in (the details were lost)"
 
+    def signins_parked(self) -> Optional[str]:
+        """Why no sign-in will be tried — Apple's refusal and when — or None: what a command
+        asks before it promises something a sign-in may have to precede."""
+        return self._parked_reason()
+
     @staticmethod
     def _http_status(exc: BaseException) -> Optional[int]:
         """The HTTP status the exception or one of its causes carries, or None."""

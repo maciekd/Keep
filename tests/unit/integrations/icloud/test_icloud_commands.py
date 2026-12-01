@@ -8,6 +8,7 @@ from integrations.icloud.ICloudIntegration import iCloudAPI
 @pytest.fixture
 def icloud_api():
     with patch.object(iCloudAPI, "get_instance", return_value=Mock()) as get_instance:
+        get_instance.return_value.signins_parked.return_value = None
         yield get_instance.return_value
 
 
@@ -103,3 +104,26 @@ class TestCmdFindPhone:
             commands_instance.run("find_phone", ["charlotte"])
         source, text = note.call_args.args
         assert source == "iCloud" and "Charlotte's iPhone" in text and "2FA" in text
+
+    def test_with_sign_ins_parked_a_ring_that_cannot_happen_is_the_commands_answer(self, commands_instance, icloud_api):
+        """Nothing is promised while no sign-in will be tried (2026-11-30: "it will ring within
+        a minute", then the refusal as a notice after the reply)."""
+        from integrations.icloud.ICloudIntegration import iCloudAuthenticationError
+        icloud_api.device_label.return_value = "Charlotte's iPhone"
+        icloud_api.signins_parked.return_value = "Apple locked the account (2026-11-30 17:12)"
+        icloud_api.play_sound.side_effect = iCloudAuthenticationError("Find My is not available: sign-ins are parked")
+        with patch.object(commands_instance, "fire_and_forget") as fire:
+            text = commands_instance.run("find_phone", ["charlotte"])
+        assert "Charlotte's iPhone" in text and "parked" in text
+        commands_instance.command_processor.add_note.assert_not_called()
+        fire.assert_not_called()
+
+    def test_with_sign_ins_parked_a_session_that_still_serves_rings(self, commands_instance, icloud_api):
+        icloud_api.device_label.return_value = "Charlotte's iPhone"
+        icloud_api.signins_parked.return_value = "Apple locked the account (2026-11-30 17:12)"
+        with patch.object(commands_instance, "fire_and_forget") as fire:
+            result = commands_instance.run("find_phone", ["charlotte"])
+        assert not result
+        icloud_api.play_sound.assert_called_once_with("charlotte")
+        fire.assert_not_called()
+        assert "within a minute" not in commands_instance.command_processor.add_note.call_args.args[0]
