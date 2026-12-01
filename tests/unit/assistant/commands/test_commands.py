@@ -1779,8 +1779,6 @@ class TestDescribeDispatcher:
         assert "marcus" in text and "Lösenord" in text and "Enter" in text
         assert "hunter2" not in text and "Tr0ub4dor" not in text
 
-    @pytest.mark.xfail(strict=True, reason="_describe_one_act echoes the whole action, typed value included, "
-                                           "when its index is not a number")
     @pytest.mark.parametrize("index", ["[4]", "#password", "four"])
     def test_describe_browse_act_shows_no_typed_value_for_an_index_it_cannot_read(self, commands_instance, index):
         """The snapshot lists its fields as `[4]`: a call that copies the brackets is refused by the

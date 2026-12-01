@@ -2897,7 +2897,8 @@ class Commands:
         try:
             idx = int(idx_str)
         except ValueError:
-            return f"Acting on {spec}"
+            # The field is unknown, so what was typed for it may be a secret: the index alone.
+            return f"Acting on {idx_str}"
         label = self.web_access.get_snapshot_label(idx)
         target = label if label else f"element {idx}"
         if value is not None:
