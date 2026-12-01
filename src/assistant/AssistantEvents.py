@@ -53,6 +53,13 @@ class ThinkingDone(AssistantEvent):
 
 
 @dataclass(frozen=True)
+class CommandQueued(AssistantEvent):
+    """A command the reply calls took its place in the queue; its `CommandRan` follows once it
+    has been through the worker. The two together are how many a chat's working line counts."""
+    name: str
+
+
+@dataclass(frozen=True)
 class CommandRan(AssistantEvent):
     name: str
     params_display: str

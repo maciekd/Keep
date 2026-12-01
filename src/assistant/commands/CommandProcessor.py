@@ -12,7 +12,7 @@ from .formats.RescueFormat import RescueFormat
 from .CommandEcho import StreamEcho, describe_completion
 from .Commands import Commands
 from common.logging import error, trace, info, note, fine, masked_for_log
-from assistant.AssistantEvents import CommandRan, Thinking, ThinkingDone, observers
+from assistant.AssistantEvents import CommandQueued, CommandRan, Thinking, ThinkingDone, observers
 from assistant.ChannelProfile import AUTONOMOUS, ChannelProfile, profile_for
 from assistant.Notifier import notifier
 
@@ -511,14 +511,17 @@ class CommandProcessor:
 
     # Runs on: request thread (during LLM stream processing). Queues work for command worker thread.
     def invoke_command(self, command_name: str, params: list[str], dialog_manager):
-        self.commands_dispatched += 1
-        self.command_queue.put((command_name, params, dialog_manager, None))
+        self._queue(command_name, params, dialog_manager, None)
 
     def _answer_unreadable(self, command_name: str, params: list[str], dialog_manager, answer: str):
         """A call that must not run (`_unreadable`) takes its place in the queue like any
         call, so its answer stands among the results in the order the reply was written."""
+        self._queue(command_name, params, dialog_manager, answer)
+
+    def _queue(self, command_name: str, params: list[str], dialog_manager, unreadable):
         self.commands_dispatched += 1
-        self.command_queue.put((command_name, params, dialog_manager, answer))
+        self._emit(dialog_manager, CommandQueued(command_name))
+        self.command_queue.put((command_name, params, dialog_manager, unreadable))
 
     # A value is the text between its quotes. A call that goes on after a closing quote is
     # code around the value — prod 2026-11-17: a mail body written as a triple-quoted block,

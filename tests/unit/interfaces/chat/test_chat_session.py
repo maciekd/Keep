@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from assistant.AssistantEvents import (CommandRan, Done, Notice, RoundEnd, Thinking, ThinkingDone, Token,
+from assistant.AssistantEvents import (CommandQueued, CommandRan, Done, Notice, RoundEnd, Thinking, ThinkingDone, Token,
                                        UserIdentified)
 from interfaces.chat.ChatHub import ChatHub
 from interfaces.chat.ChatSession import ChatSession, _Request
@@ -246,6 +246,34 @@ class TestProgress:
         assert all(p == PHASE_WAITING for p in phases[phases.index(PHASE_WAITING):])
         # The wait for the LLM is counted from the command's end, not from the request's start.
         assert progress[-1].elapsed <= replied - completed[0]
+
+    def test_the_command_phase_counts_the_queued_commands_with_the_running_one(self, session, hub, transport):
+        """A round's commands run one after another: the hub sees one at a time."""
+        session.SPINNER_TICK_SECONDS = 0.01
+        handle = hub.send_command_notification("Reading x", source=transport.source, conversation=CONV)
+
+        def counted(count):
+            return wait_until(lambda: any(p.commands == count for d in transport.drafts[:1] for p in d.progress),
+                              interval=0.002)
+
+        def events():
+            for name in ("read_mail", "turn_on", "play"):
+                yield CommandQueued(name)
+            counted(3)
+            yield CommandRan("read_mail", "")
+            yield CommandRan("turn_on", "kitchen")
+            counted(1)
+            hub.complete_command_notification(handle, "done")
+            yield CommandRan("play", "")
+            counted(0)
+            yield None
+
+        assistant = FakeAssistant()
+        assistant.events = events()
+        run_reply(session, hub, [], assistant=assistant)
+        counts = [p.commands for p in transport.drafts[0].progress]
+        assert 3 in counts and 1 in counts and counts[-1] == 0
+        assert all(p.commands for p in transport.drafts[0].progress if p.phase == PHASE_COMMANDS)
 
     def test_commands_of_another_conversation_do_not_show(self, session, hub, transport):
         session.SPINNER_TICK_SECONDS = 0.01

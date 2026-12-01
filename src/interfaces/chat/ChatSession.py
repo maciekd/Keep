@@ -18,7 +18,7 @@ import time
 from typing import Optional
 
 from assistant.Assistant import AssistantBusy
-from assistant.AssistantEvents import Done, Notice, RoundEnd, Thinking, ThinkingDone, Token
+from assistant.AssistantEvents import CommandQueued, CommandRan, Done, Notice, RoundEnd, Thinking, ThinkingDone, Token
 from assistant.AssistantRequest import SYSTEM_USER, RequestContext
 from assistant.PromptInjectionDetector import is_prompt_injection
 from assistant.commands.DebugCommands import DebugCommands
@@ -630,6 +630,9 @@ class ChatSession:
         thinking_rate = TokenRate()
         thinking_from = 0   # the output-token estimate when the thinking block opened
         queued_logged = False   # the queue wait is logged once per reply
+        # Commands the reply has called that are not through the worker yet. They run one after
+        # another, so the hub alone would count one however many the round holds.
+        commands_pending = 0
 
         def progress():
             nonlocal tick, queued_logged
@@ -666,7 +669,8 @@ class ChatSession:
                     prefill = pct if prefilling else 0.0
                     rate = (PrefillTracker.current_rate() or 0.0) if prefilling else 0.0
             draft.show_progress(Progress(phase=phase, thinking_text=thinking_text, output_tokens=token_count,
-                                         elapsed=elapsed, tick=tick, commands=running, prefill=prefill, rate=rate))
+                                         elapsed=elapsed, tick=tick, commands=max(running, commands_pending) if running else 0,
+                                         prefill=prefill, rate=rate))
 
         def close(text: str):
             """Deliver a finished bubble. One the transport reports as not delivered was never
@@ -732,6 +736,13 @@ class ChatSession:
                     thought = token_count - thinking_from
                     rate_text = f", {thought / event.duration:.0f} t/s" if event.duration > 0 else ""
                     info(f"{prefix}: thinking done — ~{thought} tokens in {event.duration:.1f}s{rate_text}")
+                    continue
+                if isinstance(event, CommandQueued):
+                    commands_pending += 1
+                    trace(f"{prefix}: {event.name} queued, {commands_pending} command(s) pending")
+                    continue
+                if isinstance(event, CommandRan):
+                    commands_pending = max(0, commands_pending - 1)
                     continue
                 if not isinstance(event, (Token, Notice)):
                     trace(f"{prefix}: ignoring {type(event).__name__} event")
