@@ -1318,7 +1318,7 @@ class DashboardTab(TabView):
         A key whose figure rounds to $0 is left out; a day with none left is one grey $0."""
         yesterday = self.daily_costs.get(self.cost_date_strs[-2], {}) if len(self.cost_date_strs) >= 2 else {}
         pieces = [(f"Month ${self.total_cost_30d:.0f}", Theme.COLOR_LABEL), (" \u00b7 ", Theme.COLOR_FAINT),
-                  ("Day", Theme.COLOR_LABEL)]
+                  ("Yesterday", Theme.COLOR_LABEL)]
         figures = [(f"${yesterday.get(w, 0):.0f}", self._key_color(mi))
                    for mi, w in enumerate(self.cost_keys)]
         spent = [figure for figure in figures if figure[0] != "$0"]

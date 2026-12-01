@@ -576,7 +576,7 @@ class TestCostSummary:
         assert len(text.rstrip()) == self.WIDTH - 2
 
     def test_a_card_too_narrow_for_the_title_and_the_strip_draws_nothing(self):
-        text, _ = self.strip(width=len("Anthropic API Cost") + len("Month $322 · Day $12 $3") + 5)
+        text, _ = self.strip(width=len("Anthropic API Cost") + len("Month $322 · Yesterday $12 $3") + 5)
         assert text.strip() == ""
 
 
