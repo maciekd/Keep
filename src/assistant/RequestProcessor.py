@@ -484,6 +484,10 @@ class RequestProcessor:
         reaches generate_events' text-mode handler — it used to die as an unhandled thread
         exception and the reply just ended silently (the 2026-08-27 Gemini 503). Catch it
         at the same altitude text mode does and speak the same outage notice instead."""
+        if self._filler:
+            # Decided as the round before closed its feed: said now, it would land in the answer.
+            info(f"Filler {self._filler!r} came after its round's text feed closed — dropped")
+            self._filler = None
         try:
             for item in llm_stream:
                 if isinstance(item, AssistantEvent):
@@ -517,13 +521,15 @@ class RequestProcessor:
         if not dm.command_processor.commands.is_stop_and_wait(command_name):
             trace(f"No filler for {command_name}: its result is not waited for")
             return
-        self._filler_decided = True
+        # The phrase before the flag: the text feed (_await_filler) leaves as soon as the flag
+        # is up and takes what is there.
         if self._said_something():
             trace(f"No filler for {command_name}: the reply has spoken already")
-            return
-        self._filler = SpokenFillers.pick(self.ctx.lang)
-        if self._filler:
-            info(f"Filler {self._filler!r} covers the wait for {command_name}")
+        else:
+            self._filler = SpokenFillers.pick(self.ctx.lang)
+            if self._filler:
+                info(f"Filler {self._filler!r} covers the wait for {command_name}")
+        self._filler_decided = True
 
     def _said_something(self) -> bool:
         return any(dm.llm_response.strip() for dm in self._rounds)
