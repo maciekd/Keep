@@ -55,8 +55,9 @@ The installer asks which AI you want to use.
 ### 📱 Keep app
 The best way to talk to Keep: chat, voice and notifications on your iPhone, iPad and Mac.
 
+https://github.com/user-attachments/assets/47153767-1d60-4345-aa94-a4db4fa9dcd5
+
 <p align="center">
-<img src="docs/images/app_interface.webp" width="300" alt="A chat with Keep"><br><br>
 <a href="https://testflight.apple.com/join/mxRZAfM4"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
 <sub>Currently available over TestFlight</sub>
 </p>
