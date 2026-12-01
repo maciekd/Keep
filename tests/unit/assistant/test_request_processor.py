@@ -2002,56 +2002,72 @@ class TestSpokenFiller:
     def _spoken(self, handler, llm_stream=()):
         return list(handler._text_only(iter(llm_stream)))
 
-    def test_the_first_lookup_of_a_silent_reply_is_covered(self, speaking):
-        speaking.command_started("open_url")
+    @staticmethod
+    def _starting(handler, command):
+        """A round's stream that writes nothing but a call, which the worker starts at once."""
+        handler.command_started(command)
+        return
+        yield
 
-        (phrase,) = self._spoken(speaking)
+    def _lookup(self, handler, command="open_url"):
+        return self._spoken(handler, self._starting(handler, command))
+
+    def test_the_first_lookup_of_a_silent_reply_is_covered(self, speaking):
+        (phrase,) = self._lookup(speaking, "open_url")
         assert phrase in self._english()
 
     def test_the_filler_is_no_part_of_the_reply(self, speaking):
-        speaking.command_started("open_url")
-
-        self._spoken(speaking)
+        self._lookup(speaking, "open_url")
 
         assert speaking.dialog_manager.llm_response == ""
         speaking.text_stream.publish.assert_not_called()
 
     def test_a_command_whose_effect_is_the_answer_gets_none(self, speaking):
-        speaking.command_started("turn_on")
-
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "turn_on") == []
 
     def test_one_filler_a_request(self, speaking):
-        speaking.command_started("open_url")
-        first = self._spoken(speaking)
-        speaking.command_started("google")
+        first = self._lookup(speaking)
 
         assert len(first) == 1
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "google") == []
+
+    def test_the_phrase_is_there_when_the_decision_is(self, speaking):
+        """The feed leaves its wait the moment the decision is made, on another thread than
+        the one deciding: a phrase set after it would be said inside the next round's answer."""
+        from assistant.SpokenFillers import SpokenFillers
+        seen = []
+
+        def pick(lang):
+            seen.append(speaking._filler_decided)
+            return "Let me check..."
+
+        with patch.object(SpokenFillers, "pick", side_effect=pick):
+            speaking.command_started("open_url")
+
+        assert seen == [False]
+        assert speaking._filler_decided and speaking._filler
+
+    def test_a_filler_decided_after_its_round_closed_is_not_said_in_the_answer(self, speaking):
+        self._spoken(speaking)
+        speaking.command_started("open_url")
+
+        assert self._spoken(speaking, [Thinking("the result is in"), "It is sunny."]) == ["It is sunny."]
 
     def test_a_reply_that_spoke_before_the_lookup_gets_none(self, speaking):
         speaking.dialog_manager.llm_response = "Let me look that up."
-        speaking.command_started("open_url")
-
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "open_url") == []
 
     def test_a_language_without_a_list_stays_silent(self, speaking):
         speaking.request_context.lang = "fi-FI"
-        speaking.command_started("open_url")
-
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "open_url") == []
 
     def test_a_typed_request_gets_none(self, speaking):
         speaking.request_context.text_only = True
-        speaking.command_started("open_url")
-
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "open_url") == []
 
     def test_a_test_suite_request_gets_none(self, speaking):
         speaking.request_context.test = True
-        speaking.command_started("open_url")
-
-        assert self._spoken(speaking) == []
+        assert self._lookup(speaking, "open_url") == []
 
     def test_the_filler_comes_while_the_round_still_streams(self, speaking):
         def llm_stream():
@@ -2098,8 +2114,7 @@ class TestSpokenFiller:
         the way a reply's is, with the outposts muted first."""
         dm = speaking.dialog_manager
         dm.voice.start.side_effect = lambda text: (chunk.encode() for chunk in text)
-        dm.stream_llm_response.return_value = iter(())
-        speaking.command_started("open_url")
+        dm.stream_llm_response.return_value = self._starting(speaking, "open_url")
 
         events = list(speaking.stream_response())
 
@@ -2110,9 +2125,8 @@ class TestSpokenFiller:
     def test_the_fillers_first_chunk_is_timed_from_its_hand_over(self, speaking, mock_tui_console):
         """The round's first token is long past when the filler goes out: the synthesis
         time shown is the filler's own, while the turn gate still counts from the token."""
-        speaking.command_started("open_url")
         with patch("assistant.RequestProcessor.time.time", return_value=1000.0):
-            self._spoken(speaking)
+            self._lookup(speaking)
         with patch("assistant.RequestProcessor.time.time", return_value=1000.25), \
              patch.object(speaking, "_wait_for_natural_timing", return_value=True) as gate:
             speaking._handle_first_audio_chunk(3.0)
