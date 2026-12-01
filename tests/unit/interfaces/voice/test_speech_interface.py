@@ -196,3 +196,24 @@ class TestServerAudio:
         gate = interface.handler_kwargs()["turn_gate_factory"](lambda: False, lambda: "")
         assert gate.speech_analyzer is interface.speech_analyzer
         assert interface.microphone_routes.deps.speech_analyzer is interface.speech_analyzer
+
+
+@pytest.mark.unit
+def test_every_engine_a_reply_can_speak_through_is_listed_by_the_monitor_and_none_is_built_while_off(monkeypatch):
+    """`/voice_ready` names an engine for the owner to ask Keep about: `list_integrations` must
+    hold it under that name, and listing an engine that is off constructs nothing."""
+    from assistant.integration.Integration import IntegrationState
+    from assistant.integration.IntegrationMonitor import IntegrationMonitor
+    from interfaces.voice.tts.VoiceFactory import ENGINES
+    monkeypatch.setattr(IntegrationMonitor, "_instance", None)
+    monitor = IntegrationMonitor.get_instance()
+    built = []
+    for cls in ENGINES:
+        monkeypatch.setattr(cls, "enabled", classmethod(lambda cls, config: False))
+        monkeypatch.setattr(cls, "get_instance", classmethod(lambda cls: built.append(cls)))
+
+    module.SpeechInterface._register_tts_integrations()
+
+    listed = {status["name"]: status["state"] for status in monitor.get_all_statuses()}
+    assert listed == {cls.config_name(): IntegrationState.DISABLED.value for cls in ENGINES}
+    assert built == []
