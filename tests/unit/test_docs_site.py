@@ -2,10 +2,13 @@
 taking the other pages with it, and the preview has to notice exactly the files a page is made from."""
 import importlib.util
 import os
+from types import SimpleNamespace
 
 import pytest
 
 from common.Paths import REPO_DIR
+
+from .git_sandbox import empty_repo, spawn
 
 
 @pytest.fixture(scope="module")
@@ -82,9 +85,10 @@ def test_markdown_is_rendered_the_way_github_treats_it(site):
     assert 'href="/integrations/"' in rendered
 
 
-def test_only_what_a_push_would_publish_is_served_from_the_checkout(site, tmp_path):
-    import subprocess
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+def test_only_what_a_push_would_publish_is_served_from_the_checkout(site, tmp_path, monkeypatch):
+    # Nine `git ls-files`: each through the sandbox's spawn, and the repository written without a process.
+    monkeypatch.setattr(site, "subprocess", SimpleNamespace(run=lambda command, **_: spawn(command)))
+    empty_repo(tmp_path)
     (tmp_path / ".gitignore").write_text("memory/\nconfig.yaml\n")
     (tmp_path / "docs").mkdir()
     (tmp_path / "memory").mkdir()

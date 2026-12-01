@@ -1,9 +1,11 @@
 """The integrations page (docs/integrations) is built by CI without the venv, so it reads the tree instead of
 importing it: what it says of an integration has to be what the running server says, and a class it cannot name
 stops the build instead of leaving a card out."""
+import hashlib
 import importlib
 import importlib.util
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -21,9 +23,28 @@ def page():
     return module
 
 
+CATALOG_KEY = "keep/integrations_page_catalog"
+
+
+def _sources(page) -> str:
+    """What the catalog is read from, as it stands: every source file with its size and the time it was written."""
+    files = [Path(page.__file__), *sorted(page.SRC.rglob("*.py"))]
+    stats = [(str(path), stat.st_size, stat.st_mtime_ns) for path in files for stat in [path.stat()]]
+    return hashlib.sha1(repr(stats).encode()).hexdigest()
+
+
 @pytest.fixture(scope="module")
-def entries(page):
-    return page.catalog()
+def entries(page, request):
+    """The catalog of the real tree. Reading it parses every integration's source — 170 ms, in each worker that
+    has one of these tests — so it is kept in pytest's cache and read again only when a source file has changed."""
+    cache, sources = getattr(request.config, "cache", None), _sources(page)
+    kept = cache.get(CATALOG_KEY, None) if cache else None
+    if kept and kept.get("sources") == sources:
+        return [page.Entry(*entry[:4], tuple(entry[4]), *entry[5:]) for entry in kept["entries"]]
+    found = page.catalog()
+    if cache:
+        cache.set(CATALOG_KEY, {"sources": sources, "entries": found})
+    return found
 
 
 def _class(entry):

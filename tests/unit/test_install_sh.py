@@ -1283,10 +1283,10 @@ class TestPythonThroughHomebrew:
         return f'command() {{ if [ "$2" = brew ]; then echo "{brew}"; else builtin command "$@"; fi; }}\n'
 
     def brew(self, harness, folder: str) -> Path:
+        """A link to the checked-in double: macOS assesses a fresh executable on its first exec."""
         brew = harness.dir / folder / 'brew'
         brew.parent.mkdir(parents=True)
-        brew.write_text('#!/bin/sh\necho /prefix\n')
-        brew.chmod(0o755)
+        brew.symlink_to(DOUBLES / 'brew')
         return brew
 
     def test_an_intel_homebrew_is_passed_over_for_uv(self, harness):
