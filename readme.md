@@ -76,7 +76,7 @@ Text chat in a Claude Code-style terminal UI.
 </p>
 
 ### <img src="docs/images/telegram.svg" width="18" height="18" alt="" valign="middle"> Telegram
-The same chat in a [Telegram bot](https://github.com/user-attachments/assets/de01a3a7-a6aa-4d1d-badc-f2c37e43cfd5), with images and voice messages.
+The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
 
 ### 💬 iMessage
 Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
