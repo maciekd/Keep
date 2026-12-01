@@ -5,12 +5,17 @@
 #   thinking       assistant only: seconds of "typing…" in the header before the reply streams
 #   commands       assistant only: the "• doing X" command echoes posted before the reply, one per
 #                  command_pace seconds (the texts are what Commands.describe() produces)
+#   thought        assistant only, serve.py only: the thinking the app shows rolling for the `thinking`
+#                  seconds and then folds
 #   pause_before   seconds of stillness before this message starts
 #   after          seconds of stillness after it (the last message uses `tail` instead)
 #   image_height   px height of the photo frame for this message
 # A bare `- transition` item between messages ends a conversation: the chat holds for `transition`
 # seconds, clears, and the next one starts on a blank chat (`- transition: 5` overrides the hold).
 # Text supports **bold**, *italic*, ~~strike~~ and `code`.
+# serve.py plays the same file to the real app. There the user's messages are typed by hand, so `time`,
+# the typing speed and the frame's knobs (width, lead, tail, snap_scroll …) are render.py's alone, and a
+# command may be a mapping instead of a text: `text`, `seconds` and `result` — what tapping its row shows.
 # snap_scroll (default true) jumps the chat to the bottom when it grows; false glides instead, which
 # looks softer but makes the GIF several times larger whenever a photo is on screen.
 
@@ -44,7 +49,8 @@ messages:
 
   - from: assistant
     time: "18:00"
-    thinking: 0.8
+    thinking: 2
+    thought: A hotel-size bottle — the label reads Molton Brown, Reviving Rosemary. Find the full-size one, and what it costs delivered to Sweden.
     commands:
       - Searching for Molton Brown rosemary shower gel oil-in-gel 300 ml
       - Reading moltonbrown.eu/en/bath-body/reviving-rosemary-bath-shower-oil-in-gel
@@ -62,7 +68,8 @@ messages:
 
   - from: assistant
     time: "18:00"
-    thinking: 0.8
+    thinking: 2
+    thought: Two bottles, the Revolut card, home delivery. The shop is the one from before — add to bag, then check out.
     commands:
       - Browsing moltonbrown.eu/en/bath-body/reviving-rosemary-bath-shower-oil-in-gel
       - Filling Quantity with '2' · Clicking on Add to bag · Clicking on Checkout
@@ -84,7 +91,8 @@ messages:
 
   - from: assistant
     time: "18:04"
-    thinking: 0.8
+    thinking: 2
+    thought: A photo, so the library's search — a child looking at a round, glowing lamp. Olivia narrows it down.
     commands:
       - Searching photos for child looking at moon shaped lamp
       - Showing photo IMG_3121 (Thailand, Jan 2024)
@@ -100,7 +108,8 @@ messages:
 
   - from: assistant
     time: "18:01"
-    thinking: 0.8
+    thinking: 2
+    thought: No receipt comes to mind. The photos around a new TV, that day's history and the mail should place the purchase.
     commands:
       - Searching photos for LG OLED TV box
       - Reading history from 2019-01-12 to 2019-01-14
@@ -120,7 +129,8 @@ messages:
 
   - from: assistant
     time: "18:06"
-    thinking: 0.8
+    thinking: 2
+    thought: Extra pickups are ordered on the city's site, Kretslopp och vatten. Mixed waste is restavfall there.
     commands:
       - Browsing goteborg.se/kretslopp-och-vatten/bestall-extra-hamtning
       - Filling Avfallstyp with 'Restavfall' · Clicking on Beställ
