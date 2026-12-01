@@ -15,13 +15,27 @@ class ICloudCommands(CommandSet):
         """Answers at once and rings in the background: a session iCloud wants re-signed, 2FA
         code included, is waited out there (`play_sound`), so the reply is "pinging it" and the
         ring follows within the minute. The phone ringing is the confirmation; a ring that did
-        not happen is told through a system note, which the next turn sees."""
+        not happen is told through a system note, which the next turn sees. While sign-ins are
+        parked nothing is waited for — the session rings as it is or not at all — so the ring
+        runs first and the answer is its outcome (2026-11-30: "it will ring within a minute",
+        and the refusal a moment later)."""
         api = self._get_icloud_api()
         try:
             label = api.device_label(parameter_string)
         except iCloudAPIError as e:
             info(f"find_phone refused: {e}")
             return str(e)
+
+        parked = api.signins_parked()
+        if parked:
+            info(f"find_phone: sign-ins are parked ({parked}) — ringing {label} before answering")
+            try:
+                api.play_sound(parameter_string)
+            except Exception as e:
+                error(f"find_phone: ringing {label} failed: {e}")
+                return f"iCloud could not ring {label}: {e}"
+            self.command_processor.add_note(f"Ringing {label} now.")
+            return ""
 
         def _ring(name):
             try:
