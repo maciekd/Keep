@@ -896,6 +896,29 @@ class RequestProcessor:
     # Set when the cache-served first round of this request failed
     _cached_round_failed = False
 
+    # The commands whose result is reference text: the reply after one stands on its own.
+    # `load_calendar` is left out — what it brings is the day's events.
+    REFERENCE_LOADS = frozenset({"load_toolkit", "load_procedure", "load_memo", "load_watch"})
+    # Set when a round of this request ran anything else, or failed: the rounds after it
+    # answer from that result, so the last one is no answer to the query on its own.
+    _answers_from_a_result = False
+
+    def _note_round_for_cache(self, dialog_manager):
+        """The DB row of a request is its last round's reply, and three of them make a cache
+        entry replayed as the whole answer. A last round written from an earlier round's
+        result is none: `play_music(Kitchen, AA)` after a search names an id of that search,
+        and the retry after a failed batch is the one lamp that was left (both audited SAFE
+        on prod, 2026-12-01). Called per round while its reply still holds the error flag."""
+        processor = dialog_manager.command_processor
+        results = [c for c in processor.executed_commands if c.split("(", 1)[0] not in self.REFERENCE_LOADS]
+        if not results and not processor.command_reply_contains_error:
+            trace("Round ran reference loads only — the request's last reply can still back the response cache")
+            return
+        if not self._answers_from_a_result:
+            info(f"The request answers from a round's result ({', '.join(results) or 'a failed command'}) — "
+                 f"its DB row will be stored not cachable")
+        self._answers_from_a_result = True
+
     def _save_to_database(self, query_key: str, response_text: str):
         if self.LLM_OUTAGE_HISTORY_MARKER.strip() in response_text:
             # A zero-command outage row would block CachedLLM's majority vote for this
@@ -910,7 +933,8 @@ class RequestProcessor:
                                                 response_text,
                                                 self.dialog_manager.last_response_was_cached,
                                                 source=self.ctx.source,
-                                                location=self.ctx.location)
+                                                location=self.ctx.location,
+                                                not_cachable=self._answers_from_a_result)
         else:
             trace("Not storing false positive in DB.")
 
@@ -1009,6 +1033,7 @@ class RequestProcessor:
             result_parts = list(old_dialog_manager.command_processor.result_parts)
             fine("command reply:\n" + _format_command_reply(command_reply))
             self._invalidate_cached_response_if_failed(old_dialog_manager)
+            self._note_round_for_cache(old_dialog_manager)
             executed = old_dialog_manager.command_processor.executed_commands
             this_round = (tuple(executed), command_reply) if isinstance(command_reply, str) else None
             repeats = repeats + 1 if this_round is not None and this_round == previous_round else 0

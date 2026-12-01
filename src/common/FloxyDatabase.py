@@ -416,7 +416,7 @@ class FloxyDatabase:
             trace(f"Database schema version {version} -> {SCHEMA_VERSION}")
 
     def submit(self, query: str, commands: str, response: str, cached: bool = False,
-               source: str | None = None, location: str | None = None):
+               source: str | None = None, location: str | None = None, not_cachable: bool = False):
         """
         Submit a new usage record to the database.
 
@@ -427,6 +427,8 @@ class FloxyDatabase:
             cached: Whether the response was served from LLM cache
             source: Request source (e.g., "VoiceToVoice", "TextChat")
             location: Physical location of the request (e.g., "Kitchen")
+            not_cachable: The row never backs the response cache and the auditor skips it
+                (unset, the auditor decides)
         """
         timestamp = time.time()
 
@@ -440,14 +442,15 @@ class FloxyDatabase:
                 cursor = conn.cursor()
 
                 cursor.execute('''
-                    INSERT INTO usage_stats (timestamp, query, commands, response, cached, source, location)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ''', (timestamp, query, commands, response, cached, source, location))
+                    INSERT INTO usage_stats (timestamp, query, commands, response, cached, source, location,
+                                             not_cachable)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ''', (timestamp, query, commands, response, cached, source, location, 1 if not_cachable else None))
 
                 conn.commit()
                 conn.close()
 
-                trace(f"Usage stats stored for query: '{query}'.")
+                trace(f"Usage stats stored for query: '{query}'{' (not cachable)' if not_cachable else ''}.")
 
             except sqlite3.Error as e:
                 error(f"Error recording usage stats: {e}")

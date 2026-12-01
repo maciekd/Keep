@@ -1874,8 +1874,39 @@ class TestSaveToDatabase:
 
             mock_db.submit.assert_called_once_with(
                 "query", "", "response", False,
-                source="VoiceToVoice", location="Kitchen"
+                source="VoiceToVoice", location="Kitchen", not_cachable=False
             )
+
+    @staticmethod
+    def _round(executed, failed=False):
+        dm = Mock()
+        dm.command_processor.executed_commands = executed
+        dm.command_processor.command_reply_contains_error = failed
+        return dm
+
+    def _stored_not_cachable(self, full_handler, *rounds) -> bool:
+        for dm in rounds:
+            full_handler._note_round_for_cache(dm)
+        with patch("assistant.RequestProcessor.FloxyDatabase") as mock_db_cls:
+            full_handler.dialog_manager.last_response_was_cached = False
+            full_handler._save_to_database("Play the song bang bang", 'play_music("Kitchen", "AA")')
+            return mock_db_cls.get_instance.return_value.submit.call_args.kwargs["not_cachable"]
+
+    def test_reply_after_reference_loads_can_back_the_cache(self, full_handler):
+        assert not self._stored_not_cachable(full_handler, self._round(['load_toolkit(music)']),
+                                             self._round(['load_procedure(gym)', 'load_memo(wines)']))
+
+    def test_reply_written_from_a_lookup_is_stored_not_cachable(self, full_handler):
+        """The id in the last round is the search's: replayed, it names whatever holds it then."""
+        assert self._stored_not_cachable(full_handler, self._round(['load_toolkit(music)']),
+                                         self._round(['search_spotify(Bang Bang)']))
+
+    def test_retry_after_a_failed_round_is_stored_not_cachable(self, full_handler):
+        """A round whose only command failed ran nothing, and the retry is still its correction."""
+        assert self._stored_not_cachable(full_handler, self._round([], failed=True))
+
+    def test_calendar_load_is_a_lookup_not_a_reference(self, full_handler):
+        assert self._stored_not_cachable(full_handler, self._round(['load_calendar(2026-12-01)']))
 
     def test_correction_of_a_failed_cached_response_is_not_stored(self, full_handler):
         """Stored, the correction would be a cache candidate under the query it never answered."""

@@ -55,6 +55,15 @@ def test_response_counts_exclude_cached_and_not_cachable(floxy_db):
 
 
 @pytest.mark.unit
+def test_row_submitted_not_cachable_backs_no_cache_entry_and_is_never_audited(floxy_db):
+    floxy_db.submit("Q", "", "play_music(Kitchen, AA)", cached=False, not_cachable=True)
+    floxy_db.submit("Q", "", "Done.", cached=False)
+
+    assert floxy_db.get_response_counts_for_query("Q") == [("Done.", 1)]
+    assert [response for _, _, response in floxy_db.get_unaudited_cache_entries()] == ["Done."]
+
+
+@pytest.mark.unit
 def test_mark_responses_not_cachable_by_query_and_response(floxy_db):
     floxy_db.submit("Dim the lights", "", "Bad.", cached=False)
     floxy_db.submit("Dim the lights", "", "Bad.", cached=False)
