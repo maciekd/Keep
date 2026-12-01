@@ -7,11 +7,6 @@ Self-hosted digital assistant
 
 <table>
 <tr>
-<td align="center">
-<img src="docs/images/video.gif" width="300" alt="A chat with Keep"><br>
-</td>
-</tr>
-<tr>
 <td>
 <br>
 <p align="center">
@@ -25,7 +20,7 @@ Keep is your personal <b>digital assistant</b>.
 
 It learns from your messages and photos and has excellent long-term memory: it remembers all the names, all the places, all the plans and everything you need to do, without you explaining anything.
 
-Talks to you by chat, terminal and voice, and integrates with your life: shopping, appointments, cameras, the lot.
+Talks to you through its own iPhone and Mac app, chat, terminal and voice, and integrates with your life: shopping, appointments, cameras, the lot.
 
 <b>Refined over two years of daily use in real homes.</b>
 
@@ -55,6 +50,38 @@ The installer asks which AI you want to use.
 <br>
 <br>
 
+## Interfaces
+
+### 📱 Keep app
+The best way to talk to Keep: chat, voice and notifications on your iPhone, iPad and Mac.
+
+<p align="center">
+<img src="docs/images/app_interface.webp" width="300" alt="A chat with Keep"><br><br>
+<a href="https://testflight.apple.com/join/mxRZAfM4"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
+<sub>Currently available over TestFlight</sub>
+</p>
+
+### 🎙️ Voice
+Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation.
+
+### ⌨️ Terminal
+Text chat in a Claude Code-style terminal UI.
+
+<p align="center">
+<img src="docs/images/terminal_interface.webp" width="100%" alt="A chat with Keep in the terminal">
+</p>
+
+### <img src="docs/images/telegram.svg" width="18" height="18" alt="" valign="middle"> Telegram
+The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
+
+### 💬 iMessage
+Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
+
+### 🟢 WhatsApp
+Keep reads your WhatsApp chats and groups and sends messages for you, after your approval.
+
+<br>
+
 ## Safety
 Keep has <b>no shell access</b>, only dedicated toolkits for what it needs (home, mail, calendar and so on). Sensitive commands, such as sending an email, need <b>your approval</b> first. Safe by design, not by promise.
 
@@ -64,18 +91,6 @@ Keep has <b>no shell access</b>, only dedicated toolkits for what it needs (home
 If you have your life in iCloud a Mac signed in to your personal iCloud is recommended. This can be the server machine or a separate satellite machine. 
 
 Everything else — email, smart home, cameras, cars — is optional, and Keep walks you through setting it up.
-
-<br>
-
-## Interfaces
-
-<table>
-<tr><td width="190">⌨️&nbsp;<b>Terminal&nbsp;UI</b></td><td><img src="docs/images/banner.svg" align="left" width="2000" height="0" alt="">Text chat in a Claude Code-style terminal UI.</td></tr>
-<tr><td><img src="docs/images/telegram.svg" width="18" height="18" alt="" valign="middle">&nbsp;<b>Telegram</b></td><td>The same chat on your phone, with images and voice messages.</td></tr>
-<tr><td>💬&nbsp;<b>iMessage</b></td><td>Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.</td></tr>
-<tr><td>🎙️&nbsp;<b>Voice</b></td><td>Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation.</td></tr>
-
-</table>
 
 <br>
 
