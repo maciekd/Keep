@@ -56,7 +56,7 @@ The installer asks which AI you want to use.
 The best way to talk to Keep: chat, voice and notifications on your iPhone, iPad and Mac.
 
 <p align="center">
-<img src="docs/images/app_interface.webp" width="300" alt="A chat with Keep"><br><br>
+<video src="docs/images/app_interface.mp4" width="300" controls muted playsinline></video><br><br>
 <a href="https://testflight.apple.com/join/mxRZAfM4"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
 <sub>Currently available over TestFlight</sub>
 </p>
@@ -68,11 +68,11 @@ Keep hears, thinks and answers in its own voice, fast enough to feel like a real
 Text chat in a Claude Code-style terminal UI.
 
 <p align="center">
-<img src="docs/images/terminal_interface.webp" width="100%" alt="A chat with Keep in the terminal">
+<video src="docs/images/terminal_interface.mp4" width="100%" controls muted playsinline></video>
 </p>
 
 ### <img src="docs/images/telegram.svg" width="18" height="18" alt="" valign="middle"> Telegram
-The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
+The same chat in a [Telegram bot](docs/images/telegram_interface.mp4), with images and voice messages.
 
 ### 💬 iMessage
 Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
