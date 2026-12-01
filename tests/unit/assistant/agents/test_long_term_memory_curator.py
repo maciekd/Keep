@@ -377,7 +377,8 @@ class TestCondensingPass:
 
     def test_the_passes_stop_at_their_limit_with_an_error_while_the_bank_is_still_over(self):
         # Every pass removes a good part of its ask and the bank is over the trigger all the same
-        sizes = [MEMORY_WORD_LIMIT + 3000 - 700 * n for n in range(CONDENSE_PASSES + 2)]
+        start = int(MEMORY_WORD_LIMIT * (1 + CONDENSE_TRIGGER)) + 700 * CONDENSE_PASSES + 100
+        sizes = [start - 700 * n for n in range(CONDENSE_PASSES + 2)]
         assert sizes[CONDENSE_PASSES] > MEMORY_WORD_LIMIT * (1 + CONDENSE_TRIGGER)
         curator = self._curator([f"<memory>{_bank(sizes[0])}</memory>"]
                                 + [f"<section>{_bank(size)}</section>" for size in sizes[1:]])
@@ -898,7 +899,7 @@ class TestBatchedCondensing:
     """The condensing after a nightly curation takes the batch API too, a batch a section —
     until a batch gives no answer: from then on the run makes ordinary calls."""
 
-    CURATED = f"<memory>{_bank(int(MEMORY_WORD_LIMIT * 1.3))}</memory>"
+    CURATED = f"<memory>{_bank(int(MEMORY_WORD_LIMIT * (1 + 2 * CONDENSE_TRIGGER)))}</memory>"
     CONDENSED = f"<section>{_bank(3000)}</section>"
 
     def _curate(self, batched: list, ordinary: list = (), batch_config=None):
@@ -933,7 +934,8 @@ class TestBatchedCondensing:
         assert llm.think_batched.call_count == 1
 
     def test_a_section_whose_batch_gave_no_answer_ends_the_batches_of_the_later_passes_too(self):
-        first_pass = f"<section>{_bank(MEMORY_WORD_LIMIT + 600)}</section>"     # still over the trigger
+        still_over = int(MEMORY_WORD_LIMIT * (1 + CONDENSE_TRIGGER)) + 100
+        first_pass = f"<section>{_bank(still_over)}</section>"
         memory, llm = self._curate(batched=[self.CURATED, None], ordinary=[first_pass, self.CONDENSED])
         assert memory.rstrip("\n") == _bank(3000)
         assert llm.think_batched.call_count == 2 and llm.think.call_count == 2

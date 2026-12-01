@@ -48,9 +48,13 @@ MEMORY_WORD_LIMIT = 4000
 # before: a pass before the curation lands the bank on the limit and the curation then adds the
 # period's facts on top of it (a 5269-word bank condensed to 4020 came back at 4357), so the bank
 # saved was over the limit every night; condensed last, what is saved is the condensed bank.
-# Trigger above the limit, aim below it, both as a share of it: a hysteresis, so a condensed
-# bank takes a few nights to grow back to the trigger instead of being condensed every night.
-CONDENSE_TRIGGER = 0.10
+# Trigger above the limit, aim below it, both as a share of it: a hysteresis. The trigger is far
+# above where a condensing lands, because the bank takes in about 400 words a night (the day's
+# notes and what the curation adds) and a pass gets words out of a fat bank only: some 700 of
+# one over 5000, 150 to 300 of one condensed the night before. At a tenth over, the bank landed
+# just under the trigger and was over it again the next night — condensed 14 nights in a row
+# (prod, 2026-11-18 to 12-01), two or three passes each, never under the limit.
+CONDENSE_TRIGGER = 0.25
 CONDENSE_AIM = 0.125
 CONDENSE_PASSES = 3
 CONDENSE_MIN_DELIVERY = 0.10
