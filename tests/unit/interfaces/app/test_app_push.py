@@ -410,9 +410,6 @@ def a_picture() -> bytes:
 
 @pytest.mark.unit
 class TestAMessageNoReplyStartedFor:
-    @pytest.mark.xfail(strict=True, reason="AppTransport keeps _asked_by of a picture message whose album was "
-                                           "cancelled before its turn: the next server-started turn's end is "
-                                           "pushed to that phone alone instead of every phone")
     def test_a_picture_message_stopped_before_its_turn_is_not_the_next_turns_asker(self, hub, transport, sender):
         """A picture waits a moment for the rest of its album; stopped in that moment it never
         becomes a turn, and the turn the server starts next is everybody's."""

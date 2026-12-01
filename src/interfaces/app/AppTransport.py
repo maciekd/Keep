@@ -340,6 +340,10 @@ class AppTransport(ChatTransport):
             return
         info("App chat: stopping the in-flight reply")
         self._hub.session_for(self, CONVERSATION).cancel()
+        with self._turns:
+            if self._asked_by is not None:
+                trace("App chat: the stopped message never became a turn, the next turn is not its phone's")
+            self._asked_by = None
 
     def answer_approval(self, token: str, decision: str) -> bool:
         """False when the question is no longer open."""
