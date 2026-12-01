@@ -2850,7 +2850,9 @@ class Commands:
     def describe_disable_integration(self, p): return f"Disabling {p.strip()}" if p.strip() else "Disabling an integration"
     def describe_remember(self, p):               return f"Saving to memory: {p.strip()}" if p.strip() else "Saving to memory"
     def describe_post_message(self, p):           return f"Posting to {self._first_argument(p)}" if p.strip() else "Posting a message"
-    def describe_load_watch(self, p):             return f"Looking at: {self._first_argument(p)}" if p.strip() else "Looking at a watch item"
+    def describe_load_watch(self, p):
+        names = self._loaded_names(p)
+        return f"Looking at: {', '.join(names)}" if names else "Looking at a watch item"
     def describe_save_watch(self, p):             return f"Watching: {self._first_argument(p)}" if p.strip() else "Saving a watch item"
     def describe_name_voice(self, p):             return f"Naming voice {self._first_argument(p)}" if p.strip() else "Naming a voice"
     def describe_checked_watch(self, p):          return f"Checked: {self._first_argument(p)}" if p.strip() else "Marking a watch item checked"
@@ -2865,9 +2867,13 @@ class Commands:
     def describe_load_toolkit(self, p):           return self._describe_loading(p, "toolkit")
 
     @staticmethod
+    def _loaded_names(p: str) -> list[str]:
+        return [n.strip().strip("\"'`") for n in p.split(",") if n.strip().strip("\"'`")]
+
+    @staticmethod
     def _describe_loading(p: str, noun: str) -> str:
         """"Loading the a, b and c <noun>s" — every name a load command was given, not only the first."""
-        names = [n.strip().strip("\"'`") for n in p.split(",") if n.strip()]
+        names = Commands._loaded_names(p)
         if not names:
             return f"Loading a {noun}"
         if len(names) == 1:

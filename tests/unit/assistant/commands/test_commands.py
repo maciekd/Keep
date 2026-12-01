@@ -2819,8 +2819,6 @@ class TestLoadToolkitEcho:
         assert commands_instance.describe(command, ["pool-reading"]).endswith(noun)
         assert commands_instance.describe(command, []) and commands_instance.describe(command, " , ")
 
-    @pytest.mark.xfail(strict=True, reason="describe_load_watch names the first item alone: a load_watch of "
-                                           "several items — its result holds every one — is shown as one")
     def test_a_watch_load_names_every_item_loaded(self, commands_instance):
         """`load_watch(name, ...)` takes several names like the other loads and hands every item
         back, so its progress line owes the same as theirs."""
