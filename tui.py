@@ -13,7 +13,29 @@ import subprocess
 import threading
 from shutil import get_terminal_size
 
-HOST = sys.argv[1] if len(sys.argv) > 1 else "localhost"   # tui.py <host> for a server on another machine
+DEFAULT_PORT = 5151   # interfaces.console.port of the server's config.yaml
+
+
+def parse_target(args):
+    """`tui.py [host] [port]`, or `tui.py host:port` (`[::1]:5152` for an IPv6 address): the server's
+    console to connect to, localhost on the default port when nothing is given."""
+    host = args[0] if args else "localhost"
+    port = args[1] if len(args) > 1 else None
+    if port is None:
+        bracketed = re.fullmatch(r"\[(.+)\]:(\d+)", host)
+        if bracketed:
+            host, port = bracketed.groups()
+        elif host.count(":") == 1:
+            host, port = host.split(":")
+    host = host.strip("[]") or "localhost"
+    if port is None:
+        return host, DEFAULT_PORT
+    if not port.isdigit() or not 1 <= int(port) <= 65535:
+        sys.exit(f"tui.py: {port!r} is not a port number (1-65535)")
+    return host, int(port)
+
+
+HOST, PORT = parse_target(sys.argv[1:])   # tui.py <host> [port] for a server on another machine or port
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
@@ -41,7 +63,6 @@ SHOW_CURSOR = f"{CSI}?25h"
 RESET = f"{CSI}0m"
 SET_TITLE = f"\x1b]0;Keep - {HOST_NAME}\x07"   # the terminal tab's title while the TUI runs
 CLEAR_TITLE = "\x1b]0;\x07"                # an empty title hands the tab back to the shell's own naming
-PORT = 5151
 BYE = "\nDisconnected from the server — the server keeps running, only the TUI closed. Run ./keep.sh to reconnect. Run ./stop.sh to stop the server."
 
 # Only sleep if running in Terminus terminal

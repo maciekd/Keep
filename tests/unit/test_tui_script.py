@@ -5,6 +5,7 @@ import ast
 import re
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,7 +13,8 @@ from unittest.mock import patch
 import pytest
 
 TUI_PY = Path(__file__).resolve().parents[2] / 'tui.py'
-LIFTED = {"KITTY_KEY", "LOCK_MODIFIERS", "CTRL", "is_kitty_ctrl_c", "machine_name"}
+LIFTED = {"KITTY_KEY", "LOCK_MODIFIERS", "CTRL", "is_kitty_ctrl_c", "machine_name", "DEFAULT_PORT",
+          "parse_target"}
 
 
 def _lifted():
@@ -21,7 +23,7 @@ def _lifted():
              if (isinstance(node, ast.FunctionDef) and node.name in LIFTED)
              or (isinstance(node, ast.Assign)
                  and any(isinstance(t, ast.Name) and t.id in LIFTED for t in node.targets))]
-    namespace = {"re": re, "socket": socket, "subprocess": subprocess}
+    namespace = {"re": re, "socket": socket, "subprocess": subprocess, "sys": sys}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(TUI_PY), "exec"), namespace)
     return namespace
 
@@ -82,3 +84,31 @@ class TestMachineName:
         with patch("subprocess.run", return_value=SimpleNamespace(stdout="\n")), \
                 patch("socket.gethostname", return_value="keep-box.local"):
             assert machine_name() == "keep-box"
+
+
+@pytest.mark.unit
+class TestTarget:
+    """`tui.py [host] [port]` or `tui.py host:port`: the console of a server whose
+    interfaces.console.port is not the default."""
+
+    @pytest.fixture(scope="class")
+    def lifted(self):
+        return _lifted()
+
+    @pytest.mark.parametrize("args, host, port", [
+        ([], "localhost", None),
+        (["server.local"], "server.local", None),
+        (["server.local", "5152"], "server.local", 5152),
+        (["server.local:5152"], "server.local", 5152),
+        (["192.0.2.7:6000"], "192.0.2.7", 6000),
+        (["[::1]:5152"], "::1", 5152),
+        (["::1"], "::1", None),
+        (["::1", "5152"], "::1", 5152),
+    ])
+    def test_host_and_port_are_read_from_the_arguments(self, lifted, args, host, port):
+        assert lifted["parse_target"](args) == (host, port or lifted["DEFAULT_PORT"])
+
+    @pytest.mark.parametrize("args", [["server.local", "abc"], ["server.local:0"], ["server.local", "70000"]])
+    def test_a_port_that_is_no_port_stops_the_client(self, lifted, args):
+        with pytest.raises(SystemExit):
+            lifted["parse_target"](args)
