@@ -110,6 +110,29 @@ def test_a_request_killed_while_its_command_ran_gets_no_ending(processor):
     assert [line["item"]["state"] for _, line in _lines(dm)] == [STATE_RUNNING]
 
 
+def test_a_command_whose_line_cannot_be_worded_runs_without_one(processor):
+    dm = _voice_dialog()
+    ran = []
+    processor.commands.run = lambda command, params: ran.append(command)
+
+    with patch.object(processor.commands, "echo_text", side_effect=KeyError("no such lamp")):
+        processor.invoke_command("turn_on", ["kitchen"], dm)
+        processor.command_queue.join()
+
+    assert ran == ["turn_on"] and _lines(dm) == []
+
+
+def test_a_background_command_that_ends_after_the_kill_writes_nothing_to_the_closed_stream(processor):
+    """A lookup runs on a lane thread and outlives the request that asked for it."""
+    dm = _voice_dialog()
+    echo = processor._echo_command("turn_on", ["kitchen"], "kitchen", dm)
+    dm.is_killed = True
+
+    Commands._complete_echo(echo, "done after 2s, received 1.2k chars", "the page")
+
+    assert [line["item"]["state"] for _, line in _lines(dm)] == [STATE_RUNNING]
+
+
 def test_a_background_command_ends_its_line_with_what_it_received():
     sent = []
     echo = StreamEcho("Reading example.com", sent.append)

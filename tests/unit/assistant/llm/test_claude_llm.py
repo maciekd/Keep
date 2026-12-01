@@ -1062,6 +1062,38 @@ class TestOutputCapHit:
 
         assert llm.client.messages.create.call_count == 1
 
+    def _two_calls(self):
+        """A call whose consumer stopped reading and never closed it, and the one sent after it
+        (handed back too: unreferenced, it would be collected and end as well)."""
+        llm = _make_llm()
+        llm.client.messages.create = Mock(side_effect=[iter(_text_stream_events('old') * 2),
+                                                       iter(_text_stream_events('new') * 2)])
+        dropped = llm.create_streaming_completion([{"role": "user", "content": "hi"}])
+        assert next(dropped) == 'old'
+        current = llm.create_streaming_completion([{"role": "user", "content": "hi"}])
+        assert next(current) == 'new'
+        return llm, dropped, current
+
+    def test_a_dropped_call_collected_late_leaves_the_call_in_flight_its_hang_up(self, mock_config):
+        """A generator nobody finished ends whenever it is collected — here while the next call
+        streams. That call is still the one a kill hangs up on."""
+        llm, dropped, in_flight = self._two_calls()
+
+        dropped.close()
+        llm.cancel()
+
+        assert llm._connection.is_cut
+
+    def test_a_dropped_call_collected_after_the_kill_does_not_reopen_the_line(self, mock_config):
+        """The cut refuses the SDK's retry of the killed request: an older call that ends
+        meanwhile must not lift it."""
+        llm, dropped, in_flight = self._two_calls()
+
+        llm.cancel()
+        dropped.close()
+
+        assert llm._connection.is_cut
+
     def test_a_kill_between_two_requests_leaves_the_next_one_its_retries(self, mock_config):
         llm = _make_llm()
         llm.cancel()  # nothing is streaming: there is nothing to hang up on

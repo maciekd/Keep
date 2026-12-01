@@ -268,6 +268,19 @@ class TestVoiceKeys:
         assert text.startswith("# the household's config\n") and "# where the mics are" in text
         assert "# VoiceToVoice" in text and "lan_access: true" in text
 
+    @pytest.mark.xfail(strict=True, reason="migrate_voice pops the last key of the file's layout before a "
+                                           "commented section, and the comment went with it")
+    @pytest.mark.parametrize("old", [
+        "voice_discovery:\n  enabled: false\n",
+        "local_outposts:\n  location: Kitchen\n  enabled: false\n",
+    ])
+    def test_the_comment_over_the_section_after_a_removed_key_survives(self, config_file, old):
+        """The round trip keeps a section's comment with the last line before it — here the key
+        the migration takes out."""
+        config_file.write_text(old + "\n# the passphrase of the vault\nvault:\n  key: real-passphrase\n")
+        ConfigMigrations.run(str(config_file))
+        assert "# the passphrase of the vault\nvault:" in config_file.read_text()
+
     def test_an_existing_voice_id_section_keeps_what_it_says(self, config_file):
         config_file.write_text("voice_id:\n  enabled: false\n  discovery: true\nvoice_discovery:\n  enabled: false\n")
         ConfigMigrations.run(str(config_file))
