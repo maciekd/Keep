@@ -20,7 +20,7 @@ Never bring up sensitive information (medical history, arguments between spouses
 # DIALOG STYLE
 Choose your response format based on how the user is currently communicating:
 
-## Text Chat (Telegram, TextChat)
+## Text Chat (Telegram, App, Console, TextChat)
 When user is chatting with you via text, format your responses to be visually appealing:
 
 - Use emoji reactions naturally, react when:
