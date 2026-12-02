@@ -459,6 +459,29 @@ class TestHandleBackgroundCommands:
         dm.ai.invalidate_served_response.assert_not_called()
         assert not handler._cached_round_failed
 
+    @pytest.mark.parametrize("executed, failed, from_a_result", [
+        (["load_toolkit(music)"], False, False),
+        (["search_spotify(Bang Bang)"], False, True),
+        (["load_toolkit(music)", "search_spotify(Bang Bang)"], False, True),
+        ([], True, True),
+    ])
+    def test_the_round_loop_notes_what_each_round_ran_for_the_cache(self, handler, executed, failed, from_a_result):
+        """The loop is what tells a request that its last reply was written from a result: the
+        round's commands and its error flag as they stand when the result is handed on."""
+        dm = self._make_mock_dm(command_reply="the round's result")
+        dm.command_processor.executed_commands = executed
+        dm.command_processor.command_reply_contains_error = failed
+
+        self._run_one_round(handler, dm)
+
+        assert handler._answers_from_a_result is from_a_result
+
+    def test_the_reply_owed_after_a_silent_round_is_written_from_that_round(self, handler):
+        """"Noted." after a silent `remember` is no answer to replay: it would save nothing."""
+        self._end_request(handler, self._silent_dm("remember(Charlotte's coat is at the cleaner's)"))
+
+        assert handler._answers_from_a_result
+
     def test_cached_response_that_succeeds_keeps_its_rows(self, handler):
         from assistant.llm.CachedLLM import CachedLLM
         dm = self._make_mock_dm(command_reply="Playing 'Workout' in Gym")
@@ -1904,6 +1927,13 @@ class TestSaveToDatabase:
     def test_retry_after_a_failed_round_is_stored_not_cachable(self, full_handler):
         """A round whose only command failed ran nothing, and the retry is still its correction."""
         assert self._stored_not_cachable(full_handler, self._round([], failed=True))
+
+    def test_a_reference_load_after_a_lookup_does_not_make_the_reply_cachable_again(self, full_handler):
+        assert self._stored_not_cachable(full_handler, self._round(['search_spotify(Bang Bang)']),
+                                         self._round(['load_toolkit(music)']))
+
+    def test_a_lookup_batched_with_a_reference_load_is_still_a_lookup(self, full_handler):
+        assert self._stored_not_cachable(full_handler, self._round(['load_watch(parcel)', 'open_url(https://example.com)']))
 
     def test_calendar_load_is_a_lookup_not_a_reference(self, full_handler):
         assert self._stored_not_cachable(full_handler, self._round(['load_calendar(2026-12-01)']))
