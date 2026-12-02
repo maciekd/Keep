@@ -66,10 +66,10 @@ https://github.com/user-attachments/assets/5abcfb86-b5aa-4512-8502-f6df98ee4fca
 </p>
 
 ### 🎙️ Voice
-Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation.
+Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation:
 
 <p align="center">
-<a href="docs/images/voice_interface.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
+<a href="https://keep-ai.dev/voice.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
 </p>
 
 ### ⌨️ Terminal

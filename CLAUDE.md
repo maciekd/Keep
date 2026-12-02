@@ -251,7 +251,7 @@ it. `python3 docs/site.py` previews it locally — builds, serves on localhost, 
 reloads the tab when the source, a builder or a template changes; `--out DIR` is the build alone, which the Pages
 workflow runs. The preview also renders the repository's Markdown as GitHub lays it out, under `/repo/` (the readme at
 `/repo/`, any other document at its path): only what a push would publish is served there — `git ls-files`, tracked or
-new and not ignored — since the checkout holds an install's config, memory and logs too. A new page is a folder with a `build.py` taking `--out` and its entry in `PAGES`.
+new and not ignored — since the checkout holds an install's config, memory and logs too. A new page is a folder with a `build.py` taking `--out` and its entry in `PAGES`. `MEDIA` is the files of the repository the site holds as they are, at its root: a video the readme plays is linked there (`https://keep-ai.dev/voice.mp4`), since GitHub's page of a file shows no video of that size and its raw address is a download; a new one also goes into the `paths` of `.github/workflows/pages.yml`.
 
 ## Integrations page
 
@@ -265,7 +265,7 @@ and fails for an integration without a constant name or a description.
 ## Public repository
 
 The repository is public: every commit, branch, tag, issue and PR body is public the moment it reaches GitHub — not
-only the tree. The Pages site is keep-ai.dev; it holds the Keep Atlas and the integrations page, and its root redirects to the repository.
+only the tree. The Pages site is keep-ai.dev; it holds the Keep Atlas, the integrations page and the readme's voice recording, and its root redirects to the repository.
 
 ## Dependencies
 

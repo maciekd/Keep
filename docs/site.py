@@ -3,8 +3,8 @@
     python3 docs/site.py                # preview: build, serve on localhost, open the browser
     python3 docs/site.py --out _site    # build alone, as the Pages workflow does
 
-`PAGES` is the one list of what the site holds: each is a folder of docs/ whose build.py writes the page, served
-under the folder's name. The preview builds them into a temporary folder and builds again whenever a file a page is
+`PAGES` is the one list of the site's pages: each is a folder of docs/ whose build.py writes the page, served
+under the folder's name. `MEDIA` is the files of the repository the site holds as they are. The preview builds them into a temporary folder and builds again whenever a file a page is
 made from changes — the source tree, the texts, a builder or its template — and the open tab reloads by itself. A
 build that fails prints what is wrong and leaves the page as it last was.
 
@@ -18,6 +18,7 @@ import importlib.util
 import mimetypes
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -35,6 +36,9 @@ REPO = HERE.parent
 
 PAGES = {"atlas": "The Keep Atlas: a zoomable map of the server's architecture.",
          "integrations": "Every integration, with what it is and what it does."}
+# Files of the repository at the site's root, under the name on the left. A video the readme links to plays from
+# here: GitHub's page of a file shows none this large, and its raw address is a download.
+MEDIA = {"voice.mp4": "docs/images/voice_interface.mp4"}
 # What the pages are made from, beside their own folders: the builders read the tree, never import it.
 SOURCES = ("src", "res")
 SOURCE_SUFFIXES = {".py", ".sh", ".md", ".html"}
@@ -60,12 +64,19 @@ def build(out: Path, docs: Path = HERE) -> bool:
     for name in PAGES:
         done = subprocess.run([sys.executable, str(docs / name / "build.py"), "--out", str(out / name / "index.html")])
         built = built and done.returncode == 0
+    for name, source in MEDIA.items():
+        out.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(docs.parent / source, out / name)
+        except OSError as error:
+            print(f"site: {name} not built: {error}")
+            built = False
     return built
 
 
 def snapshot(repo: Path = REPO) -> dict[Path, int]:
     """When each file a page is made from was last written."""
-    found = [*repo.glob("*.py"), *repo.glob("*.sh")]
+    found = [*repo.glob("*.py"), *repo.glob("*.sh"), *(repo / source for source in MEDIA.values())]
     for folder in (*SOURCES, *(f"docs/{name}" for name in PAGES)):
         found += (path for path in (repo / folder).rglob("*") if path.suffix in SOURCE_SUFFIXES and "out" not in path.parts)
     stamps = {}
@@ -201,6 +212,19 @@ def repo_file(repo: Path, path: str) -> tuple[bytes, str] | None:
     return file.read_bytes(), "text/plain; charset=utf-8"
 
 
+def span(asked: str, size: int) -> tuple[int, int]:
+    """The first and the last byte a Range header asks for of `size` bytes: all of them for none, and for one that
+    is not a single range inside the file. Safari plays a video only from a server that answers these."""
+    found = re.fullmatch(r"bytes=(\d*)-(\d*)", asked.strip())
+    if not found or not any(found.groups()):
+        return 0, size - 1
+    if not found[1]:
+        first, last = size - int(found[2]), size - 1
+    else:
+        first, last = int(found[1]), min(int(found[2] or size - 1), size - 1)
+    return (first, last) if 0 <= first <= last else (0, size - 1)
+
+
 class Preview(SimpleHTTPRequestHandler):
     """Serves the built site; `version` names the build the pages on screen ask about."""
     version = "0"
@@ -213,6 +237,8 @@ class Preview(SimpleHTTPRequestHandler):
         if path.startswith(REPO_PATH):
             found = repo_file(REPO, unquote(path[len(REPO_PATH):]))
             return self._answer(*found) if found else self.send_error(404, "Not a file a push would publish")
+        if path.lstrip("/") in MEDIA and (root / path.lstrip("/")).is_file():
+            return self._answer((root / path.lstrip("/")).read_bytes(), mimetypes.guess_type(path)[0])
         if (root / path.lstrip("/")).is_dir() and not path.endswith("/"):
             self.send_response(301)
             self.send_header("Location", path + "/")
@@ -223,7 +249,14 @@ class Preview(SimpleHTTPRequestHandler):
         self._answer(text.encode(), "text/html; charset=utf-8")
 
     def _answer(self, body: bytes, content_type: str):
-        self.send_response(200)
+        first, last = span(self.headers.get("Range", ""), len(body))
+        if (first, last) == (0, len(body) - 1):
+            self.send_response(200)
+        else:
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {first}-{last}/{len(body)}")
+            body = body[first:last + 1]
+        self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")

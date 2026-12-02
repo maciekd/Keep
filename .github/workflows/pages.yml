@@ -1,12 +1,12 @@
 # Builds the GitHub Pages site from master: the pages of docs/site.py (the Keep Atlas under atlas/, the list of the
-# integrations under integrations/), and at the root a redirect to the repository, where the readme page that used
-# to stand there now points.
+# integrations under integrations/) and its MEDIA (the voice recording the readme plays), and at the root a redirect
+# to the repository, where the readme page that used to stand there now points.
 name: Pages
 
 on:
   push:
     branches: [master]
-    paths: ["src/**", "res/**", "docs/atlas/**", "docs/integrations/**", "docs/site.py", "*.py", "*.sh", ".github/workflows/pages.yml"]
+    paths: ["src/**", "res/**", "docs/atlas/**", "docs/integrations/**", "docs/site.py", "docs/images/voice_interface.mp4", "*.py", "*.sh", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

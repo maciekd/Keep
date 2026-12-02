@@ -26,7 +26,36 @@ def test_every_page_has_its_builder(site):
     assert [name for name in site.PAGES if not (REPO_DIR / "docs" / name / "build.py").is_file()] == []
 
 
+def test_every_media_file_is_in_the_repository_and_starts_a_pages_build(site):
+    workflow = (REPO_DIR / ".github" / "workflows" / "pages.yml").read_text()
+
+    assert [source for source in site.MEDIA.values() if not (REPO_DIR / source).is_file()] == []
+    assert [source for source in site.MEDIA.values() if f'"{source}"' not in workflow] == []
+
+
+def test_the_build_puts_the_media_at_the_root_and_fails_without_a_file_of_it(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "PAGES", {})
+    monkeypatch.setattr(site, "MEDIA", {"sails.mp4": "docs/images/sails_recording.mp4"})
+    (tmp_path / "docs" / "images").mkdir(parents=True)
+
+    assert site.build(tmp_path / "out", tmp_path / "docs") is False
+
+    (tmp_path / "docs" / "images" / "sails_recording.mp4").write_bytes(b"frames")
+    assert site.build(tmp_path / "out", tmp_path / "docs") is True
+    assert (tmp_path / "out" / "sails.mp4").read_bytes() == b"frames"
+
+
+@pytest.mark.parametrize("asked, answered", [
+    ("", (0, 99)), ("bytes=0-", (0, 99)), ("bytes=10-19", (10, 19)), ("bytes=90-500", (90, 99)),
+    ("bytes=-10", (90, 99)), ("bytes=40-", (40, 99)),
+    ("bytes=200-300", (0, 99)), ("bytes=30-20", (0, 99)), ("bytes=0-1,5-9", (0, 99)), ("bytes=-", (0, 99)),
+    ("bytes=-500", (0, 99)), ("lines=1-2", (0, 99))])
+def test_a_range_is_the_bytes_asked_for_and_the_whole_file_when_it_makes_no_sense(site, asked, answered):
+    assert site.span(asked, 100) == answered
+
+
 def test_a_page_that_fails_fails_the_build_and_the_others_are_still_built(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "MEDIA", {})
     monkeypatch.setattr(site, "PAGES", {"broken": "", "fine": ""})
     for name, text in (("broken", "import sys\nsys.exit(1)\n"), ("fine", BUILDER)):
         (tmp_path / "docs" / name).mkdir(parents=True)
@@ -41,6 +70,7 @@ def test_a_page_that_fails_fails_the_build_and_the_others_are_still_built(site, 
 
 def test_the_preview_notices_a_source_and_not_what_a_build_wrote(site, tmp_path, monkeypatch):
     monkeypatch.setattr(site, "PAGES", {"boats": ""})
+    monkeypatch.setattr(site, "MEDIA", {})
     source, template, built, compiled = (tmp_path / "src" / "Boat.py", tmp_path / "docs" / "boats" / "template.html",
                                          tmp_path / "docs" / "boats" / "out" / "index.html",
                                          tmp_path / "src" / "__pycache__" / "Boat.pyc")
