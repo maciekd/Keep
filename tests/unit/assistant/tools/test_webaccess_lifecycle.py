@@ -698,6 +698,8 @@ class TestInitializeDriverContract:
         # iframe (a payment frame on the shop's own sub-domain) an out-of-process target
         # the snapshot can collect from.
         assert '--enable-features=StrictOriginIsolation' in args
+        # Contract with Chrome: without it an autoplaying page is heard on the server's speakers.
+        assert '--mute-audio' in args
         assert not any('setUserAgentOverride' in str(c) or 'setExtraHTTPHeaders' in str(c)
                        for c in base_tab.send.await_args_list)
         # _mark_browser_up ran: mid-session restart detection needs the bump,

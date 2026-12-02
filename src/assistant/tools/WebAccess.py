@@ -864,6 +864,9 @@ class WebAccess(Integration):
             '--window-size=1920,1080',
             '--disable-dev-shm-usage',
             '--enable-features=StrictOriginIsolation',
+            # A page that autoplays (a YouTube Short) would otherwise be heard on the
+            # server's speakers for as long as the tab stays open.
+            '--mute-audio',
         ]
 
         self._kill_orphan_chrome_using_profile()
