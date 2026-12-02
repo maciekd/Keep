@@ -1335,12 +1335,24 @@ class TestCmdSendEmail:
         mock_email_provider.return_value.named.side_effect = (
             lambda name: Mock() if name.strip().strip("'\"").lower() in {n.lower() for n in names} else None)
 
-    def test_returns_send_result_synchronously(self, commands_instance, mock_email_provider):
+    def test_a_failed_send_hands_back_its_reason(self, commands_instance, mock_email_provider):
         self._accounts(mock_email_provider, "Personal")
-        mock_email_provider.return_value.send.return_value = ""
+        mock_email_provider.return_value.send.return_value = "invalid recipient"
         result = commands_instance.cmd_send_email("alice@example.com", "Hi", "Hello there")
-        assert result == ""
+        assert result == "invalid recipient"
         mock_email_provider.return_value.send.assert_called_once_with("alice@example.com", "Hi", "Hello there", "")
+
+    def test_a_sent_mail_is_confirmed_with_its_recipient_and_account(self, commands_instance, mock_email_provider):
+        """Prod 2026-12-01: a sent mail handed back nothing, the model took it as unsent and
+        sent it a second time."""
+        self._accounts(mock_email_provider, "Personal", "Work")
+        mock_email_provider.return_value.send.return_value = ""
+        work = Mock(address="m@mlab.test")
+        work.name = "Work"
+        mock_email_provider.return_value.sender.side_effect = lambda name="": work if name == "Work" else Mock()
+        result = commands_instance.cmd_send_email("alice@example.com", "Hi", "Hello there", "Work")
+        assert "alice@example.com" in result and "Work" in result and "m@mlab.test" in result
+        assert "fail" not in result.lower()
 
     def test_a_fourth_argument_naming_an_account_sends_from_it(self, commands_instance, mock_email_provider):
         self._accounts(mock_email_provider, "Personal", "Work")

@@ -879,7 +879,14 @@ class Commands:
 
         # LLM emits literal "\n" escape sequences — turn them into real newlines.
         body = normalize_llm_escapes(body)
-        return access.send(to, subject, body, account_name)
+        failure = access.send(to, subject, body, account_name)
+        if failure:
+            info(f"send_email to {to} failed: {failure}")
+            return failure
+        # An empty result reads as a mail that never went, and the model sends it again.
+        sender = access.sender(account_name)
+        info(f"send_email: sent to {to} from {sender.name}")
+        return f"Email sent to {to} from the account {sender.name} ({sender.address})."
 
     def cmd_fetch_camera_images(self, *names: str):
         """Stills from every camera of every enabled camera integration, or from the cameras
