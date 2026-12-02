@@ -655,6 +655,11 @@ class RequestProcessor:
         # request's KV-cache restore point stays inside this one's prefix.
         byte_prefix_tail = BYTE_PREFIX_TAIL and ai.prefers_byte_prefix_tail()
         self.dialog_manager.byte_prefix_tail = byte_prefix_tail
+        # A partial transcript's turn is rewritten by the next partial: a cache entry ending on
+        # it is one nothing reads, and after a change in the history every partial of the
+        # utterance wrote the whole window anew (35 writes of 19K tokens for one sentence, prod
+        # 2026-11-27 18:20). The breakpoint goes on the reply before the turn instead.
+        self.dialog_manager.volatile_tail = 1 if profile_for(self.ctx.source).speculative_turns else 0
         use_prompt_hack = not ai.handles_thinking_internally() and not byte_prefix_tail
         if byte_prefix_tail:
             trace(f"{ai.name()} gets a byte-prefix tail — no <thinking> tag instruction, no trailing directives")

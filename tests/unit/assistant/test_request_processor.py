@@ -1623,6 +1623,18 @@ class TestPrepareContext:
         prompt_manager.get_messages.assert_called_once_with(extended_thinking=not picked_thinks_internally,
                                                             time_note=None, window="voice")
 
+    @pytest.mark.parametrize("source,volatile", [("VoiceToVoice", 1), ("App", 0), ("Telegram", 0)])
+    def test_only_a_spoken_turn_is_kept_out_of_the_prefix_cache(self, full_handler, source, volatile):
+        """The app sends a request per partial transcript, so a spoken request's turn is one
+        no later request repeats; a typed turn is the next request's history as it stands."""
+        full_handler.request_context.source = source
+        prompt_manager = Mock()
+        prompt_manager.get_messages.return_value = []
+
+        full_handler._prepare_llm_context(prompt_manager)
+
+        assert full_handler.dialog_manager.volatile_tail == volatile
+
     def test_byte_prefix_tail_sends_the_turn_as_the_history_will_render_it(self, full_handler):
         """An LLM whose cache restores only at the previous request's end (Ollama's MLX
         runner) gets no <thinking> instruction, a query header dated like the history row

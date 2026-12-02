@@ -81,6 +81,7 @@ class FakeAI:
         # Capture a shallow copy so later mutations don't affect expectations
         self.observed_messages = [msg.copy() for msg in messages]
         self.observed_follow_up = follow_up
+        self.observed_volatile_tail = volatile_tail
         self.last_response_was_cached = self.cached_flag
         for chunk in self._chunks:
             yield chunk
@@ -221,6 +222,19 @@ def test_stream_llm_response_tells_the_llm_it_is_a_follow_up_round(monkeypatch):
     dm.follow_up = False
     list(dm.stream_llm_response())
     assert dm.ai.observed_follow_up is False
+
+
+@pytest.mark.unit
+def test_stream_llm_response_tells_the_llm_how_much_of_the_tail_nobody_sends_again(monkeypatch):
+    """A spoken request's turn is a partial transcript the next one supersedes: the LLM
+    hears it with the stream and keeps its cache breakpoint off that turn. A request
+    whose turn the history repeats says nothing of the kind."""
+    dm, _ = make_dialog_manager(monkeypatch, ["ok"])
+    list(dm.stream_llm_response())
+    assert dm.ai.observed_volatile_tail == 0
+    dm.volatile_tail = 1
+    list(dm.stream_llm_response())
+    assert dm.ai.observed_volatile_tail == 1
 
 
 @pytest.mark.unit

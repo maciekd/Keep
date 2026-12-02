@@ -271,9 +271,9 @@ class ClaudeLLM(AbstractLLM):
         """Which message carries the history cache breakpoint: the last one when the trailing
         turn is byte-stable (the next round's prefix then ends exactly there), else the one
         before it — a trailing turn that will be re-rendered would only ever be written.
-        `volatile_tail` trailing messages the caller folded on for this call alone (the
-        autonomous check's instruction, which no later request sends) move it further back
-        the same way. Anthropic has a cache entry only where a request put a breakpoint, so a
+        `volatile_tail` trailing messages no later request sends as they are (the autonomous
+        check's instruction, a spoken request's turn — one of the partial transcripts the next
+        one supersedes) move it further back the same way. Anthropic has a cache entry only where a request put a breakpoint, so a
         breakpoint on bytes no later request repeats leaves the next one nothing to read: it
         rewrites the whole window (12–22K tokens on prod, 2026-10-10..12, after every periodic
         check). A follow-up round ignores the volatile tail: its tail is a command result the

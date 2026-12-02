@@ -72,6 +72,11 @@ class ChannelProfile:
     # What the channel asks of every reply beyond the prompt's dialog style, folded onto the
     # request with the other trailing directives (DialogManager): iMessage's plain short texts.
     style_directive: str = ""
+    # The channel's client sends a request per partial transcript ("Turn", "Turn off", "Turn off
+    # the music"), each superseding the one before: the trailing turn of such a request is bytes
+    # no later request repeats, so a prefix cache must not end on it (DialogManager.volatile_tail).
+    # The server cannot tell the last of them from the rest, so the whole channel is treated so.
+    speculative_turns: bool = False
 
 
 VOICE_TO_VOICE = ChannelProfile(
@@ -79,7 +84,7 @@ VOICE_TO_VOICE = ChannelProfile(
     command_notifications=False, notification_ephemeral=False, notify_observers_of_commands=False,
     photo_target=PHOTO_TARGET_SCREEN, screenshot_allowed=False,
     streams_tokens=False, preload_toolkits=("home", "music", "cars", "weather", "timers"), fixed_toolkits=("voice",),
-    window=WINDOW_VOICE,
+    window=WINDOW_VOICE, speculative_turns=True,
 )
 
 TEXT_CHAT = ChannelProfile(
