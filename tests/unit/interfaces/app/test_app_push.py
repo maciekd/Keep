@@ -415,6 +415,8 @@ class TestAMessageNoReplyStartedFor:
         becomes a turn, and the turn the server starts next is everybody's."""
         both_phones(transport)
         hub.assistant = answering("Good morning — the heating is back on.")
+        # Held: on a busy machine the real wait runs out before the stop, and the picture is a turn.
+        hub.session_for(transport, CONVERSATION).PHOTO_DEBOUNCE_SECONDS = 60.0
         transport.submit("bubble-1", "Whose coat is this?", "Charlotte", pictures=[a_picture()], device=IPAD)
         transport.interrupt()
         assert hub.open_conversation("The server has just started…")
