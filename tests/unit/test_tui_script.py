@@ -104,11 +104,14 @@ class TestTarget:
         (["[::1]:5152"], "::1", 5152),
         (["::1"], "::1", None),
         (["::1", "5152"], "::1", 5152),
+        (["[::1]"], "::1", None),
+        ([""], "localhost", None),
     ])
     def test_host_and_port_are_read_from_the_arguments(self, lifted, args, host, port):
         assert lifted["parse_target"](args) == (host, port or lifted["DEFAULT_PORT"])
 
-    @pytest.mark.parametrize("args", [["server.local", "abc"], ["server.local:0"], ["server.local", "70000"]])
+    @pytest.mark.parametrize("args", [["server.local", "abc"], ["server.local:0"], ["server.local", "70000"],
+                                      ["server.local:"], ["[::1]:0"], ["server.local", "-1"]])
     def test_a_port_that_is_no_port_stops_the_client(self, lifted, args):
         with pytest.raises(SystemExit):
             lifted["parse_target"](args)
