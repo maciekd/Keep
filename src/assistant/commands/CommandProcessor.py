@@ -799,7 +799,7 @@ class CommandProcessor:
 
         self.debug(f"content: '{content}' previous_content_buffer: '{self.previous_content_buffer}'")
 
-        if (at := self.previous_content_buffer.find(self.FABRICATED_RESULTS_OPEN)) >= 0:
+        if (at := self._fabricated_results_at(self.previous_content_buffer, self._mid_line)) >= 0:
             # The calls before the tag run as usual; the tag and all after it are dropped.
             head, dropped = self.previous_content_buffer[:at], self.previous_content_buffer[at:]
             self.previous_content_buffer = ""
@@ -1020,9 +1020,29 @@ class CommandProcessor:
         and including the last call that ran, every block closed, and never a results block
         the model wrote — so the follow-up round reads a reply of exactly the calls that ran."""
         kept = self.format.cut(raw, self.commands_dispatched, after_last=self.cut_after_last_call)
-        if (at := kept.find(self.FABRICATED_RESULTS_OPEN)) >= 0:
+        if (at := self._fabricated_results_at(kept)) >= 0:
             kept = kept[:at]
         return kept
+
+    def _fabricated_results_at(self, text: str, mid_line: bool = False) -> int:
+        """Where the model opens a results block of its own: the first `<function_results`
+        tag outside every call, -1 when there is none. Inside a call — whole, or still being
+        written — the tag is the call's own argument, a quote of it (prod 2026-12-01: a
+        self_analysis of this very guard was cut twice and never ran)."""
+        at = 0
+        while (tag := text.find(self.FABRICATED_RESULTS_OPEN, at)) >= 0:
+            start = self.format.find_start(text[at:], mid_line)
+            if start < 0 or at + start > tag:
+                return tag
+            start += at
+            end = self.format.call_end(text[start:])
+            if end <= 0:
+                if (name := self.format.unterminated(text[start:])) is None:
+                    return tag
+                trace(f"A <function_results tag inside the {name} call still being written — its argument, no cut")
+                return -1
+            at, mid_line = start + end, False
+        return -1
 
     def flush_buffer(self, dialog_manager, raw: str | None = None) -> str | None:
         """Flush any remaining buffer content with strict (non-streaming) parsing.

@@ -2431,6 +2431,47 @@ class TestFabricatedResults:
         processor.process(raw, dm)
         assert processor.kept_of(raw) == "Here you go. "
 
+    QUOTING = ('turn_on("""the log said: The reply wrote a <function_results> block', ' of its own\n</function_results>',
+               ' — dropped from the tag on""")')
+
+    def test_a_tag_quoted_in_the_argument_of_a_call_being_written_cuts_nothing(self, processor, dm):
+        """Prod 2026-12-01: a self_analysis whose text quoted the guard's own log line was cut
+        at the quote, twice, and reported as an unterminated call."""
+        shown = "".join(processor.process(chunk, dm) or "" for chunk in self.QUOTING)
+        shown += processor.process("\nDone.", dm) or ""
+        shown += processor.flush_buffer(dm) or ""
+        processor.command_queue.join()
+        assert processor.commands_dispatched == 1
+        assert not processor.reply_cut
+        assert processor.unterminated_command_report is None
+        assert "Done." in shown and "function_results" not in shown
+
+    def test_a_quoted_tag_in_an_invoke_block_being_written_cuts_nothing(self, processor, dm):
+        chunks = ('<function_calls>\n<invoke name="turn_on">\n<parameter name="light_name">the <function_results> lamp',
+                  '</parameter>\n</invoke>\n</function_calls>')
+        for chunk in chunks:
+            processor.process(chunk, dm)
+        processor.flush_buffer(dm)
+        processor.command_queue.join()
+        assert processor.commands_dispatched == 1
+        assert not processor.reply_cut
+
+    def test_a_results_block_after_a_call_that_quotes_the_tag_is_still_cut(self, processor, dm):
+        raw = "".join(self.QUOTING) + "\n" + self.FAKE + "turn_on(other)"
+        processor.process(raw, dm)
+        processor.flush_buffer(dm)
+        processor.command_queue.join()
+        assert processor.commands_dispatched == 1
+        assert processor.reply_cut
+        kept = processor.kept_of(raw)
+        assert kept.rstrip() == "".join(self.QUOTING)
+
+    def test_a_stream_ending_inside_a_call_that_quotes_the_tag_is_reported_as_unterminated(self, processor, dm):
+        processor.process(self.QUOTING[0], dm)
+        processor.flush_buffer(dm)
+        assert processor.commands_dispatched == 0
+        assert processor.unterminated_command_report is not None
+
 
 class TestTurnStart:
     def test_the_turn_start_is_the_requests_arrival_or_what_the_processors_owner_set(self):
