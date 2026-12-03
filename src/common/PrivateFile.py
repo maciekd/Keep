@@ -28,7 +28,10 @@ def write(path: Path, text: str) -> None:
 
 
 def copy(source: Path, target: Path) -> None:
-    """A copy of *source* only the owner reads, whatever the source's mode is."""
-    shutil.copy2(source, target)
-    os.chmod(target, OWNER_ONLY)
+    """A copy of *source* only the owner reads, whatever the source's mode is — from its first
+    byte: the file is made owner-only, not narrowed after the content is in it."""
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, OWNER_ONLY)
+    with os.fdopen(fd, "wb") as out, open(source, "rb") as src:
+        os.fchmod(out.fileno(), OWNER_ONLY)   # a target that was there keeps its mode through the open
+        shutil.copyfileobj(src, out)
     trace(f"PrivateFile: copied {Path(source).name} to {Path(target).name}, owner-only")

@@ -3,7 +3,7 @@ import threading
 import pytest
 import yaml
 
-from common import ConfigSchema, ConfigStore
+from common import ConfigBackups, ConfigSchema, ConfigStore
 from common.ConfigManager import ConfigManager
 from common.ConfigStore import ConfigStoreError
 
@@ -95,7 +95,7 @@ def files(tmp_path, monkeypatch):
     config = tmp_path / "config.yaml"
     config.write_text(CONFIG)
     monkeypatch.setenv("FLOXY_CONFIG", str(config))
-    monkeypatch.setattr(ConfigStore, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setenv(ConfigBackups.FOLDER_ENV, str(tmp_path / "backups"))
     ConfigManager.reset_instance()
     yield config
     ConfigManager.reset_instance()
@@ -244,15 +244,15 @@ class TestSetValue:
         assert _load(files)["pager"]["imap_host"] == "imap.example.org"
 
     def test_backs_up_before_writing_and_keeps_only_the_newest(self, files, monkeypatch):
-        monkeypatch.setattr(ConfigStore, "BACKUPS_KEPT", 2)
+        monkeypatch.setattr(ConfigBackups, "KEPT", 2)
         stamps = iter(["20260908-100000", "20260908-100001", "20260908-100002"])
-        monkeypatch.setattr(ConfigStore, "_stamp", lambda: next(stamps))
+        monkeypatch.setattr(ConfigBackups, "_stamp", lambda: next(stamps))
         ConfigStore.set_value("owner_name", "A")
         ConfigStore.set_value("owner_name", "B")
         ConfigStore.set_value("owner_name", "C")
-        backups = sorted(p.name for p in ConfigStore.BACKUP_DIR.glob("config-*.yaml"))
+        backups = sorted(p.name for p in ConfigBackups.folder().glob("config-*.yaml"))
         assert backups == ["config-20260908-100001.yaml", "config-20260908-100002.yaml"]
-        assert "owner_name: B" in (ConfigStore.BACKUP_DIR / "config-20260908-100002.yaml").read_text()
+        assert "owner_name: B" in (ConfigBackups.folder() / "config-20260908-100002.yaml").read_text()
         assert not files.with_suffix(".yaml.tmp").exists()
 
     def test_backups_within_one_second_do_not_overwrite_each_other(self, files):
@@ -260,16 +260,16 @@ class TestSetValue:
         # one must survive the rest.
         ConfigStore.set_value("owner_name", "A")
         ConfigStore.set_value("owner_name", "B")
-        backups = sorted(ConfigStore.BACKUP_DIR.glob("config-*.yaml"))
+        backups = sorted(ConfigBackups.folder().glob("config-*.yaml"))
         assert len(backups) == 2
         assert "owner_name: Marcus" in backups[0].read_text()
         assert "owner_name: A" in backups[1].read_text()
 
     def test_stamp_has_microseconds_and_sorts_chronologically(self, monkeypatch):
-        monkeypatch.setattr(ConfigStore.time, "time_ns", lambda: 1788000000_000123_000)
-        assert ConfigStore._stamp() == "20260829-104000-000123"
-        monkeypatch.setattr(ConfigStore.time, "time_ns", lambda: 1788000000_999999_000)
-        assert ConfigStore._stamp() == "20260829-104000-999999"
+        monkeypatch.setattr(ConfigBackups.time, "time_ns", lambda: 1788000000_000123_000)
+        assert ConfigBackups._stamp() == "20260829-104000-000123"
+        monkeypatch.setattr(ConfigBackups.time, "time_ns", lambda: 1788000000_999999_000)
+        assert ConfigBackups._stamp() == "20260829-104000-999999"
 
     def test_logs_the_key_but_never_the_value(self, files, capsys):
         ConfigStore.set_value("pager.password", "hunter2-app-pw")

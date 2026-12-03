@@ -16,10 +16,9 @@ from typing import Any, Optional
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from common import ConfigSchema, PrivateFile
+from common import ConfigBackups, ConfigSchema, PrivateFile
 from common.ConfigManager import ENABLED_INTEGRATIONS_KEY, ConfigManager, integration_key
 from common.ConfigMigrations import looks_like_placeholder  # noqa: F401 — the store's callers import it from here
-from common.Paths import CACHE_DIR
 from common.logging import info, trace
 
 # Keys the assistant may not touch: changing vault.key locks the existing vault out, and
@@ -62,8 +61,6 @@ OWNER_TYPED = {
                           "guest without commands, answered only a few times an hour.",
 }
 OWNER_TYPED_PREFIXES = tuple(OWNER_TYPED)
-BACKUP_DIR = CACHE_DIR / "config-backups"
-BACKUPS_KEPT = 10
 
 # One writer at a time: every write is read-modify-replace through the same .tmp file,
 # so two at once lose one change and race on the rename (2026-09-08 log).
@@ -189,23 +186,6 @@ def _yaml() -> YAML:
     return y
 
 
-def _stamp() -> str:
-    # Microseconds: a config lane batch writes several keys within one second, and the
-    # backup taken before the first write must survive the ones after it.
-    now_ns = time.time_ns()
-    return time.strftime("%Y%m%d-%H%M%S", time.gmtime(now_ns // 1_000_000_000)) + f"-{now_ns // 1000 % 1_000_000:06d}"
-
-
-def _backup(path: Path) -> None:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    target = BACKUP_DIR / f"config-{_stamp()}.yaml"
-    PrivateFile.copy(path, target)
-    old = sorted(BACKUP_DIR.glob("config-*.yaml"))[:-BACKUPS_KEPT]
-    for stale in old:
-        stale.unlink()
-    trace(f"Config: backed up to {target.name}" + (f", dropped {len(old)} old backup(s)" if old else ""))
-
-
 def _reload() -> None:
     from common import ConfigManager as module
     module.config.reload()
@@ -277,7 +257,7 @@ def _rewrite_locked(mutate, cut=None) -> None:
         else:
             trace("Config: the cut text reads differently from the changed config, writing the dump")
     if path.exists():
-        _backup(path)
+        ConfigBackups.take(path)
     PrivateFile.write(path, text)
     _reload()
 

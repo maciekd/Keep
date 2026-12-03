@@ -8,7 +8,7 @@ import os
 import pytest
 import yaml
 
-from common import ConfigMigrations
+from common import ConfigBackups, ConfigMigrations
 from common.ConfigManager import ConfigManager
 
 OLD = """\
@@ -40,7 +40,7 @@ vault:
 
 @pytest.fixture
 def config_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(ConfigMigrations, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setenv(ConfigBackups.FOLDER_ENV, str(tmp_path / "backups"))
     ConfigMigrations.take_note()
     path = tmp_path / "config.yaml"
     path.write_text(OLD)
@@ -366,6 +366,10 @@ def test_the_launchers_import_chain_survives_a_config_that_needs_migrating(tmp_p
     cfg.write_text("enabled_integrations: [Gmail]\nemail:\n  address: m@mlab.test\n  password: pw\n")
     code = "from common import ConfigMigrations, Migrations, Version; from common.ConfigManager import config; print(sorted(config.get('imap')['accounts'][0]))"
     result = subprocess.run([sys.executable, "-c", code], cwd=AISERVER_DIR, capture_output=True, text=True, timeout=60,
-                            env={**__import__('os').environ, "FLOXY_CONFIG": str(cfg), "PYTHONPATH": str(SRC_DIR)})
+                            env={**os.environ, "FLOXY_CONFIG": str(cfg), "PYTHONPATH": str(SRC_DIR),
+                                 ConfigBackups.FOLDER_ENV: str(tmp_path / "backups")})
     assert result.returncode == 0, result.stderr[-2000:]
     assert "['address', 'name', 'password', 'preset']" in result.stdout
+    # No monkeypatch reaches that interpreter: until 2026-12-03 its copy of the fixture went into
+    # the install's cache/config-backups, one more with every run of the suite.
+    assert len(list((tmp_path / "backups").iterdir())) == 1

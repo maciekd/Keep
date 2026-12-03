@@ -23,8 +23,7 @@ from typing import Any, Optional
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from common import PrivateFile
-from common.Paths import CACHE_DIR
+from common import ConfigBackups, PrivateFile
 from common.logging import info, trace, error
 
 ENABLED_KEY = "enabled_integrations"
@@ -36,7 +35,6 @@ CALENDAR_SECTION = "calendar"
 OUTPOSTS_SECTION = "local_outposts"
 DISCOVERY_SECTION = "voice_discovery"
 VOICE_ID_SECTION = "voice_id"
-BACKUP_DIR = CACHE_DIR / "config-backups"
 
 # The note for the household, set by the last run that changed something and taken once.
 pending_note: Optional[str] = None
@@ -225,13 +223,6 @@ def migrate(data: CommentedMap, date_text: str) -> list[str]:
     return done
 
 
-def _backup(path: Path) -> None:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    target = BACKUP_DIR / f"config-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-before-migration.yaml"
-    PrivateFile.copy(path, target)
-    trace(f"Config migration: backed up to {target}")
-
-
 def run(path: str) -> list[str]:
     """Migrate config.yaml at *path* when it still has the old sections; the file is rewritten
     only when something moved. Returns the change lines (empty when there was nothing to do)."""
@@ -252,7 +243,7 @@ def run(path: str) -> list[str]:
     if not done:
         trace("Config migration: the old sections held nothing to move")
         return []
-    _backup(file)
+    ConfigBackups.take(file, ConfigBackups.MIGRATION_LABEL)
     dumped = io.StringIO()
     yaml.dump(data, dumped)
     PrivateFile.write(file, dumped.getvalue())
