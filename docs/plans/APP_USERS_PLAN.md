@@ -80,8 +80,10 @@ somebody beside them: a household of one keeps `owner` alone, and its prompt doe
 came from is that turn's reply (`serves`), as for iMessage.
 
 - A user is registered when it is created and released when it is dropped.
-- The name is claimed, not taken (`Destinations.claim`): where iMessage already answers to
-  "Charlotte", the app's is `Charlotte-app`, and the other way round when the app was first.
+- The bare name is the app's: the iMessage chat registers a person as `Charlotte-imessage`,
+  always, so "Charlotte" means the same list whichever interface started first. The name is
+  still claimed, not taken (`Destinations.claim`): where something else answers to it (a
+  Telegram group of that title), the app's is `Charlotte-app`.
 - `owner` stays what it is: the owner's lists, announced by the chat that alerts.
 
 ## The wire

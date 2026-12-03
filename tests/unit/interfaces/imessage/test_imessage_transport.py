@@ -747,7 +747,7 @@ class TestReplies:
         with patch.object(module, "system_note") as told:
             chat.transport.begin_draft(DIRECT).finalize("<b> </b>")
             chat.host.chat_answer = SendResult(error="timeout sending iMessage")
-            assert Destinations.send("Charlotte", "Dinner is ready").startswith("post_message failed")
+            assert Destinations.send("Charlotte-imessage", "Dinner is ready").startswith("post_message failed")
         told.assert_not_called()
 
     def test_the_typing_seam_goes_on_once_and_off_when_the_draft_ends(self, chat):
@@ -1247,12 +1247,12 @@ class TestDestinations:
             chat.transport.stop()
 
     def test_every_person_and_served_group_is_a_destination_while_it_runs(self, started):
-        assert {"Marcus", "Charlotte", "Alice", "Bob's Keep", "Family"} <= set(Destinations.names())
+        assert {"Marcus-imessage", "Charlotte-imessage", "Alice-imessage", "Bob's Keep-imessage", "Family"} <= set(Destinations.names())
         started.transport.stop()
-        assert not {"Marcus", "Charlotte", "Alice", "Bob's Keep", "Family"} & set(Destinations.names())
+        assert not {"Marcus-imessage", "Charlotte-imessage", "Alice-imessage", "Bob's Keep-imessage", "Family"} & set(Destinations.names())
 
     def test_a_post_to_a_person_goes_to_their_handle_as_plain_text(self, started):
-        assert Destinations.send("Charlotte", "<b>Dinner</b> is ready") == ""
+        assert Destinations.send("Charlotte-imessage", "<b>Dinner</b> is ready") == ""
         assert started.host.sent(CHARLOTTE) == ["Dinner is ready"]
         assert (CHARLOTTE, "assistant", "Dinner is ready") in started.hub.recorded
 
@@ -1331,7 +1331,7 @@ class TestDestinations:
         with configured(imessage_chat__guests=[f"Charlotte {CHARLOTTE}", f"Charlotte {ALICE}"]):
             chat = Chat(tmp_path)
             chat.transport._register_destinations()
-            assert Destinations.send(ALICE, "to the email") == "" and Destinations.send("Charlotte", "by name") == ""
+            assert Destinations.send(ALICE, "to the email") == "" and Destinations.send("Charlotte-imessage", "by name") == ""
             assert (chat.host.sent(ALICE), chat.host.sent(CHARLOTTE)) == (["to the email"], ["by name"])
             described = Destinations.describe()
             assert described.count("Charlotte") == 1 and ALICE not in described, "a handle is no name to show"
@@ -1344,14 +1344,14 @@ class TestDestinations:
         from_marcus = RequestContext(source=source, conversation=DIRECT)
         from_family = RequestContext(source=source, conversation=FAMILY)
         elsewhere = RequestContext(source="telegram", conversation=DIRECT)
-        marcus, family = Destinations.find("Marcus"), Destinations.find("Family")
+        marcus, family = Destinations.find("Marcus-imessage"), Destinations.find("Family")
         assert marcus.is_asking(from_marcus) and family.is_asking(from_family)
         assert not marcus.is_asking(from_family) and not family.is_asking(from_marcus)
         assert not marcus.is_asking(elsewhere)
 
     def test_a_failed_send_comes_back_as_the_error_never_as_delivered(self, started):
         started.host.chat_answer = SendResult(error="timeout sending iMessage")
-        answer = Destinations.send("Charlotte", "Dinner is ready")
+        answer = Destinations.send("Charlotte-imessage", "Dinner is ready")
         assert answer.startswith("post_message failed") and "timeout sending iMessage" in answer
         assert not any(direction == "assistant" for _, direction, _ in started.hub.recorded)
 
@@ -1359,14 +1359,36 @@ class TestDestinations:
         with configured(imessage_chat__daily_limit=1):
             chat = Chat(tmp_path)
             chat.transport._register_destinations()
-            assert Destinations.send("Charlotte", "one") == ""
-            answer = Destinations.send("Charlotte", "two")
+            assert Destinations.send("Charlotte-imessage", "one") == ""
+            answer = Destinations.send("Charlotte-imessage", "two")
         assert answer.startswith("post_message failed") and "limit" in answer and "Charlotte" in answer
         assert chat.host.sent(CHARLOTTE) == ["one"]
 
     def test_the_list_the_assistant_reads_says_what_kind_of_chat_each_is(self, started):
         described = Destinations.describe()
-        assert "Charlotte (iMessage)" in described and '"Family" (iMessage group)' in described
+        assert "Charlotte-imessage (iMessage)" in described and '"Family" (iMessage group)' in described
+
+    @pytest.mark.parametrize("app_first", [True, False], ids=["the app started first", "the chat started first"])
+    def test_a_persons_bare_name_is_the_apps_whichever_started_first(self, chat, app_first):
+        """The app's list of a user goes by the bare name: what "Charlotte" means must not
+        depend on the order two interfaces came up in."""
+        in_app = []
+        app = Destinations.Destination("Charlotte", Destinations.KIND_CHAT, lambda text: in_app.append(text) or True)
+        if app_first:
+            assert Destinations.claim(app) is not None
+        chat.transport._register_destinations()
+        if not app_first:
+            assert Destinations.claim(app) is not None, "the chat took the bare name"
+        assert Destinations.send("Charlotte", "in the app") == "" and in_app == ["in the app"]
+        assert chat.host.sent(CHARLOTTE) == []
+        assert Destinations.send("Charlotte-imessage", "a bubble") == "" and chat.host.sent(CHARLOTTE) == ["a bubble"]
+
+    def test_a_person_without_a_name_goes_by_the_handle(self, tmp_path):
+        with configured(imessage_chat__guests=[ALICE]):
+            chat = Chat(tmp_path)
+            chat.transport._register_destinations()
+            assert ALICE in Destinations.names()
+            assert Destinations.send(ALICE, "hello") == "" and chat.host.sent(ALICE) == ["hello"]
 
     def test_a_name_somebody_else_registered_is_left_to_them(self, chat):
         theirs = Mock(return_value=True)
@@ -1414,7 +1436,7 @@ class TestDestinations:
             chat.transport._register_destinations()
             keys["imessage_chat.guests"] = [f"Alice {ALICE}"]
             chat.arrive()
-            assert "Charlotte" not in Destinations.names() and "Alice" in Destinations.names()
+            assert "Charlotte-imessage" not in Destinations.names() and "Alice-imessage" in Destinations.names()
 
     def test_a_list_change_somebody_else_read_first_still_changes_the_destinations(self, tmp_path):
         """The console's dashboard and every prompt build read the lists too, and the list tells
@@ -1425,7 +1447,7 @@ class TestDestinations:
             keys["imessage_chat.guests"] = [*keys["imessage_chat.guests"], f"Dave {STRANGER}"]
             assert chat.transport.config_keys == []
             chat.arrive()
-            assert Destinations.send("Dave", "welcome") == "" and chat.host.sent(STRANGER) == ["welcome"]
+            assert Destinations.send("Dave-imessage", "welcome") == "" and chat.host.sent(STRANGER) == ["welcome"]
 
     def test_groups_that_cannot_be_read_keep_the_ones_known_so_far(self, started):
         started.host.error = "OperationalError: database is locked"

@@ -97,6 +97,7 @@ GROUPS_RETRY_SECONDS = 60
 OWN = "me"                      # the assistant's own messages, as GroupWake's sender
 IMESSAGE_SERVICE = "iMessage"
 UNNAMED_GROUP = "group chat"
+PERSON_SUFFIX = "-imessage"     # a person's destination: the bare name is the Keep app's
 TAPBACK_ADDED, TAPBACK_REMOVED = range(2000, 3000), range(3000, 4000)
 TAPBACKS = {2000: "❤️", 2001: "👍", 2002: "👎", 2003: "😂", 2004: "‼️", 2005: "❓"}
 OBJECT_REPLACEMENT = "\ufffc"   # stands in a message's text where a file is attached: not a word
@@ -1286,9 +1287,11 @@ class IMessageTransport(Integration, ChatTransport):
         """What the destinations should be now, one (names to try in order, kind, target,
         aliases, label, listed) each.
 
-        A person on the lists by name, the handle as alias. A name with several handles is
-        one person's (the config says so): a post by name goes to the first, and every other
-        handle is found by itself and goes to itself — never to the first.
+        A person on the lists as `<name>-imessage`, the handle as alias — never under the bare
+        name, which is the Keep app's for that person whichever of the two started first. A
+        person without a name goes by the handle. A name with several handles is one person's
+        (the config says so): a post by name goes to the first, and every other handle is
+        found by itself and goes to itself — never to the first.
 
         A group chat an owner has written in by its name, else by its listed members, the
         guid as alias. A name two such groups would go by is neither's, and one that reads as
@@ -1298,8 +1301,8 @@ class IMessageTransport(Integration, ChatTransport):
         for person in self._allowlist.people():
             named.setdefault(Destinations.name_key(person.name or person.handle), []).append(person)
         for first, *others in named.values():
-            name = first.name or first.handle
-            wanted.append(((name, f"{name} (iMessage)", f"{name} (iMessage {self._tail(first.handle)})"),
+            name = first.name + PERSON_SUFFIX if first.name else first.handle
+            wanted.append(((name, f"{name}-{self._tail(first.handle)}"),
                            Destinations.KIND_CHAT, first.handle, (first.handle,), "iMessage", True))
             wanted.extend(((other.handle,), Destinations.KIND_CHAT, other.handle, (), "iMessage", False) for other in others)
         vouched = self._kept.vouched()

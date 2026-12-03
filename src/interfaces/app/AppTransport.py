@@ -321,8 +321,9 @@ class AppTransport(ChatTransport):
     def _sync_destinations(self) -> None:
         """A `post_message` destination per user under their name, the owner included once
         there is somebody beside them — a household of one keeps `owner` alone. A name
-        is claimed, never taken: one that somebody else answers to (a person of the iMessage
-        chat) becomes `<name>-app`."""
+        is claimed, never taken: one that somebody else answers to (a Telegram group of that
+        title) becomes `<name>-app`. A person of the iMessage chat is `<name>-imessage`, so
+        the bare name is free for the app."""
         with self._lists:
             if not self._serving:
                 return

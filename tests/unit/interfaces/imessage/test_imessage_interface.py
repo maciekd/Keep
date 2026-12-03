@@ -87,7 +87,7 @@ class TestStart:
         assert hub.assistant is assistant and transport in hub.transports and notifier() is hub
         assert transport._thread is not None, "the poll was not started"
         assert IntegrationMonitor.get_instance().find("iMessage Chat") is transport
-        assert "Charlotte" in Destinations.names()
+        assert "Charlotte-imessage" in Destinations.names()
 
     def test_with_nobody_to_serve_it_is_listed_as_not_configured_and_does_not_poll(self, started):
         interface, keys, _ = started
@@ -118,14 +118,14 @@ class TestStart:
         assert rebuilt is not first
         assert [t for t in ChatHub.get_instance().transports if isinstance(t, IMessageTransport)] == [rebuilt]
         assert not first._thread.is_alive() and rebuilt._thread.is_alive()
-        assert any(Destinations.find("Charlotte") is claimed for claimed in rebuilt._registered)
+        assert any(Destinations.find("Charlotte-imessage") is claimed for claimed in rebuilt._registered)
 
     def test_stop_takes_it_off_the_hub_and_drops_its_destinations(self, started):
         interface, _, _ = started
         interface.start(MagicMock(), app=None)
         interface.stop()
         assert interface.transport not in ChatHub.get_instance().transports
-        assert "Charlotte" not in Destinations.names()
+        assert "Charlotte-imessage" not in Destinations.names()
 
 
 @pytest.mark.unit
