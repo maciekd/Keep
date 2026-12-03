@@ -1,5 +1,5 @@
 """The car commands: resolved through the fleet to whichever brand owns the car, silent on
-success for the switches, the provider's line for navigation, the hint without a provider."""
+success, the brand's error or the hint without a provider as the reply."""
 from unittest.mock import ANY, Mock, patch
 
 import pytest
@@ -92,12 +92,15 @@ class TestSwitches:
 @pytest.mark.unit
 class TestNavigate:
     def test_the_vehicle_leads_and_the_address_keeps_its_commas(self, commands_instance, fleet, tesla):
-        tesla.navigate_to.return_value = "Navigation to Storgatan 1, Stockholm sent to Family Model Y."
         _run(commands_instance, "car_navigate", ["family", "Storgatan 1", "Stockholm"])
         spec, destination = tesla.navigate_to.call_args[0]
         assert (spec.id, destination) == ("family", "Storgatan 1, Stockholm")
-        commands_instance.command_processor.set_command_reply.assert_called_once_with(
-            "Navigation to Storgatan 1, Stockholm sent to Family Model Y.", contains_error=False, parts=ANY)
+
+    def test_a_sent_destination_says_nothing_so_no_round_follows(self, commands_instance, fleet, tesla):
+        tesla.navigate_to.return_value = "Navigation to Storgatan 1, Stockholm sent to Family Model Y."
+        _run(commands_instance, "car_navigate", ["family", "Storgatan 1", "Stockholm"])
+        commands_instance.command_processor.set_command_reply.assert_not_called()
+        commands_instance.command_processor.background_command_done.assert_called_once()
 
     def test_a_lone_argument_is_a_destination_for_the_default_car(self, commands_instance, fleet, tesla):
         _run(commands_instance, "car_navigate", ["IKEA Kungens Kurva"])

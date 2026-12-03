@@ -927,10 +927,11 @@ class Commands:
         return vehicle_id.strip() or "the car"
 
     @staticmethod
-    def _run_car_action(vehicle_id: str, verb: str, *args, silent: bool = False) -> str:
-        """Resolve the car and run one provider action on it. The text for the LLM: the
-        provider's line (nothing when `silent` — the LLM's own reply stands), or why it
-        failed: no provider ready, an id that names no car, a brand that refuses."""
+    def _run_car_action(vehicle_id: str, verb: str, *args) -> str:
+        """Resolve the car and run one provider action on it. The text for the LLM: nothing
+        when it is done — the provider's line says only what the LLM asked for, so its own
+        reply stands and no round follows — or why it failed: no provider ready, an id that
+        names no car, a brand that refuses."""
         fleet = vehicles.fleet()
         if not fleet.providers:
             return vehicles.no_provider_hint()
@@ -939,13 +940,13 @@ class Commands:
             info(f"Cars: {verb} on {spec.label} through {provider.name}")
             result = getattr(provider, verb)(spec, *args)
             info(f"Cars: {provider.name} — {result}")
-            return "" if silent else result
+            return ""
         except vehicles.VehicleError as e:
             info(f"Cars: {verb} failed — {e}")
             return f"Car command failed: {e}"
 
     def _car_command(self, vehicle_id: str, verb: str):
-        self.background_command(lambda p: self._run_car_action(p, verb, silent=True), vehicle_id)
+        self.background_command(lambda p: self._run_car_action(p, verb), vehicle_id)
 
     def cmd_car_max_defrost(self, parameter_string: str):
         self._car_command(parameter_string, "max_defrost")
