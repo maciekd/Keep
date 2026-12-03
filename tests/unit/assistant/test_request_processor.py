@@ -171,6 +171,7 @@ class TestHandleBackgroundCommands:
         # test into the error-framing / cache-invalidation branches.
         dm.command_processor.command_reply_contains_error = False
         dm.command_processor.executed_commands = []
+        dm.command_processor.silent_commands = []
         dm.command_processor.unterminated_command_report = None
         dm.command_processor.take_unterminated_command_report.return_value = None
         dm.follow_up = False
@@ -2498,6 +2499,51 @@ class TestCommandResultPersistence:
              patch('assistant.RequestProcessor.DialogManager', return_value=dm2):
             TestHandleBackgroundCommands._exhaust_generator(handler._handle_background_commands(prompt_manager))
         assert prompt_manager.add_command_result.call_args.kwargs["parts"] == ["page", "board"]
+
+    def _run_with_silent(self, handler, command_reply, parts, contains_error=False):
+        dm1 = TestHandleBackgroundCommands._make_mock_dm(command_running=True, command_reply=command_reply)
+        dm1.command_processor.result_parts = parts
+        dm1.command_processor.command_reply_contains_error = contains_error
+        dm1.command_processor.executed_commands = ["send_email(m@mlab.test, Hi, …)", "remember(a)", "remember(b)",
+                                                   "delete_event(Dentist)"]
+        dm1.command_processor.silent_commands = ["send_email", "remember", "remember"]
+        handler.dialog_manager = dm1
+        dm2 = TestHandleBackgroundCommands._make_mock_dm()
+        prompt_manager = Mock()
+        with patch.object(handler, 'stream_response', return_value=iter([])), \
+             patch.object(handler, '_wait_for_initial_command'), \
+             patch.object(handler, '_wait_for_background_command'), \
+             patch.object(handler, '_wait_for_command_reply'), \
+             patch('assistant.RequestProcessor.DialogManager', return_value=dm2):
+            TestHandleBackgroundCommands._exhaust_generator(handler._handle_background_commands(prompt_manager))
+        return prompt_manager.add_command_result.call_args.args[0], handler.dialog_manager.reply_to_llm
+
+    def test_a_result_names_the_commands_that_ran_beside_it_without_output(self, handler):
+        """One reply sent a mail and deleted an event; the round's result held the deletion
+        alone, the model took the mail as unsent and sent it again (prod 2026-12-01). The
+        history row is the same text, so a later request reads it too."""
+        row, told = self._run_with_silent(handler, "Deleted 'Dentist'", ["Deleted 'Dentist'"])
+        assert row == told
+        assert told.startswith("result: \nDeleted 'Dentist'")
+        tail = told.split("Deleted 'Dentist'", 1)[1]
+        assert "send_email" in tail and "remember" in tail
+        assert tail.count("remember") == 1 and "2" in tail, "a command that ran twice is named once, with its count"
+        assert "delete_event" not in tail and "m@mlab.test" not in tail
+
+    def test_a_block_result_names_them_in_a_text_block_after_it(self, handler):
+        image = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "xx"}}
+        row, told = self._run_with_silent(handler, [{"type": "text", "text": "Front door:"}, image], ["Front door:"])
+        assert told[:2] == [{"type": "text", "text": "Front door:"}, image]
+        assert "send_email" in told[-1]["text"] and "send_email" in row
+
+    def test_a_round_without_results_names_no_silent_command(self, handler):
+        """The note a silent end circles back with is no result some command is missing from."""
+        row, told = self._run_with_silent(handler, "The commands ran.", [])
+        assert told == "result: \nThe commands ran." == row
+
+    def test_an_error_report_lists_what_ran_once(self, handler):
+        row, told = self._run_with_silent(handler, "Command x returned an error", ["page"], contains_error=True)
+        assert told.count("send_email") == 1
 
     def test_every_command_round_is_a_follow_up_to_the_llm(self, handler):
         """A round after a command ends in the result, which the next round of the request

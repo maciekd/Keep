@@ -899,6 +899,35 @@ class TestCommandWorkerBehavior:
         assert processor.command_reply_contains_error is False
         processor.kill()
 
+    def test_only_a_command_that_ran_inline_is_a_silent_one(self, processor, mock_dialog_manager):
+        """A command handed to the background has a result coming; the follow-up round names
+        the ones that ran inline, whose success hands the model nothing."""
+        def run(name, params):
+            if name == "load_calendar":
+                processor.commands.background_command(lambda _: "Dentist 14:00", None)
+            return ""
+
+        with patch.object(processor.commands, "run", side_effect=run), patch.object(processor, '_log_command_reply'):
+            processor.invoke_command("turn_on", ["kitchen"], mock_dialog_manager)
+            processor.invoke_command("load_calendar", [], mock_dialog_manager)
+            processor.invoke_command("turn_on", ["hall"], mock_dialog_manager)
+            processor.command_queue.join()
+            assert processor.commands.wait_for_background(timeout=FAILURE_BOUND)
+
+        assert len(processor.executed_commands) == 3
+        assert processor.silent_commands == ["turn_on", "turn_on"]
+        processor.kill()
+
+    def test_a_failed_inline_command_is_not_a_silent_one(self, processor, mock_dialog_manager):
+        processor.commands.run = Mock(return_value="Device not found")
+
+        with patch.object(processor, '_log_command_reply'):
+            processor.invoke_command("turn_on", ["kitchen"], mock_dialog_manager)
+            processor.command_queue.join()
+
+        assert processor.silent_commands == []
+        processor.kill()
+
     def test_error_result_sets_flag_and_is_not_recorded_as_executed(self, processor, mock_dialog_manager):
         processor.commands.run = Mock(return_value="Device not found")
 

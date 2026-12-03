@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from assistant.RequestProcessor import (_build_error_round_reply, _build_repeated_round_reply,
-                                        _command_result_for_history)
+                                        _command_result_for_history, _with_silent_commands)
 from assistant.commands.CommandProcessor import CommandProcessor
 from assistant.prompt.MessageHistory import MessageHistory
 from tests.unit.waiting import FAILURE_BOUND
@@ -83,6 +83,15 @@ class TestARoundsResultsShareTheHistoryCap:
         row = stored(_command_result_for_history(framed), processor.result_parts)
         assert row.count("P") == CAP
         assert row.endswith(framed[-60:]), "what the round was told after the result is not cut away with it"
+
+    def test_the_commands_named_under_a_cut_page_are_still_in_the_row(self, processor):
+        """What a later request reads of the round: the page is cut, the line saying which
+        commands ran without output is not."""
+        run_round(processor, PAGE)
+        framed = _with_silent_commands(processor.command_reply, ["send_email"])
+        row = stored(_command_result_for_history(f"result: \n{framed}"), processor.result_parts)
+        assert row.count("P") == CAP
+        assert "send_email" in row.rsplit("P", 1)[1]
 
     def test_the_next_reply_shares_the_cap_between_its_own_results_only(self, processor):
         """A consumed reply takes its results with it: the round after it would otherwise cap

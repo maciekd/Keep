@@ -2394,6 +2394,12 @@ class Commands:
         with self.bg_lock:
             return self._bg_outstanding
 
+    def background_submitted(self) -> int:
+        """How many commands have been handed to the background so far: a command whose run
+        leaves the count as it was ran inline and hands the model nothing on success."""
+        with self.bg_lock:
+            return self._bg_seq
+
     # Runs on: its own daemon thread, one per IO_LANE command.
     def _io_lane_run(self, task):
         with self._IO_SLOTS:

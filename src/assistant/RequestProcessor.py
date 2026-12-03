@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import uuid
+from collections import Counter
 from typing import TYPE_CHECKING, Callable, Generator, Iterator, Optional
 
 from colorama import Fore
@@ -90,6 +91,21 @@ def _build_error_round_reply(command_reply, executed_commands: list) -> str | li
         return [{"type": "text", "text": preamble}] + command_reply
     return (f"Command execution report — some commands from your reply failed:\n"
             f"{command_reply}\n{succeeded_line}\n\n{note_line}")
+
+
+def _with_silent_commands(command_reply: str | list, names: list[str]) -> str | list:
+    """A round's results with the commands that ran and handed nothing back named under
+    them. A result that held some of the reply's commands and not the others was read as
+    the others not having run: a mail was sent a second time (prod 2026-12-01)."""
+    if not names:
+        return command_reply
+    counts = Counter(names)
+    line = "Also executed successfully: " + ", ".join(
+        f"`{name}`" + (f" ×{count}" if count > 1 else "") for name, count in counts.items()) + "."
+    trace(f"The round's result names {len(names)} command(s) that ran without output: {', '.join(counts)}")
+    if isinstance(command_reply, list):
+        return command_reply + [{"type": "text", "text": line}]
+    return f"{command_reply}\n\n{line}"
 
 
 def _build_repeated_round_reply(command_reply: str) -> str:
@@ -1043,7 +1059,13 @@ class RequestProcessor:
             this_round = (tuple(executed), command_reply) if isinstance(command_reply, str) else None
             repeats = repeats + 1 if this_round is not None and this_round == previous_round else 0
             previous_round = this_round
-            if old_dialog_manager.command_processor.command_reply_contains_error:
+            failed = old_dialog_manager.command_processor.command_reply_contains_error
+            if result_parts and not failed:
+                # Only beside results: a round of silent commands alone has nothing to misread,
+                # and the error report lists what ran itself.
+                command_reply = _with_silent_commands(command_reply,
+                                                      old_dialog_manager.command_processor.silent_commands)
+            if failed:
                 info(f"Command reply contains error(s) — framing follow-up as an error report "
                      f"({len(executed)} command(s) already executed).")
                 self.dialog_manager.reply_to_llm = _build_error_round_reply(command_reply, executed)

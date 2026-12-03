@@ -154,6 +154,9 @@ class CommandProcessor:
         # the queue drains, so no lock is needed. A fresh CommandProcessor is built per
         # LLM round, which keeps both round-scoped.
         self.executed_commands: list[str] = []
+        # The names of the executed ones that ran inline: the round's result holds nothing
+        # of theirs, so a follow-up round names them under it.
+        self.silent_commands: list[str] = []
         # Set by flush_buffer on the request thread, kept apart from command_reply: a command
         # still running from the same reply replaces command_reply wholesale when it finishes.
         self.unterminated_command_report: str | None = None
@@ -273,6 +276,7 @@ class CommandProcessor:
                     self.commands._current_context = self._context_for(dialog_manager)
                     self.commands.turn_started = self._turn_started_for(dialog_manager)
                     self._announce_start(command_name, dialog_manager)
+                    handed_off = self.commands.background_submitted()
                     result = self._run_echoed(command_name, params, params_display, dialog_manager)
                     if result:
                         error_msg = f"Command {self._label(command_name, params_display)} returned an error: \"{result}\"."
@@ -280,6 +284,8 @@ class CommandProcessor:
                         self.append_command_reply(error_msg)
                     else:
                         self.executed_commands.append(f"{command_name}({params_display})")
+                        if self.commands.background_submitted() == handed_off:
+                            self.silent_commands.append(command_name)
 
                 if command_name:
                     observers().on_command_ran(command_name, params_display)
