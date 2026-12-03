@@ -585,6 +585,15 @@ def pytest_itemcollected(item):
         item.add_marker(pytest.mark.xfail(strict=False, reason=f"{WONTFIX_MARKER}: {reason}"))
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_report_teststatus(report):
+    """A `wontfix` test that still shows its bug is counted as "wontfix", not "xfailed": the summary
+    line of a green run should not hold a word a reader — or a grep for "failed" — takes for a
+    failure. One that passes stays an XPASS, which is what the test health audit looks for."""
+    if report.skipped and str(getattr(report, "wasxfail", "")).startswith(f"{WONTFIX_MARKER}:"):
+        return WONTFIX_MARKER, "w", "WONTFIX"
+
+
 def pytest_collection_modifyitems(session, config, items):
     """Spread the previous run's slow tests through the collection, longest first, each placed
     where its share of the slow time falls. xdist hands every worker a contiguous slice of the

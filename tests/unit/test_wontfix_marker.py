@@ -40,3 +40,29 @@ def test_an_ordinary_test_is_left_alone():
     item = _item_with(None)
     conftest.pytest_itemcollected(item)
     item.add_marker.assert_not_called()
+
+
+def _report(skipped, wasxfail=None):
+    report = MagicMock(skipped=skipped, passed=not skipped)
+    if wasxfail is None:
+        del report.wasxfail
+    else:
+        report.wasxfail = wasxfail
+    return report
+
+
+@pytest.mark.unit
+def test_a_wontfix_that_still_shows_its_bug_is_not_counted_as_xfailed():
+    category, _, word = conftest.pytest_report_teststatus(_report(True, "wontfix: one lost comment"))
+    assert "fail" not in category.lower() and "fail" not in word.lower()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("report", [
+    _report(False, "wontfix: one lost comment"),     # the bug is gone: an XPASS for the test health audit
+    _report(True, "a word ending at the limit is dropped"),   # a pin stays an xfail
+    _report(True),                                   # a skip
+    _report(False),
+], ids=["wontfix passes", "strict xfail", "skip", "pass"])
+def test_every_other_outcome_keeps_pytests_own_name(report):
+    assert conftest.pytest_report_teststatus(report) is None
