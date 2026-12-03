@@ -32,6 +32,8 @@ a{color:inherit}
 
 .top{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:end;padding-block:28px 22px}
 .eyebrow{font:500 11px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.eyebrow a{color:inherit;text-decoration:none}
+.eyebrow a:hover{color:var(--ink)}
 h1{font:700 clamp(36px,5.6vw,60px)/1 var(--sans);letter-spacing:-.035em;margin:10px 0 12px;text-wrap:balance}
 h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 .lede{margin:0;max-width:60ch;color:var(--muted);text-wrap:pretty}
@@ -85,14 +87,14 @@ h1 em{font-style:normal;font-weight:400;color:var(--accent)}
 <div class="app">
   <header class="top">
     <div>
-      <div class="eyebrow">Keep · Integrations</div>
+      <div class="eyebrow"><a href="https://github.com/maciekd/Keep#readme">Keep</a> · Integrations</div>
       <h1>What Keep <em>connects to</em></h1>
       <p class="lede">The services, devices and accounts Keep can reach for you. Ask it to turn one on and it walks you through the setup.</p>
     </div>
     <div class="side">
       <div class="stat"><b>__COUNT__</b><span>integrations</span></div>
       <nav class="links">
-        <a class="btn" href="https://github.com/maciekd/Keep">GitHub</a>
+        <a class="btn" href="https://github.com/maciekd/Keep#readme">GitHub</a>
         <a class="btn" href="../atlas/">Keep Atlas</a>
       </nav>
     </div>
