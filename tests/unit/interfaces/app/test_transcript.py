@@ -368,3 +368,96 @@ class TestSubscription:
         subscription.push("a", {"n": 1})
         assert subscription.drain() == [{"n": 1}]
         assert subscription.drain() == []
+
+
+def media_id_of(address: str) -> str:
+    return address.rsplit("/", 1)[1]
+
+
+class TestAUsersLog:
+    """Each user of the app has a log beside the owner's (`docs/plans/APP_USERS_PLAN.md`)."""
+
+    USER = "0f" * 16
+
+    def test_it_is_a_log_of_its_own_in_a_file_of_its_own(self, transcript, tmp_path):
+        other = transcript.for_user(self.USER)
+        transcript.upsert("a", "notice", html="for the owner")
+        other.upsert("b", "notice", html="for Charlotte")
+        transcript.flush()
+        other.flush()
+        assert [item["id"] for item in transcript.items()] == ["a"]
+        assert [item["id"] for item in other.items()] == ["b"]
+        assert other.log != transcript.log
+        assert (tmp_path / transcript_module.USERS_FOLDER / f"{self.USER}.json").is_file()
+        assert (tmp_path / transcript_module.FILE_NAME).is_file()
+
+    def test_a_cursor_of_one_log_starts_over_in_the_other(self, transcript):
+        other = transcript.for_user(self.USER)
+        transcript.upsert("a", "notice", html="one")
+        transcript.upsert("b", "notice", html="two")
+        other.upsert("c", "notice", html="three")
+        lines = replay(other, after=2, log=transcript.log)
+        assert lines[0] == {"reset": True}
+        assert ids(lines[1:]) == ["c"]
+
+    def test_it_is_there_again_after_a_restart(self, transcript, tmp_path, clock):
+        other = transcript.for_user(self.USER)
+        other.upsert("b", "notice", html="for Charlotte")
+        other.flush(closed=True)
+        again = Transcript(tmp_path, autosave=False, clock=clock).for_user(self.USER)
+        assert [item["id"] for item in again.items()] == ["b"]
+        assert again.log == other.log
+
+    def test_the_media_of_every_log_is_served_from_one_folder(self, transcript):
+        other = transcript.for_user(self.USER)
+        address = other.add_media(b"jpeg-bytes", "jpg")
+        assert transcript.media(media_id_of(address)) == (b"jpeg-bytes", "image/jpeg")
+
+    def test_a_log_that_trims_takes_only_its_own_media(self, transcript, clock):
+        other = transcript.for_user(self.USER)
+        mine = transcript.add_media(b"the owner's", "jpg")
+        transcript.upsert("photo", "media", url=mine, poster="")
+        theirs = other.add_media(b"charlotte's", "jpg")
+        other.upsert("old", "media", url=theirs, poster="")
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        other.upsert("new", "notice", html="a week later")
+        assert transcript.media(media_id_of(theirs)) is None
+        assert transcript.media(media_id_of(mine)) is not None
+
+    def test_dropped_it_takes_its_file_and_the_media_its_items_name_and_nothing_else(self, transcript, tmp_path):
+        other = transcript.for_user(self.USER)
+        mine = transcript.add_media(b"the owner's", "jpg")
+        transcript.upsert("photo", "media", url=mine, poster="")
+        theirs = other.add_media(b"charlotte's", "jpg")
+        result = other.add_media(b"Battery 78 %", "txt")
+        other.upsert("photo", "media", url=theirs, poster="")
+        other.upsert("cmd", "command", text="Checking the car", state="done", detail="", result=result, images=[])
+        transcript.flush()
+        other.flush()
+        other.drop()
+        assert not (tmp_path / transcript_module.USERS_FOLDER / f"{self.USER}.json").exists()
+        assert transcript.media(media_id_of(theirs)) is None and transcript.media(media_id_of(result)) is None
+        assert transcript.media(media_id_of(mine)) == (b"the owner's", "image/jpeg")
+        assert (tmp_path / transcript_module.FILE_NAME).is_file()
+        assert other.items() == []
+
+    def test_dropped_it_ends_the_streams_of_whoever_listens(self, transcript):
+        other = transcript.for_user(self.USER)
+        woken = []
+        _, subscription = other.subscribe(0, "", lambda: woken.append(True))
+        _, the_owners = transcript.subscribe(0, "", lambda: None)
+        other.drop()
+        assert subscription.ended and woken
+        assert other.subscribe(0, "", lambda: None)[1].ended, "a stream that joins late ends as well"
+        assert not the_owners.ended
+
+    def test_what_is_written_after_the_drop_is_kept_nowhere(self, transcript, tmp_path):
+        other = transcript.for_user(self.USER)
+        other.upsert("b", "notice", html="for Charlotte")
+        other.flush()
+        other.drop()
+        other.upsert("late", "assistant", html="a reply that was on its way", final=True)
+        other.flush()
+        other.flush(closed=True)
+        assert not (tmp_path / transcript_module.USERS_FOLDER / f"{self.USER}.json").exists()
+        assert not list((tmp_path / transcript_module.USERS_FOLDER).glob("*.tmp"))

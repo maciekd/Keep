@@ -4,7 +4,9 @@ Status: phases 1 and 2 built 2026-11-24, on the server and in the iOS app, and r
 simulator against the real transport with a scripted assistant — not yet on a phone or against
 a real Keep. Phase 3 (pictures in) built 2026-11-25: the app's own model and connection were run
 against the real routes, a message with pictures sent from the simulator — the photo picker, the
-camera, paste and drop have not been used by hand yet.
+camera, paste and drop have not been used by hand yet. Since 2026-12-03 each user of the app has
+a list of their own (`APP_USERS_PLAN.md`): where this plan says "the transcript" and "one
+conversation", read "the transcript of the user the device is linked to".
 
 Today the iOS app's chat posts to `/stream` and reads back plain text: no commands, no working
 line, no thinking, nothing the server says unasked, no approvals. The console and Telegram get
@@ -32,14 +34,16 @@ What that buys:
 
 ## The wire
 
-Under `/app`, registered on the HTTP interface's Quart app. No call names the phone: there is
-one conversation, and the cursor is the app's own.
+Under `/app`, registered on the HTTP interface's Quart app. The cursor is the app's own. The
+event stream says who is listening (`APP_USERS_PLAN.md`): `device`, the app's own id of the
+device, and `user`, the name from its settings — which makes the device that user's until its
+next stream says otherwise. A stream without `device` is the owner's.
 
-**`GET /app/events?after=<seq>&log=<log>`** — one long response, a JSON object per line:
+**`GET /app/events?after=<seq>&log=<log>&device=<id>&user=<name>`** — one long response, a JSON object per line:
 
 | Line | Meaning |
 |---|---|
-| `{"log": "<id>"}` | first: the log the sequence numbers are counted in; the app sends it back with its cursor |
+| `{"log": "<id>", "user": "<name>"}` | first: the log the sequence numbers are counted in — the app sends it back with its cursor — and whose list this is, in the server's spelling |
 | `{"seq": n, "item": {…}}` | the item with this id is now this (new or changed) |
 | `{"seq": n, "remove": "<id>"}` | the item is gone (a discarded draft) |
 | `{"working": {…}}` / `{"working": null}` | the working line; not logged, not replayed |
@@ -73,8 +77,8 @@ state wins). Whole, not appended: `RichText.repair_markdown` rewrites text that 
 
 | Route | Body |
 |---|---|
-| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — where the reply's end is a notification) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
-| `POST /app/stop` | — `ChatSession.cancel()` |
+| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — the message goes to the list of the user that device is linked to, and the reply's end is a notification there) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
+| `POST /app/stop` | `device` — `ChatSession.cancel()` of that device's conversation |
 | `POST /app/approval` | `token`, `decision` |
 | `POST /app/secret` | `token`, `value` (null cancels) — goes to `hub.claim_secret`, never logged, never an item |
 | `POST /app/device` | where the phone's notifications go, and "this phone has been looked at" — `APP_PUSH_PLAN.md` |
@@ -187,8 +191,8 @@ look is worked on without a server.
    - Voice turns in the list: a voice request does not name its phone yet.
    - Push while the app is closed: `APP_PUSH_PLAN.md` (APNs needs a relay, since an install
      cannot hold the app's key).
-   - A person per phone, each with a conversation of their own, and a token: today whoever
-     reaches the address is the owner.
+   - A person per phone, each with a conversation of their own: `APP_USERS_PLAN.md`, built
+     2026-12-03. The token is still to come: whoever reaches the address can be anybody.
    - Android.
 
 ## Tests
@@ -203,5 +207,7 @@ and named so.
 ## Decided
 
 - **One conversation for every phone.** No device registry; the dialog history is one anyway.
+  Superseded 2026-12-03 by `APP_USERS_PLAN.md`: a conversation per user, a device linked to its
+  user by the event stream. The dialog history is still one.
 - **Thinking is shown**, live and then folded.
 - **The v1 `/stream` chat is dropped**, not kept beside the new one.

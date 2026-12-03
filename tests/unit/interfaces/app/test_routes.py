@@ -11,9 +11,10 @@ import pytest
 from PIL import Image
 from quart import Quart
 
+from assistant import Destinations
 from assistant.AssistantEvents import Done, RoundEnd, Token
 from interfaces.app import routes
-from interfaces.app.AppTransport import CONVERSATION, AppTransport
+from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
 from tests.unit.interfaces.chat.fakes import FakeAssistant, wait_until
@@ -100,10 +101,10 @@ def read_events(app, path, until, act=None):
 
 
 class TestEvents:
-    def test_a_fresh_app_is_sent_the_log_then_every_item(self, app, transport):
+    def test_a_fresh_app_is_sent_the_log_and_whose_list_it_is_then_every_item(self, app, transport):
         transport.send_text(CONVERSATION, "The laundry is done.")
         lines = read_events(app, "/app/events", lambda line: "item" in line)
-        assert lines[0] == {"log": transport.transcript.log}
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
         assert lines[1]["item"]["html"] == "The laundry is done."
 
     def test_what_happens_while_listening_arrives_on_the_open_stream(self, app, transport):
@@ -434,3 +435,149 @@ class TestMedia:
         async def run():
             return (await app.test_client().get("/app/media/" + "0" * 32 + ".jpg")).status_code
         assert asyncio.run(run()) == 404
+
+
+class TestAListPerUser:
+    """The stream says who is listening, and what the device does afterwards follows it
+    (docs/plans/APP_USERS_PLAN.md, "The wire")."""
+
+    def stream_as(self, name, device=IPAD, cursor=""):
+        return f"/app/events?device={device}&user={name}{cursor}"
+
+    def charlottes(self, transport):
+        """Her conversation and her list, once her device has opened its stream."""
+        user = transport.users.resolve("Charlotte")
+        conversation = conversation_of(user)
+        return conversation, transport.transcript_of(conversation)
+
+    def test_device_and_user_on_the_stream_open_that_users_list_a_contract_with_the_apps(self, app, transport):
+        transport.send_text(CONVERSATION, "For the owner.")
+        lines = read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        _, hers = self.charlottes(transport)
+        assert lines[0]["log"] == hers.log != transport.transcript.log
+        assert transport.users.of(IPAD) == transport.users.resolve("Charlotte")
+        assert "For the owner." not in [line["item"].get("html") for line in lines if "item" in line]
+
+    def test_the_log_line_says_whose_list_it_is_in_the_servers_spelling_a_contract_with_the_apps(self, app, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        lines = read_events(app, self.stream_as("%20charlotte", device=IPHONE), lambda line: "live" in line)
+        assert set(lines[0]) == {"log", "user"}
+        assert lines[0]["user"] == "Charlotte"
+
+    def test_a_stream_that_names_no_device_is_the_owners_whatever_user_it_carries(self, app, transport):
+        """An app from before users sends neither; a name alone makes nobody's device anybody's."""
+        transport.send_text(CONVERSATION, "For the owner.")
+        lines = read_events(app, "/app/events?user=Charlotte", lambda line: "item" in line)
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert lines[1]["item"]["html"] == "For the owner."
+
+    @pytest.mark.parametrize("query", ["user=Charlotte", "device=x&user=Charlotte", "device=&user=Charlotte"])
+    def test_a_name_on_a_stream_without_a_usable_device_makes_nobody(self, app, transport, query):
+        lines = read_events(app, f"/app/events?{query}", lambda line: "live" in line)
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert transport.users.all() == []
+        assert transport.transcript.items() == []
+        assert Destinations.find("Charlotte") is None and Destinations.find("Marcus") is None
+
+    def test_a_changed_name_with_the_old_lists_cursor_is_told_to_start_over(self, app, transport):
+        transport.send_text(CONVERSATION, "one")
+        transport.send_text(CONVERSATION, "two")
+        cursor = f"&after=2&log={transport.transcript.log}"
+        lines = read_events(app, self.stream_as("Charlotte", cursor=cursor), lambda line: "live" in line)
+        _, hers = self.charlottes(transport)
+        assert lines[0]["log"] == hers.log
+        assert lines[1] == {"reset": True}
+        assert not [line for line in lines if line.get("item", {}).get("html") in ("one", "two")]
+
+    def test_back_under_the_owners_name_the_device_is_shown_the_owners_list_again(self, app, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        lines = read_events(app, self.stream_as("Marcus"), lambda line: "live" in line)
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert transport.users.of(IPAD) == ""
+
+    def test_what_is_written_into_a_users_list_arrives_on_their_open_stream_alone(self, app, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, _ = self.charlottes(transport)
+
+        def write():
+            transport.send_text(CONVERSATION, "For the owner.")
+            transport.send_text(conversation, "For Charlotte.")
+        lines = read_events(app, self.stream_as("Charlotte"),
+                            lambda line: line.get("item", {}).get("html") == "For Charlotte.", act=write)
+        assert "For the owner." not in [line["item"].get("html") for line in lines if "item" in line]
+
+    def test_a_message_from_a_linked_device_goes_to_its_users_list(self, app, hub, transport):
+        hub.assistant = FakeAssistant([Token("Hello"), RoundEnd("Hello"), Done("Hello")])
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, hers = self.charlottes(transport)
+        assert post(app, "/app/send", {"id": "bubble-1", "text": "hi", "user": "Charlotte", "device": IPAD})[0] == 200
+        assert wait_until(lambda: hub.assistant.requests and not hub.session_for(transport, conversation).busy)
+        assert hub.assistant.requests[0][0].conversation == conversation
+        assert hers.item("bubble-1")["text"] == "hi"
+        assert transport.transcript.items() == []
+
+    def test_a_form_with_pictures_from_a_linked_device_goes_to_its_users_list(self, app, hub, transport):
+        hub.assistant = FakeAssistant([Token("A lawn"), RoundEnd("A lawn"), Done("A lawn")])
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, hers = self.charlottes(transport)
+        status, _ = post_form(app, "/app/send", {"id": "bubble-1", "text": "what is this?", "device": IPAD}, [jpeg(40, 30)])
+        assert status == 200
+        assert wait_until(lambda: hub.assistant.requests and not hub.session_for(transport, conversation).busy)
+        assert len(hers.item("bubble-1")["images"]) == 1
+        assert transport.transcript.items() == []
+
+    def test_stop_names_its_device_and_ends_that_users_reply_a_contract_with_the_apps(self, app, hub, transport):
+        gate = threading.Event()
+        hub.assistant = FakeAssistant([Token("Well"), gate, Done("Well")])
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        post(app, "/app/send", {"id": "bubble-1", "text": "go on", "device": IPAD})
+        assert wait_until(lambda: hub.assistant.stream_obj is not None)
+        assert post(app, "/app/stop", {"device": IPAD})[0] == 200
+        assert wait_until(lambda: hub.assistant.stream_obj.killed)
+
+    def test_a_stop_that_names_no_device_leaves_another_users_reply_running(self, app, hub, transport):
+        gate = threading.Event()
+        hub.assistant = FakeAssistant([Token("Well"), gate, RoundEnd("Well"), Done("Well")])
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, hers = self.charlottes(transport)
+        post(app, "/app/send", {"id": "bubble-1", "text": "go on", "device": IPAD})
+        assert wait_until(lambda: any(item["kind"] == "assistant" for item in hers.items()))
+        assert post(app, "/app/stop", {})[0] == 200
+        assert not hub.assistant.stream_obj.killed
+        gate.set()
+        assert wait_until(lambda: not hub.session_for(transport, conversation).busy)
+        assert [item["html"] for item in hers.items() if item["kind"] == "assistant"] == ["Well"]
+
+    def test_a_picture_in_a_users_list_is_served_by_the_address_its_item_names(self, app, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, hers = self.charlottes(transport)
+        transport.send_photo(conversation, jpeg(8, 8), "The driveway")
+        (photo,) = [item for item in hers.items() if item["kind"] == "media"]
+
+        async def run():
+            response = await app.test_client().get(photo["url"])
+            return response.status_code, response.mimetype
+        assert asyncio.run(run()) == (200, "image/jpeg")
+
+    def test_an_approval_standing_in_the_owners_list_is_answered_over_the_route_for_another_users_turn(
+            self, app, hub, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        conversation, hers = self.charlottes(transport)
+        result = {}
+        thread = threading.Thread(target=lambda: result.update(d=hub.request_approval(
+            "Send the email?", "To Alice", timeout=FAILURE_BOUND, source="App", conversation=conversation)), daemon=True)
+        thread.start()
+        assert wait_until(lambda: transport.transcript.items())
+        (card,) = transport.transcript.items()
+        assert post(app, "/app/approval", {"token": card["token"], "decision": "approve"})[0] == 200
+        thread.join(timeout=FAILURE_BOUND)
+        assert result["d"] == "approve"
+        assert not [item for item in hers.items() if item["kind"] == "approval"]
+
+    def test_a_stopping_server_ends_the_stream_of_every_list(self, app, transport):
+        read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        _, hers = self.charlottes(transport)
+        _, her_stream = hers.subscribe(0, "", lambda: None)
+        _, his_stream = transport.transcript.subscribe(0, "", lambda: None)
+        transport.end_listeners()
+        assert her_stream.ended and his_stream.ended

@@ -1,9 +1,14 @@
 """The phone apps' side of the chat, under `/app`: one long response of events, a JSON
 object per line, and plain POSTs for what the app does — so each has a status the app
-can show. A message with pictures is the one POST that is a form and not JSON. The chat names no phone: there is one conversation, and the cursor is the app's own. `/app/device` is
+can show. A message with pictures is the one POST that is a form and not JSON. `/app/device` is
 where a phone says how its notifications reach it (`docs/plans/APP_PUSH_PLAN.md`).
 
-Whoever reaches the address is the owner, as for `/stream`."""
+Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
+stream says who is listening — `device`, the app's own id of the device, and `user`, the
+name from its settings — and that alone makes the device that user's: a message and a stop
+name their device and go to its user's list. An app from before users names no device on its
+stream and is the owner's in everything. There is no password: whoever reaches the
+address can be anybody, as for `/stream`."""
 import asyncio
 import json
 
@@ -32,7 +37,6 @@ def _encode(line: dict) -> bytes:
 
 def build_blueprint(transport: AppTransport) -> Blueprint:
     bp = Blueprint("app_chat", __name__, url_prefix="/app")
-    transcript = transport.transcript
 
     @bp.route('/events')
     async def events():
@@ -41,11 +45,15 @@ def build_blueprint(transport: AppTransport) -> Blueprint:
         except ValueError:
             return {"error": "after must be a number"}, 400
         log = request.args.get('log', '')
+        # Who is listening: the user is found or made and the device becomes theirs, off the event loop.
+        transcript, user = await asyncio.to_thread(transport.listen, request.args.get('device', ''),
+                                                   request.args.get('user', ''))
 
         async def lines():
             loop = asyncio.get_running_loop()
             wake = asyncio.Event()
             backlog, subscription = transcript.subscribe(after, log, lambda: loop.call_soon_threadsafe(wake.set))
+            backlog[0] = {**backlog[0], "user": user}      # whose list this is, in the server's spelling
             try:
                 for line in backlog:
                     yield _encode(line)
@@ -93,7 +101,8 @@ def build_blueprint(transport: AppTransport) -> Blueprint:
 
     @bp.route('/stop', methods=['POST'])
     async def stop():
-        transport.interrupt()
+        body = await request.get_json(silent=True) or {}
+        transport.interrupt(str(body.get('device') or ''))
         return {"ok": True}, 200
 
     @bp.route('/approval', methods=['POST'])
@@ -137,7 +146,8 @@ def build_blueprint(transport: AppTransport) -> Blueprint:
 
     @bp.route('/media/<media_id>')
     async def media(media_id: str):
-        found = await asyncio.to_thread(transcript.media, media_id)
+        # One media folder for every user's list: the owner's transcript serves it all.
+        found = await asyncio.to_thread(transport.transcript.media, media_id)
         if found is None:
             return {"error": "no such media"}, 404
         data, content_type = found
@@ -154,5 +164,5 @@ def register(app, transport: AppTransport) -> None:
     app.register_blueprint(build_blueprint(transport))
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
-    on_shutdown(app, transport.transcript.end_listeners)
+    on_shutdown(app, transport.end_listeners)
     info("App chat routes registered (/app/events, /app/send, /app/stop, /app/approval, /app/secret, /app/device, /app/media).")

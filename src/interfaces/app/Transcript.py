@@ -11,7 +11,12 @@ and never logged. A listener's stream opens with `{"log": …}`, then what it mi
 
 The log is capped (`CAP_ITEMS`, `MAX_AGE_SECONDS`) and kept in `<directory>/app_chat.json`,
 the photos, the videos and the commands' results beside it. `log` names this file's lifetime: an app whose cursor was
-counted in another log, or is older than the log reaches, is told to start over."""
+counted in another log, or is older than the log reaches, is told to start over.
+
+Each user of the app has a log of their own (`docs/plans/APP_USERS_PLAN.md`): the first
+owner's is the file above, another user's `<directory>/app_chat_users/<id>.json`
+(`for_user`). The media folder is one for all of them — its file names cannot be guessed,
+and a log only ever deletes the files its own items name."""
 import json
 import mimetypes
 import os
@@ -31,6 +36,7 @@ MAX_TOMBSTONES = 200
 SAVE_DELAY_SECONDS = 2.0
 FILE_NAME = "app_chat.json"
 MEDIA_FOLDER = "app_chat_media"
+USERS_FOLDER = "app_chat_users"
 MEDIA_ROUTE = "/app/media/"
 _MEDIA_ID = re.compile(r"^[0-9a-f]{32}\.[a-z0-9]{2,5}$")
 
@@ -71,9 +77,12 @@ class Transcript:
     """The item log of the app chat: upsert, remove, replay from a cursor, listeners, a cap
     and a file."""
 
-    def __init__(self, directory: Path, autosave: bool = True, clock: Callable[[], float] = time.time):
-        self._path = Path(directory) / FILE_NAME
-        self._media = Path(directory) / MEDIA_FOLDER
+    def __init__(self, directory: Path, autosave: bool = True, clock: Callable[[], float] = time.time,
+                 file: Optional[Path] = None):
+        self._directory = Path(directory)
+        self._path = Path(file) if file is not None else self._directory / FILE_NAME
+        self._media = self._directory / MEDIA_FOLDER
+        self._name = "App transcript" if file is None else f"App transcript [{self._path.stem[:8]}]"
         self._autosave = autosave
         self._clock = clock
         self._lock = threading.RLock()
@@ -87,8 +96,14 @@ class Transcript:
         self._closed = False        # the file says nothing follows, and nothing has since
         self._ended = False
         self._wiped = False         # `//wipe` took the files: nothing is written for the rest of this run
+        self._dropped = False       # the user this log was of has left: nothing is written any more
         self.log = new_id()
         self._load()
+
+    def for_user(self, user_id: str) -> "Transcript":
+        """The log of another user of the same chat, kept beside this one and sharing its media."""
+        return Transcript(self._directory, self._autosave, self._clock,
+                          file=self._directory / USERS_FOLDER / f"{user_id}.json")
 
     # --- items --------------------------------------------------------------------------------
 
@@ -114,7 +129,7 @@ class Transcript:
     def remove(self, item_id: str) -> None:
         with self._lock:
             if self._entries.pop(item_id, None) is None:
-                trace(f"App transcript: nothing to remove under {item_id}")
+                trace(f"{self._name}: nothing to remove under {item_id}")
                 return
             self._seq += 1
             self._removed[item_id] = self._seq
@@ -146,7 +161,7 @@ class Transcript:
             self._forget_media(oldest["item"])
             dropped += 1
         if dropped:
-            info(f"App transcript: {dropped} old item(s) dropped, {len(self._entries)} kept")
+            info(f"{self._name}: {dropped} old item(s) dropped, {len(self._entries)} kept")
 
     # --- the working line -------------------------------------------------------------------
 
@@ -170,7 +185,7 @@ class Transcript:
             if self._working is not None:
                 lines.append({"working": self._working})
             lines.append({"live": True})    # what follows happens while the listener watches
-            info(f"App transcript: a listener joined at {after} ({len(lines) - 2} line(s) to catch up, "
+            info(f"{self._name}: a listener joined at {after} ({len(lines) - 2} line(s) to catch up, "
                  f"{len(self._subscriptions)} listening)")
             return lines, subscription
 
@@ -178,14 +193,14 @@ class Transcript:
         with self._lock:
             if subscription in self._subscriptions:
                 self._subscriptions.remove(subscription)
-            info(f"App transcript: a listener left ({len(self._subscriptions)} listening)")
+            info(f"{self._name}: a listener left ({len(self._subscriptions)} listening)")
 
     def end_listeners(self) -> None:
         """The server is stopping: every listener's stream ends, and one that joins from now
         on gets what it missed and ends too."""
         with self._lock:
             self._ended = True
-            info(f"App transcript: ending the stream of {len(self._subscriptions)} listener(s)")
+            info(f"{self._name}: ending the stream of {len(self._subscriptions)} listener(s)")
             for subscription in self._subscriptions:
                 subscription.end()
 
@@ -196,7 +211,7 @@ class Transcript:
     def _replay(self, after: int, log: str) -> list[dict]:
         stale = bool(after) and (log != self.log or after > self._seq or after < self._floor)
         if stale:
-            info(f"App transcript: cursor {after} of log {log[:8] or '-'} cannot be continued, replaying everything")
+            info(f"{self._name}: cursor {after} of log {log[:8] or '-'} cannot be continued, replaying everything")
         if stale or not after:
             lines = [{"seq": e["seq"], "item": e["item"]} for e in self._entries.values()]
             lines.sort(key=lambda line: line["seq"])
@@ -217,17 +232,17 @@ class Transcript:
         media_id = f"{new_id()}.{extension}"
         self._media.mkdir(parents=True, exist_ok=True)
         (self._media / media_id).write_bytes(data)
-        trace(f"App transcript: kept {len(data)} bytes as {media_id}")
+        trace(f"{self._name}: kept {len(data)} bytes as {media_id}")
         return MEDIA_ROUTE + media_id
 
     def media(self, media_id: str) -> Optional[tuple[bytes, str]]:
         """The bytes and the content type behind a media id; None for an id that is not one."""
         if not _MEDIA_ID.match(media_id):
-            info(f"App transcript: refused a media id that is not one ({len(media_id)} chars)")
+            info(f"{self._name}: refused a media id that is not one ({len(media_id)} chars)")
             return None
         path = self._media / media_id
         if not path.is_file():
-            trace(f"App transcript: no media {media_id}")
+            trace(f"{self._name}: no media {media_id}")
             return None
         return path.read_bytes(), mimetypes.guess_type(media_id)[0] or "application/octet-stream"
 
@@ -248,7 +263,7 @@ class Transcript:
             # A change after the closing save (a reply cancelled by the stop settles late): the
             # file must not stay closed behind it, or the next run would continue this log
             # below a number a phone already holds.
-            info("App transcript: changed after it was closed, saving it as open again")
+            info(f"{self._name}: changed after it was closed, saving it as open again")
             self._closed = False
             self.flush()
             return
@@ -269,8 +284,11 @@ class Transcript:
             if self._wiped:
                 self._erase()
                 return
+            if self._dropped:
+                trace(f"{self._name}: its user has left, nothing is saved")
+                return
             if self._closed and not closed:
-                trace("App transcript: a save due after the closing one, nothing has changed since")
+                trace(f"{self._name}: a save due after the closing one, nothing has changed since")
                 return
             self._closed = closed
             state = {"log": self.log, "closed": closed, "seq": self._seq, "floor": self._floor,
@@ -280,9 +298,9 @@ class Transcript:
                 scratch = self._path.with_suffix(".tmp")
                 scratch.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
                 os.replace(scratch, self._path)
-                trace(f"App transcript: saved {len(self._entries)} item(s) at {self._seq}")
+                trace(f"{self._name}: saved {len(self._entries)} item(s) at {self._seq}")
             except OSError as e:
-                error(f"App transcript: could not save {self._path}: {e}")
+                error(f"{self._name}: could not save {self._path}: {e}")
 
     def wiped(self) -> None:
         """`//wipe`: the log stays in memory for whoever is listening, and no save puts it or
@@ -290,18 +308,38 @@ class Transcript:
         with self._lock:
             self._wiped = True
             self._erase()
-        info("App transcript: wiped, nothing of it is kept on disk until the next start")
+        info(f"{self._name}: wiped, nothing of it is kept on disk until the next start")
+
+    def drop(self) -> None:
+        """The user this log is of has left: its file and the files its items name are deleted
+        — never the media folder, which every user's log shares — and its listeners' streams
+        end. What is still written here (a reply that was on its way) is kept nowhere."""
+        with self._lock:
+            self._dropped = True
+            if self._save_timer is not None:
+                self._save_timer.cancel()
+                self._save_timer = None
+            items = len(self._entries)
+            for entry in self._entries.values():
+                self._forget_media(entry["item"])
+            self._entries, self._removed = {}, {}
+            self._path.unlink(missing_ok=True)
+            self._path.with_suffix(".tmp").unlink(missing_ok=True)
+            self._ended = True
+            for subscription in self._subscriptions:
+                subscription.end()
+        info(f"{self._name}: dropped with its {items} item(s), its user has left")
 
     def _erase(self) -> None:
         # Caller holds _lock.
         self._path.unlink(missing_ok=True)
         self._path.with_suffix(".tmp").unlink(missing_ok=True)
         shutil.rmtree(self._media, ignore_errors=True)
-        trace("App transcript: wiped, nothing saved")
+        trace(f"{self._name}: wiped, nothing saved")
 
     def _load(self) -> None:
         if not self._path.is_file():
-            info(f"App transcript: no {self._path.name} yet, starting an empty log")
+            info(f"{self._name}: no {self._path.name} yet, starting an empty log")
             return
         try:
             state = json.loads(self._path.read_text(encoding="utf-8"))
@@ -312,7 +350,7 @@ class Transcript:
             with self._lock:
                 self._trim()    # reads every field a later use counts on, so a file of another shape fails here
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            error(f"App transcript: {self._path} is unreadable ({e!r}), starting an empty log")
+            error(f"{self._name}: {self._path} is unreadable ({e!r}), starting an empty log")
             self._entries, self._removed, self._seq, self._floor = {}, {}, 0, 0
             return
         if closed:
@@ -322,5 +360,5 @@ class Transcript:
             # The file was saved up to SAVE_DELAY_SECONDS behind a run that never closed it, so
             # numbers above its last may be in a phone already: under a new name every cursor
             # starts over instead of skipping what reuses them.
-            info(f"App transcript: {self._path.name} was not closed by the last run, continuing as a new log")
-        info(f"App transcript: {len(self._entries)} item(s) loaded, at {self._seq}")
+            info(f"{self._name}: {self._path.name} was not closed by the last run, continuing as a new log")
+        info(f"{self._name}: {len(self._entries)} item(s) loaded, at {self._seq}")
