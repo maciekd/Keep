@@ -29,10 +29,11 @@ the assistant is a contact of its own with its own Apple ID — and HTTP, which 
 
 Development happens on `master`; installs track the `release` branch. `scripts/release.sh` fast-forwards
 `origin/release` to `origin/master` and tags the commit with its version (`vYYYY.MM.N`, see
-`src/common/Version.py`) — that is the whole release. The tag is signed (`git tag -s`, an SSH key in the
-maintainer's 1Password) and an install moves to a release only when the tag on the tip of `release` verifies
+`src/common/Version.py`) — that is the whole release. The tag is signed (`git tag -s`, the maintainer's SSH key — ECDSA P-384, P-521 or RSA-3072+;
+Ed25519 is being retired and `release.sh` refuses it once the current release lists a stronger key) and an install moves to a release only when the tag on the tip of `release` verifies
 against `res/release_signers` as the running code has it (`common/SignedRelease.py`); a new signing key is
-added by a release signed with the old one. The readme's install command fetches `install.sh` from `release`;
+added by a release signed with the old one (the three steps head `scripts/release.sh`), and an install that was off
+meanwhile follows the releases it missed, each verified by the signers of the one before. The readme's install command fetches `install.sh` from `release`;
 with `KEEP_ROLE=imessage_satellite` in front of `bash` the same installer makes an iMessage satellite instead.
 The same command installs a Linux server (Ubuntu, Debian — `docs/plans/LINUX_PLAN.md`; new, not yet proven on a
 real machine): each Linux step stands beside the Mac's behind `linux` (`KEEP_OS` overrides `uname -s` for the

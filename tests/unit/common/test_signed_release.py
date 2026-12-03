@@ -1,5 +1,5 @@
 """SignedRelease on real throwaway repositories: a bare origin whose `release` tip carries a
-tag signed (or not) by a throwaway ed25519 key, and an install's clone one release behind. The
+tag signed (or not) by a throwaway key, and an install's clone one release behind. The
 install trusts the keys in its own res/release_signers — the maintainer's — and nothing a
 fetched release brings, so a push to `release` signed by anyone else never moves it."""
 import subprocess
@@ -20,11 +20,13 @@ SIGNERS = 'res/release_signers'
 class Install:
     """Commit 1 is the release the install runs, commit 2 the one pushed to origin's `release`
     since — or, when `current`, the one the install runs already; `tag` puts the v-tag on
-    commit 2 in origin."""
+    commit 2 in origin. With `missed_signers` a release carrying that signers file went by
+    between the two (`missed`), and with `trusted` the install lists that line instead of
+    the maintainer's."""
 
     def __init__(self, tmp_path: Path, next_signers: str | None = None, on: str = 'release',
-                 current: bool = False):
-        maintainer = signing_key('maintainer')[1]
+                 current: bool = False, missed_signers: str | None = None, trusted: str | None = None):
+        maintainer = trusted or signing_key('maintainer')[1]
         history = History()
         history.commit(datetime(2026, 10, 1, 12, tzinfo=timezone.utc), 'feat: one',
                        {'readme.md': 'Keep 1\n', SIGNERS: maintainer})
@@ -33,22 +35,28 @@ class Install:
         self.clone = empty_repo(tmp_path / 'install', origin=self.origin)
         if not current:
             self.running = history.write(self.clone)[0]
+        if missed_signers:
+            history.commit(datetime(2026, 10, 2, 9, tzinfo=timezone.utc), 'feat: one and a half',
+                           {'readme.md': 'Keep 1.5\n', SIGNERS: missed_signers})
         history.commit(datetime(2026, 10, 2, 12, tzinfo=timezone.utc), 'feat: two',
                        {'readme.md': 'Keep 2\n', SIGNERS: next_signers or maintainer})
-        history.branch('release', 2)
-        self.pushed = history.write(self.origin)[1]
+        history.branch('release', history.count)
+        *_, self.missed, self.pushed = history.write(self.origin)
         if current:
             self.running = history.write(self.clone)[1]
         (self.clone / '.git' / 'HEAD').write_text(f'ref: refs/heads/{on}\n')
         git(self.clone, 'reset', '-q', '--hard')
 
-    def tag(self, key: str | None, name: str = 'v2026.10.2'):
-        """The release tag on origin's tip: signed with the named throwaway key, or plain annotated."""
+    def tag(self, key: str | Path | None, name: str = 'v2026.10.2', commit: str | None = None):
+        """The release tag on origin's tip (or on `commit`): signed with the named throwaway key
+        or the key file given, or plain annotated."""
+        commit = commit or self.pushed
         if key is None:
-            git(self.origin, 'tag', '-a', name, '-m', f'Release {name}', self.pushed)
+            git(self.origin, 'tag', '-a', name, '-m', f'Release {name}', commit)
         else:
-            git(self.origin, '-c', 'gpg.format=ssh', '-c', f'user.signingkey={signing_key(key)[0]}',
-                'tag', '-s', name, '-m', f'Release {name}', self.pushed)
+            key = key if isinstance(key, Path) else signing_key(key)[0]
+            git(self.origin, '-c', 'gpg.format=ssh', '-c', f'user.signingkey={key}',
+                'tag', '-s', name, '-m', f'Release {name}', commit)
 
     def head(self) -> str:
         """The commit the checked-out branch is at, read off its ref file: nothing here packs
@@ -148,6 +156,56 @@ class TestRefusedRelease:
         assert failure
         assert repo.head() == repo.running
         assert git(repo.clone, 'rev-parse', '--verify', '-q', 'origin/release', check=False) == ''
+
+
+class TestMissedRotation:
+    """The signing key changes in a release that adds the new key's line, signed with the old
+    key. An install that was off for it finds a tip signed with a key its own file does not
+    list, and gets there only along the signatures of keys it trusted on the way."""
+
+    @pytest.fixture
+    def rotation(self, install):
+        """The install trusts the Ed25519 key the releases were signed with; the release it
+        missed lists the P-384 maintainer key beside it, and the tip is signed with that."""
+        old_key, old_line = signing_key('predecessor', 'ed25519')
+
+        def make(bridge_signer: str | Path | None, **kwargs):
+            repo = install(trusted=old_line, missed_signers=old_line + signing_key('maintainer')[1], **kwargs)
+            repo.tag(old_key if bridge_signer == 'predecessor' else bridge_signer, 'v2026.10.2', repo.missed)
+            repo.tag('maintainer', 'v2026.10.3')
+            return repo
+        return make
+
+    def test_an_install_that_missed_the_release_adding_the_new_key_still_reaches_the_tip(self, rotation):
+        repo = rotation('predecessor')
+        failure, output = SignedRelease.update('release')
+        assert failure == ''
+        assert repo.head() == repo.pushed
+        assert 'v2026.10.3' in output
+
+    @pytest.mark.parametrize('bridge_signer', [None, 'maintainer', 'stranger'],
+                             ids=['unsigned', 'signed with the key it adds', 'signed by a stranger'])
+    def test_a_new_key_is_not_trusted_unless_a_trusted_key_signed_the_release_adding_it(self, rotation, bridge_signer):
+        repo = rotation(bridge_signer)
+        failure, _ = SignedRelease.update('release')
+        assert failure
+        assert repo.head() == repo.running
+
+    def test_a_signed_release_that_is_not_between_the_install_and_the_tip_hands_on_no_signers(self, install):
+        """An older release's signers file is not what the install trusts now, even where a
+        key it trusts signed it."""
+        old_key, old_line = signing_key('predecessor', 'ed25519')
+        repo = install(trusted=old_line, missed_signers=old_line + signing_key('maintainer')[1], current=True)
+        git(repo.clone, 'reset', '-q', '--hard', repo.pushed)
+        git(repo.clone, 'commit', '-q', '--allow-empty', '-m', 'the next release')
+        ahead = git(repo.clone, 'rev-parse', 'HEAD')
+        git(repo.clone, 'push', '-q', 'origin', 'HEAD:release')
+        repo.tag(old_key, 'v2026.10.2', repo.missed)
+        repo.tag('maintainer', 'v2026.10.4', ahead)
+        git(repo.clone, 'reset', '-q', '--hard', repo.pushed)
+        failure, _ = SignedRelease.update('release')
+        assert failure
+        assert repo.head() == repo.pushed
 
 
 class TestFetchAlone:

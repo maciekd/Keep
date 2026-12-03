@@ -127,13 +127,14 @@ def files_at(repo: Path, commit: str, tree: str = '', prefix: str = '') -> dict[
 
 
 @functools.cache
-def signing_key(name: str) -> tuple[Path, str]:
-    """A throwaway ed25519 key that signs tags the way the maintainer's does (`gpg.format ssh`,
+def signing_key(name: str, kind: str = 'ecdsa') -> tuple[Path, str]:
+    """A throwaway key that signs tags the way the maintainer's does (`gpg.format ssh`,
     `user.signingkey` the private key file), made once per worker: its file and the line
-    `res/release_signers` lists it with."""
+    `res/release_signers` lists it with. ECDSA P-384 as the release key is; `ed25519` is the
+    kind the releases were signed with before."""
     import tempfile
     path = Path(tempfile.mkdtemp(prefix='keep-signing-')) / name
-    spawn(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', str(path)], check=True)
+    spawn(['ssh-keygen', '-q', '-t', kind, '-b', '384', '-N', '', '-C', name, '-f', str(path)], check=True)
     return path, f"{EMAIL} {Path(f'{path}.pub').read_text().strip()}\n"
 
 

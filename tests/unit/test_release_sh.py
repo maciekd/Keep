@@ -45,13 +45,13 @@ class Repos:
         git_dir = str(Path(_program('git')).parent)
         self.no_claude_path = os.pathsep.join((git_dir, '/usr/bin', '/bin'))
 
-    def sign_with(self, key: str | None):
+    def sign_with(self, key: str | None, kind: str = 'ecdsa'):
         """The clone's tag signing as the maintainer sets it up (`git config --local`), with the
         throwaway key of that name; None leaves signing unconfigured."""
         config = self.dev / '.git' / 'config'
         text = config.read_text().split('[gpg]')[0]
         if key is not None:
-            text += f'[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {signing_key(key)[0]}\n'
+            text += f'[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = {signing_key(key, kind)[0]}\n'
         config.write_text(text)
 
     def commits(self, *months: str):
@@ -165,6 +165,20 @@ class TestSigning:
         assert result.returncode != 0
         assert 'v2026.09.1' in result.stderr
         assert repos.origin_state() == (None, {})
+
+    def test_once_the_release_lists_a_p384_key_a_tag_signed_with_the_ed25519_one_is_not_pushed(self, repos):
+        """Both keys verify for the installs until the old line is removed, so it is the script
+        that stops the old key from signing on."""
+        repos.sign_with('predecessor', 'ed25519')
+        repos.history.commit(datetime(2026, 9, 1, 12, tzinfo=timezone.utc), 'feat: the new key', {
+            'res/release_signers': signing_key('predecessor', 'ed25519')[1] + signing_key('maintainer')[1]})
+        repos.released('v2026.09.1', today=True)
+        repos.commits('2026.09')
+        first, _ = repos.push()
+        result = repos.release(note=False)
+        assert result.returncode != 0
+        assert 'v2026.09.2' in result.stderr and 'user.signingkey' in result.stderr
+        assert repos.origin_state() == (first, {'v2026.09.1': first})
 
 
 class TestRepeatedRelease:

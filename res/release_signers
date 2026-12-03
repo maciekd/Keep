@@ -1,5 +1,10 @@
 # The keys a release tag may be signed with. An install moves to a release only when its tag
 # verifies against this file as the install already has it (common/SignedRelease.py), so a new
 # key is added — or an old one removed — by a release signed with a key listed here now.
+#
+# Keys are ECDSA P-384 (ecdsa-sha2-nistp384), P-521 or RSA of 3072 bits and more: once a release
+# lists one, scripts/release.sh signs with nothing else. The ssh-ed25519 line is the key the
+# releases were signed with before; it goes — in a release of its own — once the installs have
+# the release that added its successor. The steps of a rotation head scripts/release.sh.
 # Format: git's gpg.ssh.allowedSignersFile — <principal> <key type> <public key>.
 2115665+maciekd@users.noreply.github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAj109BVuV9GkEMrwDxZu6i1djvAc3eIFy6nb3tr3J75

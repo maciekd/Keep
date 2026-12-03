@@ -25,10 +25,19 @@
 # note (common/StartupTracker.py reads it through Version.release_notes()). A missing
 # `claude` or a failed run leaves the tag without a note and never fails the release.
 #
-# The tag is signed (`git tag -s`, the SSH key `user.signingkey` names — the maintainer's, held in
-# 1Password) and verified before the push against res/release_signers as the current release has
-# it: installs move to a release only when its tag verifies against the signers file of the code
-# they already run (common/SignedRelease.py), so a push to `release` without that key reaches no one.
+# The tag is signed (`git tag -s`, the SSH key `user.signingkey` names — the maintainer's) and
+# verified before the push against res/release_signers as the current release has it: installs
+# move to a release only when its tag verifies against the signers file of the code they already
+# run (common/SignedRelease.py), so a push to `release` without that key reaches no one.
+#
+# The key is ECDSA P-384 (or P-521, or RSA of 3072 bits and more); Ed25519 and P-256 are being
+# retired. Once the current release lists such a key, a tag signed with any other is not pushed.
+# Changing the key is three releases, each given the days the installs need to take it in:
+#   1. add the new key's line to res/release_signers, released signed with the OLD key
+#   2. point `user.signingkey` at the new key — every release from here on
+#   3. remove the old key's line
+# An install that slept through 1 follows the releases it missed (SignedRelease), provided it
+# already ran a release that can.
 #
 # The commits listed and summarised reach back to the last release tagged on an earlier day,
 # not merely to the previous release: installs update nightly, so a household that gets the
@@ -106,11 +115,28 @@ signers_now() {  # $1: the commit being released — prints the path of a file w
   echo "$f"
 }
 
+# The lines of a signers file whose key is of an algorithm still to be signed with: ECDSA
+# P-384 / P-521 and RSA from 3072 bits. (A post-quantum type — ML-DSA — joins here once
+# OpenSSH and git sign with one.)
+STRONG_KEY='(ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) +([A-Za-z0-9+/=]+)'
+strong_signers() {  # $1: a signers file
+  local line bits
+  while IFS= read -r line; do
+    [[ "$line" != \#* && "$line" =~ $STRONG_KEY ]] || continue
+    if [ "${BASH_REMATCH[1]}" = ssh-rsa ]; then
+      bits=$(echo "ssh-rsa ${BASH_REMATCH[2]}" | ssh-keygen -lf - 2>/dev/null | cut -d' ' -f1)
+      [ "${bits:-0}" -ge 3072 ] || continue
+    fi
+    echo "$line"
+  done < "$1"
+}
+
 if ! $dry_run; then
   [ "$(git config gpg.format)" = ssh ] && [ -n "$(git config user.signingkey)" ] || {
     echo "Tag signing is not set up: run, in this checkout," >&2
     echo "  git config --local gpg.format ssh" >&2
     echo "  git config --local user.signingkey '<the public key of the release signing key>'" >&2
+    echo "and, for a key held in 1Password," >&2
     echo "  git config --local gpg.ssh.program /Applications/1Password.app/Contents/MacOS/op-ssh-sign" >&2
     exit 1
   }
@@ -199,6 +225,17 @@ if ! git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$version"; then
   echo "Delete the local tag (git tag -d $version) and release again with the right key." >&2
   exit 1
 fi
-rm -f "$signers"
+strong=$(mktemp)
+strong_signers "$signers" > "$strong"
+if [ ! -s "$strong" ]; then
+  echo "Note: $SIGNERS lists no P-384, P-521 or RSA-3072+ key yet — $version is signed with a key that is being retired."
+elif ! git -c gpg.ssh.allowedSignersFile="$strong" verify-tag "$version" 2>/dev/null; then
+  rm -f "$signers" "$strong"
+  echo "$version is signed with a key that is being retired (Ed25519, P-256, a short RSA), and the installs" >&2
+  echo "already trust a P-384, P-521 or RSA-3072+ key — so it is not pushed." >&2
+  echo "Delete the local tag (git tag -d $version), point user.signingkey at the new key and release again." >&2
+  exit 1
+fi
+rm -f "$signers" "$strong"
 git push origin "$commit:refs/heads/release" "refs/tags/$version"
 echo "Done: release is $version — installs pick it up on their next restart_server."
