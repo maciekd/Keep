@@ -5,7 +5,7 @@ rows hold restored text. With a disabled or empty vault it is a plain pass-throu
 """
 from typing import Generator
 
-from common.logging import fine, info
+from common.logging import fine, info, trace
 from common.vault.Redactor import Redactor, RestoringStream
 from common.vault.Vault import Vault
 from .AbstractLLM import AbstractLLM, Thinking
@@ -26,7 +26,8 @@ class VaultLLM(AbstractLLM):
         return getattr(self.llm, name)
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         if not self.redactor.active:
             vault = self.redactor.vault
             if vault.locked:
@@ -34,11 +35,26 @@ class VaultLLM(AbstractLLM):
             else:
                 fine(f"Vault: empty — {self.llm.name()} stream passed through without hold-back")
             yield from self.llm.create_streaming_completion(messages, thinking=thinking, volatile_tail=volatile_tail,
-                                                            follow_up=follow_up)
+                                                            follow_up=follow_up, stable_head=stable_head)
             return
-        inner = self.llm.create_streaming_completion(self.redactor.redact_messages(messages), thinking=thinking,
-                                                    volatile_tail=volatile_tail, follow_up=follow_up)
+        redacted = self.redactor.redact_messages(messages)
+        inner = self.llm.create_streaming_completion(redacted, thinking=thinking, volatile_tail=volatile_tail,
+                                                    follow_up=follow_up,
+                                                    stable_head=self._redacted_head(messages, redacted, stable_head))
         yield from RestoringStream(inner, self.redactor)
+
+    def _redacted_head(self, messages: list[dict], redacted: list[dict], stable_head: int) -> int:
+        """`stable_head` counted in the redacted trailing turn: a secret swapped inside the head
+        changes its length. 0 when the redacted turn does not start with the redacted head."""
+        content = messages[-1].get("content") if messages else None
+        if not stable_head or not isinstance(content, str):
+            return 0
+        head = self.redactor.redact(content[:stable_head])[0]
+        sent = redacted[-1].get("content")
+        if isinstance(sent, str) and sent.startswith(head):
+            return len(head)
+        trace("Vault: the redacted turn does not start with its redacted head — no stable head handed on")
+        return 0
 
     def create_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL, volatile_tail: int = 0,
                           follow_up: bool = False) -> str:

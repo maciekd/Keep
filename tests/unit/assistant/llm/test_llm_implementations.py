@@ -675,6 +675,39 @@ class TestClaudeLLM:
         assert llm._message_cache_index(volatile_tail=0) == -1
 
     @patch('assistant.llm.ClaudeLLM.config')
+    def test_a_volatile_turn_merged_onto_history_rows_is_cached_up_to_where_it_starts(self, mock_config):
+        """Rows after the last reply (the toolkit preloads) share a message with the volatile
+        turn: the breakpoint goes after them, inside the message, and the bytes sent stay the same."""
+        mock_config.get_api_key.return_value = "k"
+        from assistant.llm.ClaudeLLM import ClaudeLLM
+        rows, turn = "Command result (09:02, voice window only):\nthe voice toolkit", "\n\nMarcus (09:18): Turn off"
+        messages = self._ROUNDS[:-1] + [{"role": "user", "content": rows + turn}]
+        llm = ClaudeLLM("claude-fable-5-2")
+
+        params = llm._build_api_params(messages, thinking=False, stream=True, volatile_tail=1, stable_head=len(rows))
+
+        assert self._marked(params) == [len(params['messages']) - 1]
+        first, second = params['messages'][-1]['content']
+        assert first['text'] == rows and 'cache_control' in first
+        assert second == {"type": "text", "text": turn}
+
+    @patch('assistant.llm.ClaudeLLM.config')
+    @pytest.mark.parametrize("stable_head,follow_up", [(0, False), (10_000, False), (5, True)],
+                             ids=["no rows in the turn", "a head past the turn", "a follow-up round"])
+    def test_a_turn_without_a_usable_head_is_sent_whole(self, mock_config, stable_head, follow_up):
+        mock_config.get_api_key.return_value = "k"
+        from assistant.llm.ClaudeLLM import ClaudeLLM
+        llm = ClaudeLLM("claude-fable-5-2")
+
+        params = llm._build_api_params(self._ROUNDS, thinking=False, stream=True, volatile_tail=1,
+                                       follow_up=follow_up, stable_head=stable_head)
+
+        last = params['messages'][-1]['content']
+        whole = last if isinstance(last, str) else "".join(block['text'] for block in last)
+        assert whole == self._ROUNDS[-1]['content']
+        assert self._marked(params) == [len(params['messages']) - (1 if follow_up else 2)]
+
+    @patch('assistant.llm.ClaudeLLM.config')
     def test_a_follow_up_round_caches_its_whole_tail_for_the_short_tier(self, mock_config):
         """A round after a command ends in the result the next round repeats verbatim and no
         later request does: the breakpoint sits on the last message, volatile tail or not, at

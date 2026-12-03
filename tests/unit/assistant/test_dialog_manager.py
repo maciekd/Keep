@@ -77,11 +77,12 @@ class FakeAI:
     def initialize(self):
         self.initialized = True
 
-    def create_streaming_completion(self, messages, thinking: bool = False, volatile_tail=0, follow_up=False):
+    def create_streaming_completion(self, messages, thinking: bool = False, volatile_tail=0, follow_up=False, stable_head=0):
         # Capture a shallow copy so later mutations don't affect expectations
         self.observed_messages = [msg.copy() for msg in messages]
         self.observed_follow_up = follow_up
         self.observed_volatile_tail = volatile_tail
+        self.observed_stable_head = stable_head
         self.last_response_was_cached = self.cached_flag
         for chunk in self._chunks:
             yield chunk
@@ -439,7 +440,7 @@ class DroppingAI(FakeAI):
         self.attempts = attempts
         self.calls = 0
 
-    def create_streaming_completion(self, messages, thinking: bool = False, volatile_tail=0, follow_up=False):
+    def create_streaming_completion(self, messages, thinking: bool = False, volatile_tail=0, follow_up=False, stable_head=0):
         self.observed_messages = [msg.copy() for msg in messages]
         attempt = self.attempts[self.calls]
         self.calls += 1
@@ -827,7 +828,7 @@ def test_stream_llm_response_with_thinking_passes_flag(monkeypatch):
             super().__init__(["response"])
             self.thinking_flag = None
 
-        def create_streaming_completion(self, messages, thinking=False, volatile_tail=0, follow_up=False):
+        def create_streaming_completion(self, messages, thinking=False, volatile_tail=0, follow_up=False, stable_head=0):
             self.thinking_flag = thinking
             self.observed_messages = [msg.copy() for msg in messages]
             self.last_response_was_cached = False

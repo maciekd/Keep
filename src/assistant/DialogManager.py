@@ -60,6 +60,7 @@ class DialogManager:
     # the first round no later request repeats (ChannelProfile.speculative_turns). A follow-up
     # round is a fresh DialogManager and its tail is the command result, so it stays 0 there.
     volatile_tail = 0
+    stable_head = 0   # see AbstractLLM.create_streaming_completion
 
     # Rough chars-per-token divisor for the live output-token estimate shown on the
     # Telegram "Thinking…" spinner. The <thinking> block is stripped before any token
@@ -478,7 +479,8 @@ class DialogManager:
             try:
                 response = self.ai.create_streaming_completion(messages, thinking=self.thinking,
                                                                volatile_tail=self.volatile_tail,
-                                                               follow_up=self.follow_up)
+                                                               follow_up=self.follow_up,
+                                                               stable_head=self.stable_head)
                 yield from self.process_llm_stream(response, t, time_shown)
                 if (self.stub_dropped and not stub_retried and not self.llm_response.strip()
                         and not self.command_processor.commands_dispatched):

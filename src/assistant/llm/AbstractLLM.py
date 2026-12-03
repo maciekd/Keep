@@ -357,7 +357,8 @@ class AbstractLLM(ABC):
 
     @abstractmethod
     def create_streaming_completion(self, messages: list[dict], thinking: bool = False,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         """
         Create a streaming completion from the llm
 
@@ -366,6 +367,9 @@ class AbstractLLM(ABC):
             thinking: how much to reason (see `Thinking`); a bool is read as FULL / NORMAL
             volatile_tail: see think_with_messages; only an LLM with a prefix cache acts on it
             follow_up: see think_with_messages; only an LLM with a prefix cache acts on it
+            stable_head: with a volatile tail, how many leading characters of the trailing
+                message every later request repeats (history rows the turn was merged onto);
+                an LLM with a prefix cache may end its cached prefix there
 
         Yields:
             String chunks of the response

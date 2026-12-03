@@ -409,6 +409,28 @@ class ClaudeLLM(AbstractLLM):
             'content': [{"type": "text", "text": content, "cache_control": {"type": "ephemeral", "ttl": ttl}}],
         }
 
+    def _history_ttl(self, follow_up: bool) -> str:
+        return self.FOLLOW_UP_CACHE_TTL if follow_up or self.per_request_prefix else self.history_cache_ttl
+
+    @staticmethod
+    def _split_at_stable_head(message: dict, stable_head: int, ttl: str) -> dict | None:
+        """The trailing user turn as two text blocks, the first — its `stable_head` leading
+        characters — carrying the history breakpoint; None when the turn has no such head.
+        History rows that stand after the last reply (toolkit preloads, command results, notes)
+        are merged with the volatile turn into one message: a breakpoint on the reply before
+        it left them uncached on every partial transcript of an utterance. The blocks hold the
+        message's bytes unchanged, and only requests with a volatile tail are split, so a
+        later request still reads the entry that ends on the reply before the turn."""
+        content = message['content']
+        if message['role'] != 'user' or not isinstance(content, str) or not 0 < stable_head < len(content):
+            return None
+        head, rest = content[:stable_head], content[stable_head:]
+        if not head.strip() or not rest.strip():
+            return None
+        return {'role': 'user', 'content': [
+            {"type": "text", "text": head, "cache_control": {"type": "ephemeral", "ttl": ttl}},
+            {"type": "text", "text": rest}]}
+
     def _split_test_suite_tail(self, anthropic_messages: list[dict], system) -> None:
         """See TEST_SUITE_CACHED_TAIL: the user turn starting with it becomes two text blocks —
         the toolkit result with a breakpoint, the rest (the test's query, or on an older model
@@ -436,7 +458,7 @@ class ClaudeLLM(AbstractLLM):
         trace("Claude cache: test suite — no turn starts with the toolkit result, nothing split")
 
     def _build_api_params(self, messages: list[dict], thinking: Thinking | bool, stream: bool, volatile_tail: int = 0,
-                          follow_up: bool = False) -> dict:
+                          follow_up: bool = False, stable_head: int = 0) -> dict:
         """Build common API call parameters."""
         full = Thinking.of(thinking).full   # MORE is an ordinary request here: effort is high regardless
         self._cache_messages = messages     # what _log_cache_usage reports against the usage
@@ -453,9 +475,6 @@ class ClaudeLLM(AbstractLLM):
         if follow_up:
             trace(f"Claude cache: follow-up round — the tail is cached for {self.FOLLOW_UP_CACHE_TTL}, "
                   "the next round reads it")
-        elif volatile_tail:
-            trace(f"Claude cache: {volatile_tail} trailing message(s) no later request repeats — "
-                  f"history breakpoint on message {index}")
         if index == -1 and self._carries_image(anthropic_messages[-1]):
             # The history keeps an image turn as its text alone (RequestProcessor), so the
             # turn as sent never comes back: the breakpoint goes on the message before it.
@@ -463,8 +482,18 @@ class ClaudeLLM(AbstractLLM):
             index = -2
         if self.prompt_cache and self.TEST_SUITE_CACHED_TAIL:
             self._split_test_suite_tail(anthropic_messages, system)
-        if self.prompt_cache and len(anthropic_messages) >= max(2, -index):
-            ttl = self.FOLLOW_UP_CACHE_TTL if follow_up or self.per_request_prefix else self.history_cache_ttl
+        split = None
+        if self.prompt_cache and volatile_tail == 1 and not follow_up and stable_head > 0 and anthropic_messages:
+            split = self._split_at_stable_head(anthropic_messages[-1], stable_head, self._history_ttl(follow_up))
+        if split is not None:
+            trace(f"Claude cache: the trailing turn starts with {stable_head} chars every later request "
+                  "repeats — history breakpoint after them, inside the turn")
+            anthropic_messages[-1] = split
+        elif self.prompt_cache and len(anthropic_messages) >= max(2, -index):
+            if volatile_tail and not follow_up:
+                trace(f"Claude cache: {volatile_tail} trailing message(s) no later request repeats — "
+                      f"history breakpoint on message {index}")
+            ttl = self._history_ttl(follow_up)
             cached = self._with_cache_breakpoint(anthropic_messages[index], ttl)
             if cached is not None:
                 anthropic_messages[index] = cached
@@ -727,14 +756,15 @@ class ClaudeLLM(AbstractLLM):
         info(f"Claude request cancelled: hung up on {self._connection.cut()} connection(s).")
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         self._ensure_initialized()
         self._cancelled = False
         self._last_stop_reason = None
         self._usage = LLMUsage()
 
         api_params = self._build_api_params(messages, thinking, stream=True, volatile_tail=volatile_tail,
-                                            follow_up=follow_up)
+                                            follow_up=follow_up, stable_head=stable_head)
         self._connection.reset()
         self._streaming = token = object()
         try:

@@ -265,7 +265,8 @@ class GeminiLLM(AbstractLLM):
         return system_instruction, gemini_messages
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         self._ensure_initialized()
 
         system_instruction, gemini_messages = self._convert_messages(messages)

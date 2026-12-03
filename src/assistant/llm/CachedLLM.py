@@ -36,7 +36,8 @@ class CachedLLM(AbstractLLM):
         self.last_served_responses: list[str] | None = None
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         # Key the cache on the clean user utterance supplied via cache_query, NOT on
         # messages[-1]["content"]. The final message carries per-request volatile context
         # (sensor states, temperatures, timestamps, trailing language/brevity directives)
@@ -48,7 +49,7 @@ class CachedLLM(AbstractLLM):
         if not query:
             self.last_response_was_cached = False
             yield from self.llm.create_streaming_completion(messages, thinking=thinking, volatile_tail=volatile_tail,
-                                                            follow_up=follow_up)
+                                                            follow_up=follow_up, stable_head=stable_head)
             return
         response_counts = self.db.get_response_counts_for_query(query)
         cachable_count = sum(count for _, count in response_counts)
@@ -71,7 +72,7 @@ class CachedLLM(AbstractLLM):
 
         self.last_response_was_cached = False
         yield from self.llm.create_streaming_completion(messages, thinking=thinking, volatile_tail=volatile_tail,
-                                                        follow_up=follow_up)
+                                                        follow_up=follow_up, stable_head=stable_head)
 
     def invalidate_served_response(self, reason: str) -> int:
         """Mark every row backing the most recently served cached response as not_cachable.

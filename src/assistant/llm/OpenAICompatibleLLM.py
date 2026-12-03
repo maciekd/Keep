@@ -556,7 +556,8 @@ class OpenAICompatibleLLM(ChatGPTLLM):
         self.replay_store().remember_reply(reply, reasoning, verbatim)
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
-                                    volatile_tail: int = 0, follow_up: bool = False) -> Generator[str, None, None]:
+                                    volatile_tail: int = 0, follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         """Reasoning deltas (`reasoning_content`) are yielded wrapped in <thinking> tags, the reply
         text after them through the class's `_Content`; the `tool_calls` deltas (merged by index)
         are yielded as call text in the active format at the end. The stream's progress chunks

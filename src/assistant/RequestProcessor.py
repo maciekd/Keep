@@ -684,6 +684,7 @@ class RequestProcessor:
         self.dialog_manager.messages = prompt_manager.get_messages(extended_thinking=use_prompt_hack,
                                                                    time_note=self.time_note,
                                                                    window=profile_for(self.ctx.source).window).copy()
+        self.dialog_manager.stable_head = self._stable_head(self.dialog_manager.messages)
         self.dialog_manager.thinking = use_native_thinking
 
         source = self.ctx.source
@@ -790,6 +791,22 @@ class RequestProcessor:
         saved = f", saved as {' and '.join(self._image_paths)}" if self._image_paths else ""
         them = "it" if count == 1 else "them"
         return f"The message carries {photos}{saved}. A past turn keeps {them} only as this note."
+
+    def _stable_head(self, messages: list[dict]) -> int:
+        """How many leading characters of the trailing turn are history rows — what stands in
+        front of this request's note. Only a request with a volatile tail has a use for it: its
+        prefix cache can end there instead of on the reply before the turn, which left the rows
+        since that reply (the toolkit preloads above all) uncached on every partial transcript."""
+        if not self.dialog_manager.volatile_tail or not self.time_note or not messages:
+            return 0
+        content = messages[-1].get("content")
+        tail = "\n\n" + self.time_note
+        if messages[-1].get("role") != "user" or not isinstance(content, str) or not content.endswith(tail):
+            trace("The trailing turn is this request's alone — no history rows in it to cache")
+            return 0
+        head = len(content) - len(tail)
+        trace(f"The trailing turn starts with {head} chars of history rows, cacheable ahead of the volatile turn")
+        return head
 
     def _turn_note(self, prompt_manager, byte_prefix_tail: bool) -> str | None:
         """The note row sent in front of the query: the clock on a byte-prefix request, and

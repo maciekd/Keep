@@ -90,7 +90,17 @@ class TestOutbound:
         inner.create_streaming_completion.return_value = iter(["ok"])
         list(wrapped.create_streaming_completion(messages, thinking=True))
         inner.create_streaming_completion.assert_called_once_with(REDACTED, thinking=True, volatile_tail=0,
-                                                                 follow_up=False)
+                                                                 follow_up=False, stable_head=0)
+
+    def test_the_stable_head_is_counted_in_the_redacted_turn(self, wrapped, inner):
+        """A secret swapped inside the head changes its length: the inner LLM must split the
+        turn it is sent where the caller's turn was split."""
+        head = f"Command result: call {MOBILE}"
+        inner.create_streaming_completion.return_value = iter(["ok"])
+        list(wrapped.create_streaming_completion([{"role": "user", "content": head + "\n\nMarcus: do it"}],
+                                                 volatile_tail=1, stable_head=len(head)))
+        sent, kwargs = inner.create_streaming_completion.call_args
+        assert sent[0][0]["content"][:kwargs["stable_head"]] == f"Command result: call {PH_MOBILE}"
 
 
 @pytest.mark.unit
@@ -199,7 +209,7 @@ class TestEmptyVault:
         inner.create_streaming_completion.return_value = iter(chunks)
         assert list(passthrough.create_streaming_completion(messages, thinking=True)) == chunks
         inner.create_streaming_completion.assert_called_once_with(messages, thinking=True, volatile_tail=0,
-                                                                 follow_up=False)
+                                                                 follow_up=False, stable_head=0)
         assert inner.create_streaming_completion.call_args.args[0] is messages
 
     def test_non_streaming_calls_forward_the_very_same_list(self, passthrough, inner, messages):

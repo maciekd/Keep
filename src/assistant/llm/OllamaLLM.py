@@ -534,7 +534,8 @@ class OllamaLLM(AbstractLLM):
 
     def create_streaming_completion(self, messages: list[dict], thinking: Thinking | bool = Thinking.NORMAL,
                                     num_predict: int | None = None, volatile_tail: int = 0,
-                                    follow_up: bool = False) -> Generator[str, None, None]:
+                                    follow_up: bool = False,
+                                    stable_head: int = 0) -> Generator[str, None, None]:
         """Native thinking (the chunk's `thinking` field) is yielded wrapped in <thinking> tags,
         so the command processor swallows and times it exactly like a prompted thinking block.
         `thinking` is ignored: the model thinks whenever it can (see thinks())."""
