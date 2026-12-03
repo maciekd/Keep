@@ -1,7 +1,9 @@
 """docs/site.py builds the Pages site for CI and previews it locally: one page's failure must fail the build without
 taking the other pages with it, and the preview has to notice exactly the files a page is made from."""
 import importlib.util
+import io
 import os
+from email.message import Message
 from types import SimpleNamespace
 
 import pytest
@@ -132,3 +134,78 @@ def test_only_what_a_push_would_publish_is_served_from_the_checkout(site, tmp_pa
     assert site.repo_file(tmp_path, "install.sh") == (b"echo boat", "text/plain; charset=utf-8")
     for private in ("memory/bank.md", "config.yaml", "memory", "../" + tmp_path.name + "/config.yaml", "missing.md"):
         assert site.repo_file(tmp_path, private) is None, private
+
+
+def get(site, root, path, asked=None):
+    """What the preview answers a GET of `path` with — status, headers, body — without a socket."""
+    handler = site.Preview.__new__(site.Preview)
+    handler.directory, handler.path, handler.headers = str(root), path, Message()
+    if asked:
+        handler.headers["Range"] = asked
+    handler.command, handler.request_version, handler.requestline = "GET", "HTTP/1.1", f"GET {path} HTTP/1.1"
+    handler.client_address, handler.wfile = ("127.0.0.1", 0), io.BytesIO()
+    handler.do_GET()
+    head, _, body = handler.wfile.getvalue().partition(b"\r\n\r\n")
+    status, *headers = head.decode().split("\r\n")
+    return int(status.split()[1]), dict(line.split(": ", 1) for line in headers), body
+
+
+@pytest.fixture
+def recording(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "MEDIA", {"sails.mp4": "docs/images/sails_recording.mp4"})
+    (tmp_path / "sails.mp4").write_bytes(bytes(range(100)))
+    return tmp_path
+
+
+@pytest.mark.parametrize("asked, first, last", [("bytes=10-19", 10, 19), ("bytes=-10", 90, 99), ("bytes=40-", 40, 99)])
+def test_the_preview_answers_a_range_of_a_video_with_that_part_alone(site, recording, asked, first, last):
+    """Safari plays a video only from a server that does: the part, where it lies in the whole, and its own length."""
+    status, headers, body = get(site, recording, "/sails.mp4", asked)
+
+    assert status == 206
+    assert body == bytes(range(first, last + 1))
+    assert headers["Content-Range"] == f"bytes {first}-{last}/100"
+    assert int(headers["Content-Length"]) == len(body)
+    assert headers["Content-Type"] == "video/mp4"
+
+
+@pytest.mark.parametrize("asked", [None, "bytes=0-", "bytes=200-300", "bytes=0-1,5-9"])
+def test_the_preview_answers_with_the_whole_video_when_no_part_of_it_is_asked_for(site, recording, asked):
+    status, headers, body = get(site, recording, "/sails.mp4", asked)
+
+    assert status == 200
+    assert body == bytes(range(100))
+    assert "Content-Range" not in headers
+    assert headers["Accept-Ranges"] == "bytes"
+
+
+def test_the_preview_has_no_media_the_build_did_not_write(site, recording):
+    (recording / "sails.mp4").unlink()
+
+    assert get(site, recording, "/sails.mp4")[0] == 404
+
+
+def test_the_preview_answers_a_range_of_a_repository_file_too(site, tmp_path, monkeypatch):
+    repo = empty_repo(tmp_path / "repo")
+    (repo / "harbour.bin").write_bytes(b"0123456789")
+    monkeypatch.setattr(site, "REPO", repo)
+
+    status, headers, body = get(site, tmp_path, site.REPO_PATH + "harbour.bin", "bytes=2-5")
+
+    assert (status, body, headers["Content-Range"]) == (206, b"2345", "bytes 2-5/10")
+
+
+def test_the_preview_notices_a_new_recording_and_one_that_is_not_there_yet_is_no_change(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "PAGES", {})
+    monkeypatch.setattr(site, "MEDIA", {"sails.mp4": "docs/images/sails_recording.mp4"})
+    video = tmp_path / "docs" / "images" / "sails_recording.mp4"
+    video.parent.mkdir(parents=True)
+
+    missing = site.snapshot(tmp_path)
+    assert site.changed(missing, site.snapshot(tmp_path)) == []
+
+    video.write_bytes(b"frames")
+    recorded = site.snapshot(tmp_path)
+    os.utime(video, ns=(1, 1))
+    assert site.changed(missing, recorded) == [video]
+    assert site.changed(recorded, site.snapshot(tmp_path)) == [video]
