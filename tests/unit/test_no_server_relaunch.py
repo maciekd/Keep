@@ -343,3 +343,16 @@ def test_a_sender_nobody_faked_hands_the_relay_nothing():
     devices = _a_registered_phone()
     with pytest.raises(RuntimeError, match="push relay"):
         Sender(devices).deliver(devices.all()[0], "notice", "", "The laundry is done.")
+
+
+@pytest.mark.unit
+def test_an_interpreter_a_test_starts_keeps_its_config_copies_out_of_the_installs_cache():
+    """A test of the launcher's import chain migrates a fixture config in a fresh interpreter, where
+    no monkeypatch reaches: its copies piled up in the real cache/config-backups (78 by 2026-12-03)."""
+    from pathlib import Path
+    from common.Paths import AISERVER_DIR, CACHE_DIR, SRC_DIR
+    code = "from common import ConfigBackups; print(ConfigBackups.folder().resolve())"
+    out = subprocess.run([sys.executable, "-c", code], cwd=AISERVER_DIR, capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "PYTHONPATH": str(SRC_DIR)})
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert CACHE_DIR.resolve() not in Path(out.stdout.strip().splitlines()[-1]).parents

@@ -4,7 +4,7 @@ import stat
 
 import pytest
 
-from common import ConfigMigrations, ConfigStore, PrivateFile
+from common import ConfigBackups, ConfigMigrations, ConfigStore, PrivateFile
 from common.ConfigManager import ConfigManager
 
 
@@ -49,6 +49,15 @@ class TestPrivateFile:
         PrivateFile.copy(source, tmp_path / "backup.yaml")
         assert mode(tmp_path / "backup.yaml") == 0o600 and mode(source) == 0o664
 
+    def test_a_copy_over_a_file_anyone_could_read_is_the_owners_alone(self, tmp_path, loose_umask):
+        source = tmp_path / "config.yaml"
+        source.write_text("a: 1\n")
+        target = tmp_path / "backup.yaml"
+        target.write_text("an older copy, longer than the new one\n")
+        target.chmod(0o644)
+        PrivateFile.copy(source, target)
+        assert mode(target) == 0o600 and target.read_text() == "a: 1\n"
+
 
 @pytest.mark.unit
 class TestTheWritersOfConfigYaml:
@@ -57,7 +66,7 @@ class TestTheWritersOfConfigYaml:
         path.write_text("owner_name: Marcus\n")
         path.chmod(0o600)
         monkeypatch.setenv("FLOXY_CONFIG", str(path))
-        monkeypatch.setattr(ConfigStore, "BACKUP_DIR", tmp_path / "backups")
+        monkeypatch.setenv(ConfigBackups.FOLDER_ENV, str(tmp_path / "backups"))
         monkeypatch.setattr(ConfigStore, "_reload", lambda: None)
         ConfigStore._rewrite_locked(lambda data: data.__setitem__("owner_name", "Charlotte"))
         assert "Charlotte" in path.read_text() and mode(path) == 0o600
@@ -68,8 +77,8 @@ class TestTheWritersOfConfigYaml:
         path = tmp_path / "config.yaml"
         path.write_text("owner_name: Marcus\n")
         path.chmod(0o644)
-        monkeypatch.setattr(ConfigStore, "BACKUP_DIR", tmp_path / "backups")
-        ConfigStore._backup(path)
+        monkeypatch.setenv(ConfigBackups.FOLDER_ENV, str(tmp_path / "backups"))
+        ConfigBackups.take(path)
         (backup,) = (tmp_path / "backups").iterdir()
         assert mode(backup) == 0o600
 
@@ -77,7 +86,7 @@ class TestTheWritersOfConfigYaml:
         path = tmp_path / "config.yaml"
         path.write_text("enabled_integrations: [Gmail]\ngmail:\n  username: m@mlab.test\n  password: app-password-1\n")
         path.chmod(0o600)
-        monkeypatch.setattr(ConfigMigrations, "BACKUP_DIR", tmp_path / "backups")
+        monkeypatch.setenv(ConfigBackups.FOLDER_ENV, str(tmp_path / "backups"))
         assert ConfigMigrations.run(str(path)), "the fixture no longer needs a migration"
         ConfigMigrations.take_note()
         assert mode(path) == 0o600

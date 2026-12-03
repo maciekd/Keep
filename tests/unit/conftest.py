@@ -20,6 +20,12 @@ os.chdir(aiserver_dir)
 # Add AIServer/src to Python path (mirrors pytest.ini pythonpath for non-pytest imports)
 sys.path.insert(0, str(aiserver_dir / "src"))
 
+# No unit test leaves a copy of a config in the install's cache/config-backups: the environment
+# carries the folder, so an interpreter a test starts (the launcher's import chain over a config
+# that needs migrating) writes its copy here too, where no monkeypatch reaches.
+import tempfile
+os.environ["KEEP_CONFIG_BACKUP_DIR"] = tempfile.mkdtemp(prefix="keep-config-backups-")
+
 # No unit test plays or records: importing the real sounddevice initialises PortAudio, and eight
 # workers doing that at once queue up behind coreaudiod (~0.3 s of the wall time). Tests that
 # care about a call patch it where it is used, exactly as they would the real module.
