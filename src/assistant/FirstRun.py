@@ -115,8 +115,8 @@ This server runs on Linux. Photos, Reminders, HomeClaw and microphones and speak
 Mac: list_integrations shows them as "needs macOS" — never offer them, and never send the user to System Settings.
 
 1. Telegram — the chat on the user's phone.
-The server answers this machine only until `interfaces.lan_access` is on, which the phone app needs (the setup
-toolkit has the warning that goes with it): say so when the user asks for the app or for voice, not before.
+The Keep App is also a good option (can be downloaded from the Keep github page) but needs interfaces.lan_access on
+and Tailscale for access outside of local network.
 
 2. Mail and calendar, whichever the user has: list_integrations names the integrations, config_help what each needs.
 
@@ -134,6 +134,8 @@ every night. That's when you start being able to be truly helpful and create val
 <!-- /linux -->
 <!-- mac -->
 1. Telegram — the chat on the user's phone, and the lifeline for step 2, which closes this terminal.
+The Keep App is also a good option (can be downloaded from the Keep github page) but needs interfaces.lan_access on
+and Tailscale for access outside of local network.
 
 2. Full Disk Access — needed for Messages database and other integrations. You can open the dialog for the user 
 with run show_full_disk_access_setting(). Once the user selects quit the terminal and the console close; 
