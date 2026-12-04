@@ -10,6 +10,7 @@ import pytest
 from assistant.RequestProcessor import (_build_error_round_reply, _build_repeated_round_reply,
                                         _command_result_for_history, _with_silent_commands)
 from assistant.commands.CommandProcessor import CommandProcessor
+from assistant.integration.VehicleProvider import Fleet, VehicleSpec
 from assistant.prompt.MessageHistory import MessageHistory
 from tests.unit.waiting import FAILURE_BOUND
 
@@ -102,3 +103,60 @@ class TestARoundsResultsShareTheHistoryCap:
         assert processor.result_parts == [PAGE]
         row = stored(_command_result_for_history(f"result: \n{processor.command_reply}"), processor.result_parts)
         assert row.count("P") == CAP and "B" not in row.replace("result", "")
+
+
+@pytest.fixture
+def running_processor():
+    """A processor that runs what it is handed, as the server's does."""
+    processor = CommandProcessor(test_suite_mode=False)
+    with patch.object(processor, "_log_command_reply"):
+        yield processor
+    processor.kill()
+
+
+def reply_with(processor, *calls, results: dict):
+    """One reply's commands through the worker: a name of *results* is a fetch handing its
+    text back from the background, every other one runs as the commands have it."""
+    real_run = processor.commands.run
+
+    def run(name, params):
+        if name in results:
+            processor.commands.background_command(lambda _: results[name], None)
+            return ""
+        return real_run(name, params)
+
+    dialog_manager = Mock(is_killed=False)
+    provider = Mock()
+    provider.name = "Tesla"
+    provider.vehicles.return_value = [VehicleSpec("family", "Family Model Y", "VIN1", ("Family Model Y",), is_default=True)]
+    provider.navigate_to.return_value = "Sent 'Storgatan 1' to Family Model Y."
+    with patch("assistant.commands.Commands.vehicles.fleet", return_value=Fleet([provider])), \
+         patch.object(processor.commands, "run", side_effect=run):
+        for name, params in calls:
+            processor.invoke_command(name, params, dialog_manager)
+        processor.command_queue.join()
+        assert processor.commands.wait_for_background(timeout=FAILURE_BOUND)
+    return provider
+
+
+@pytest.mark.unit
+class TestACommandThatSucceedsWithoutAWordInTheBackground:
+    """The car commands hand the model nothing on success, like an inline command — but from
+    the background lane, where the processor's count of inline commands does not see them."""
+
+    def test_a_destination_sent_to_the_car_alone_leaves_no_result_and_no_round_to_wait_for(self, running_processor):
+        provider = reply_with(running_processor, ("car_navigate", ["family", "Storgatan 1"]), results={})
+        assert provider.navigate_to.call_args.args[1] == "Storgatan 1"
+        assert running_processor.command_reply is None and running_processor.result_parts == []
+        assert not running_processor.command_running_in_background
+
+    @pytest.mark.xfail(strict=True, reason="a car command runs in the background and succeeds without output, so it is "
+                                           "neither in the round's result nor among silent_commands: beside a fetch "
+                                           "the result holds the fetch alone, the misreading 5545621 fixed for inline "
+                                           "commands")
+    def test_a_destination_sent_beside_a_fetch_is_named_under_the_fetchs_result(self, running_processor):
+        reply_with(running_processor, ("car_navigate", ["family", "Storgatan 1"]), ("load_calendar", []),
+                   results={"load_calendar": "Dentist 14:00"})
+        assert running_processor.result_parts == ["Dentist 14:00"]
+        told = _with_silent_commands(running_processor.command_reply, running_processor.silent_commands)
+        assert told.startswith("Dentist 14:00") and "car_navigate" in told

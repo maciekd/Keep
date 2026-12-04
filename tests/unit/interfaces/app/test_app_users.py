@@ -577,3 +577,45 @@ class TestWhoStaysAndWhoLeaves:
         transport.transcript_of(charlotte.conversation).flush(closed=True)
         assert not (tmp_path / transcript_module.USERS_FOLDER / f"{charlotte.id}.json").exists()
         assert transport.transcript.items() == []
+
+
+class TestWhatAListThatIsNobodysKeeps:
+    def test_a_word_to_a_conversation_no_user_has_writes_no_file(self, hub, transport, charlotte, tmp_path):
+        """A reply on its way to a user the last run still knew: the id is nobody's now."""
+        nobodys = conversation_of("0" * 32)
+        assert transport.send_text(nobodys, "a late word")
+        transport.transcript_of(nobodys).flush(closed=True)
+        assert [path.stem for path in (tmp_path / transcript_module.USERS_FOLDER).glob("*.json")] in ([], [charlotte.id])
+        assert "a late word" not in charlotte.notices() and transport.transcript.items() == []
+
+    @pytest.mark.xfail(strict=True, reason="a picture or a command result written to the list of a user who has left "
+                                           "is put in the shared media folder (AppTransport._keep_picture / "
+                                           "_keep_result) before the dropped list takes its item, and nothing ever "
+                                           "deletes it: Transcript.drop says it is kept nowhere")
+    def test_a_picture_and_a_result_on_their_way_to_a_user_who_left_leave_no_file(
+            self, hub, transport, charlotte, tmp_path):
+        transport.users.drop(charlotte.id, "asked to")
+        transport.send_photo(charlotte.conversation, b"not a real picture", "The driveway")
+        row = transport.send_command_line(charlotte.conversation, "google(plumber)")
+        transport.finish_command_line(charlotte.conversation, row, "google(plumber)", "done", "Three plumbers nearby.")
+        media = tmp_path / transcript_module.MEDIA_FOLDER
+        assert not media.exists() or list(media.iterdir()) == []
+
+
+class TestAUserWithNoFreeName:
+    def test_they_are_left_out_and_everybody_after_them_is_still_reached_by_name(self, hub, transport):
+        """Both of a user's names answer to something else: that user has no destination, and
+        the users listed after them keep theirs."""
+        elsewhere = []
+        for name in ("Charlotte", "Charlotte-app"):
+            Destinations.register(Destinations.Destination(name, Destinations.KIND_CHAT,
+                                                           lambda text, name=name: elsewhere.append((name, text)) or True))
+        charlotte = Member(transport, IPAD, "Charlotte")
+        frances = Member(transport, PIXEL, "Frances")
+        hers = charlotte.notices()
+        assert Destinations.send("Frances", "Dinner is ready.") == "" and frances.notices()[-1] == "Dinner is ready."
+        assert Destinations.send("Marcus", "The plumber comes at nine.") == ""
+        for name in ("Charlotte", "Charlotte-app"):
+            Destinations.send(name, "to whoever held the name")
+        assert [name for name, _ in elsewhere] == ["Charlotte", "Charlotte-app"]
+        assert charlotte.notices() == hers

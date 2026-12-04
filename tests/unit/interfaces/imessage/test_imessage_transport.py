@@ -1390,6 +1390,21 @@ class TestDestinations:
             assert ALICE in Destinations.names()
             assert Destinations.send(ALICE, "hello") == "" and chat.host.sent(ALICE) == ["hello"]
 
+    def test_a_person_whose_imessage_name_is_somebody_elses_is_still_reached_under_another(self, chat):
+        """`Charlotte-imessage` answers to something else (a Telegram group of that title): it
+        keeps the name, and her bubbles still have a destination of their own to go by."""
+        theirs = Mock(return_value=True)
+        Destinations.register(Destinations.Destination("Charlotte-imessage", Destinations.KIND_GROUP, theirs))
+        chat.transport._register_destinations()
+        assert Destinations.send("Charlotte-imessage", "to the group") == ""
+        theirs.assert_called_once()
+        assert chat.host.sent(CHARLOTTE) == []
+        hers = Destinations.find(CHARLOTTE)
+        assert hers is not None and hers.name not in ("Charlotte", "Charlotte-imessage", CHARLOTTE)
+        assert Destinations.name_key(hers.name).startswith("charlotte-imessage")
+        assert Destinations.send(hers.name, "a bubble") == "" and chat.host.sent(CHARLOTTE) == ["a bubble"]
+        assert Destinations.find("Charlotte") is None, "the bare name is the app's, never a fallback of the chat's"
+
     def test_a_name_somebody_else_registered_is_left_to_them(self, chat):
         theirs = Mock(return_value=True)
         Destinations.register(Destinations.Destination("Family", Destinations.KIND_GROUP, theirs))
