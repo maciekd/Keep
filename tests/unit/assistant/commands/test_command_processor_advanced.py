@@ -7,6 +7,9 @@ from unittest.mock import Mock, MagicMock, patch
 import pytest
 
 from assistant.commands.CommandProcessor import CommandProcessor
+from assistant.commands.formats.InvokeFormat import InvokeFormat, render_call
+from assistant.commands.formats.KeepFormat import KeepFormat
+from assistant.commands.formats.RescueFormat import RescueFormat
 from assistant.AssistantEvents import AssistantObserver, observers
 from tests.unit.waiting import FAILURE_BOUND
 
@@ -2459,6 +2462,72 @@ class TestFabricatedResults:
         raw = "Here you go. " + self.FAKE
         processor.process(raw, dm)
         assert processor.kept_of(raw) == "Here you go. "
+
+    # A call that quotes the tag (issue #262: a report_issue describing the failure was cut in
+    # half at the tag inside its own text, and never ran).
+    NOTE = "One reply wrote its own <function_results> block after a call, and </function_results> too."
+    QUOTING = f'remember("""{NOTE}""")'
+
+    @pytest.fixture
+    def ran(self, processor):
+        """The calls the processor dispatched, as (name, params), in place of running them."""
+        calls = []
+
+        def dispatch(name, params, dialog_manager):
+            calls.append((name, params))
+            processor.commands_dispatched += 1
+        processor.invoke_command = dispatch
+        return calls
+
+    @staticmethod
+    def _stream(processor, dm, reply: str, size: int) -> str:
+        shown = [processor.process(reply[at:at + size], dm) for at in range(0, len(reply), size)]
+        shown.append(processor.flush_buffer(dm))
+        return "".join(text for text in shown if text)
+
+    @pytest.mark.parametrize("size", [1, 7, 1000])
+    def test_the_tag_inside_a_calls_value_is_the_text_the_call_runs_with(self, processor, dm, ran, size):
+        shown = self._stream(processor, dm, f"On it.\n{self.QUOTING}\nSaved.", size)
+        assert ran == [("remember", [self.NOTE])]
+        assert not processor.reply_cut and processor.unterminated_command_report is None
+        assert shown.split() == ["On", "it.", "Saved."]
+
+    @pytest.mark.parametrize("size", [1, 7, 1000])
+    def test_a_results_block_after_the_call_that_quoted_the_tag_is_still_cut(self, processor, dm, ran, size):
+        self._stream(processor, dm, f"{self.QUOTING} {self.FAKE}turn_on(other) Sent.", size)
+        assert ran == [("remember", [self.NOTE])]
+        assert processor.reply_cut
+
+    def test_kept_of_keeps_the_call_that_quoted_the_tag_whole(self, processor, dm, ran):
+        raw = f"{self.QUOTING} {self.FAKE}turn_on(other) Sent."
+        processor.process(raw, dm)
+        kept = processor.kept_of(raw)
+        assert kept.rstrip() == self.QUOTING
+
+    def test_a_call_the_reply_never_closed_is_reported_as_not_run_whatever_it_quoted(self, processor, dm, ran):
+        self._stream(processor, dm, f'remember("""{self.NOTE}', 7)
+        assert ran == [] and not processor.reply_cut
+        assert "remember" in processor.take_unterminated_command_report()
+
+    @pytest.fixture
+    def invoke(self, processor):
+        """The processor reading Claude's block beside Keep's syntax, with `remember`'s one parameter declared."""
+        names = processor.possible_commands
+        processor.format = RescueFormat(KeepFormat(names), [InvokeFormat(names, table={"remember": ["text"]})])
+        return processor
+
+    def test_the_tag_inside_a_parameter_of_a_block_is_the_value(self, invoke, dm, ran):
+        self._stream(invoke, dm, render_call("remember", [("text", self.NOTE)]) + "\nSaved.", 7)
+        assert ran == [("remember", [self.NOTE])]
+        assert not invoke.reply_cut
+
+    def test_a_results_block_between_the_invokes_of_an_open_block_is_still_cut(self, invoke, dm, ran):
+        """The tool loop written inside one wrapper: the second invoke rests on the invented result."""
+        first, second = (f'<invoke name="remember">\n<parameter name="text">{text}</parameter>\n</invoke>\n'
+                         for text in ("the hall is split", "the vacuum knows it"))
+        self._stream(invoke, dm, f"<function_calls>\n{first}{self.FAKE}{second}</function_calls>", 7)
+        assert invoke.reply_cut
+        assert ("remember", ["the vacuum knows it"]) not in ran
 
 
 class TestTurnStart:

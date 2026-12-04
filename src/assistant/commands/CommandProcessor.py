@@ -57,6 +57,7 @@ class CommandProcessor:
     # results: the stream is cut where the tag opens, the calls before it ran as usual, their
     # real results come back in the follow-up round, and the stored turn ends at the last of
     # them (`kept_of`), so the history never shows the model its own invented results.
+    # The tag inside a call is that call's text, not a block (`_results_block_at`).
     FABRICATED_RESULTS_OPEN = "<function_results"
     # The after-the-fetch guard (issue #134): once a reply has dispatched a stop-and-wait
     # command (Commands.is_stop_and_wait — the toolkits' sections and the three loads), its
@@ -805,7 +806,7 @@ class CommandProcessor:
 
         self.debug(f"content: '{content}' previous_content_buffer: '{self.previous_content_buffer}'")
 
-        if (at := self.previous_content_buffer.find(self.FABRICATED_RESULTS_OPEN)) >= 0:
+        if (at := self._results_block_at(self.previous_content_buffer, self._mid_line)) >= 0:
             # The calls before the tag run as usual; the tag and all after it are dropped.
             head, dropped = self.previous_content_buffer[:at], self.previous_content_buffer[at:]
             self.previous_content_buffer = ""
@@ -852,7 +853,7 @@ class CommandProcessor:
             if self._streaming:
                 tail_pos = self._partial_tail(self.previous_content_buffer)
                 if tail_pos == 0:
-                    self.debug("the whole buffer may open a results block — retaining it")
+                    self.debug("the whole buffer may open a results block or a line tag — retaining it")
                     return None
                 if tail_pos > 0:
                     self.debug(f"retaining partial command tail at pos {tail_pos}")
@@ -994,10 +995,35 @@ class CommandProcessor:
         self._cut_reply(self.FETCH_CUT_NOTE.format(fetch=fetch, dropped=dropped))
 
     def _partial_tail(self, buffer: str) -> int:
-        """Where a possible start of a call or of a `<function_results` tag begins at the end
-        of the buffer: text to hold until the next chunk says what it is; -1 when none."""
-        tails = [pos for pos in (self.format.partial_tail(buffer, self._mid_line), self._results_tail(buffer)) if pos >= 0]
+        """Where a possible start of a call, of a `<function_results` tag or of a line break
+        tag (a call may start behind one) begins at the end of the buffer: text to hold until
+        the next chunk says what it is; -1 when none."""
+        tails = [pos for pos in (self.format.partial_tail(buffer, self._mid_line), self._results_tail(buffer),
+                                 CommandParser.line_tag_tail(buffer)) if pos >= 0]
         return min(tails) if tails else -1
+
+    def _results_block_at(self, text: str, mid_line: bool = False) -> int:
+        """Where a results block of the model's own opens in `text`, -1 when none does. The
+        tag inside a call's value is text the call quotes — a `report_issue` or
+        `self_analysis` describing the failure was cut in half there and never ran (issue
+        #262) — in a call still open too: its end decides, or the stream's end reports the
+        call as not run."""
+        at = 0
+        while (tag := text.find(self.FABRICATED_RESULTS_OPEN, at)) >= 0:
+            start = self.format.find_start(text[at:], mid_line)
+            if start < 0 or at + start > tag:
+                return tag
+            start += at
+            end = self.format.call_end(text[start:])
+            if not 0 < end <= tag - start:   # the tag stands in the call, or behind its opening
+                if not self.format.in_value(text[start:], tag - start):
+                    return tag
+                if end <= 0:
+                    self.debug("a results tag in a value of a call still open — the call's text so far")
+                    return -1
+                trace(f"A {self.FABRICATED_RESULTS_OPEN} tag inside a call's value — quoted text, no results block")
+            at, mid_line = start + end, False
+        return -1
 
     @classmethod
     def _results_tail(cls, buffer: str) -> int:
@@ -1026,7 +1052,7 @@ class CommandProcessor:
         and including the last call that ran, every block closed, and never a results block
         the model wrote — so the follow-up round reads a reply of exactly the calls that ran."""
         kept = self.format.cut(raw, self.commands_dispatched, after_last=self.cut_after_last_call)
-        if (at := kept.find(self.FABRICATED_RESULTS_OPEN)) >= 0:
+        if (at := self._results_block_at(kept)) >= 0:
             kept = kept[:at]
         return kept
 
@@ -1039,7 +1065,7 @@ class CommandProcessor:
         read, self._reply_read = self.without_dropped_thinking(self._reply_read), ""
         dropped, self._dropped_blocks = self._dropped_blocks, []
         if not self.reply_cut:   # behind the cut nothing was read
-            self._log_calls_in_prose(read)
+            self._report_calls_in_prose(read, raw if raw is not None else read, dialog_manager)
             self._report_unknown_calls(read, raw if raw is not None else read, dialog_manager)
             self._report_dropped_blocks(dropped, raw if raw is not None else read, dialog_manager)
         return flushed
@@ -1090,14 +1116,34 @@ class CommandProcessor:
         self._report_not_run("Nothing was run: the reply ended in tag-shaped text that is not a call in the "
                              "syntax this prompt teaches, so no call could be read from it.", leftover, dialog_manager)
 
-    def _log_calls_in_prose(self, read: str):
-        """Say in the log which calls the reply wrote inside a sentence: they were shown as
-        text and nobody is told — a round to tell the model would have it speak again after
-        a reply that only mentioned a command."""
+    # A word of a reply: a letter outside its tags. A reply without one says nothing.
+    _TAG_RE = re.compile(r"<[^<>]*>")
+    _LETTER_RE = re.compile(r"[^\W\d_]")
+
+    def _report_calls_in_prose(self, read: str, raw: str, dialog_manager):
+        """Say in the log which calls the reply wrote where none runs — inside a sentence,
+        behind a bullet: they were shown as text. The model is told, in a round of its own,
+        only when the reply is nothing else: beside a sentence the call was a mention, and a
+        round would have the model speak again after it — but a reply of the call alone was
+        the model's next step, which ran nothing and ended the turn in silence (issue #262).
+        Held back as for `_report_unknown_calls`."""
         calls = self.format.calls_in_prose(read)
-        if calls:
-            labels = "; ".join(self._label(name, ", ".join(params)) for name, params in calls)
-            info(f"{len(calls)} call(s) written inside a sentence — shown as text, not run: {labels[:300]}")
+        if not calls:
+            return
+        labels = "; ".join(self._label(name, ", ".join(params)) for name, params in calls)
+        info(f"{len(calls)} call(s) written inside a sentence — shown as text, not run: {labels[:300]}")
+        if self.commands_dispatched or self.unterminated_command_report is not None:
+            return
+        if any(mark in raw for mark in self._CODE_MARKS):
+            trace("The reply shows code — a call in it is taken for the sample, not reported")
+            return
+        if self._LETTER_RE.search(self._TAG_RE.sub("", self.format.without_calls_in_prose(read))):
+            trace("The reply says something beside the call(s) — taken for a mention, not reported")
+            return
+        names = ", ".join(dict.fromkeys(name for name, _ in calls))
+        error(f"The reply is nothing but call(s) written where none runs ({names}) — nothing ran, reporting it")
+        self._report_not_run(f"{names} was not run: a call runs only where it starts its line.", read, dialog_manager,
+                             fate="The user saw it as text.")
 
     # What marks a reply as showing code: a line of it that looks like a call is a sample.
     _CODE_MARKS = ("```", "<pre")

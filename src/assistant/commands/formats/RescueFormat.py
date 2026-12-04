@@ -110,6 +110,9 @@ class RescueFormat(CommandFormat):
     def call_end(self, buffer: str) -> int:
         return self._reader(buffer).call_end(buffer)
 
+    def in_value(self, buffer: str, pos: int) -> bool:
+        return self._reader(buffer).in_value(buffer, pos)
+
     def unterminated(self, buffer: str) -> str | None:
         return next((name for reader in self._readers if (name := reader.unterminated(buffer))), None)
 
@@ -132,6 +135,9 @@ class RescueFormat(CommandFormat):
 
     def calls_in_prose(self, text: str) -> list[tuple[str, list[str]]]:
         return self.primary.calls_in_prose(text)
+
+    def without_calls_in_prose(self, text: str) -> str:
+        return self.primary.without_calls_in_prose(text)
 
     def unknown_calls(self, text: str) -> list[tuple[str, str]]:
         return self.primary.unknown_calls(text)

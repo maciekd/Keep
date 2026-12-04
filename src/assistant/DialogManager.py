@@ -576,29 +576,34 @@ class DialogManager:
              f"({before} → {len(self.llm_response_raw)} chars received)")
 
     # A filler token Opus writes where a command belonged, or beside one ("_url_placeholder",
-    # "_open placeholder removed", "dummy" — four rounds between 2026-10-20 and 2026-11-09). The
-    # first line of a reply is held back while it could still be one, and dropped when it is.
-    STUB_LINE = re.compile(r"_[\w ]*placeholder[\w ]*|dummy")
-    STUB_HOLD_LIMIT = 40
+    # "_open placeholder removed", "dummy" — four rounds between 2026-10-20 and 2026-11-09), or
+    # Python that does nothing ("(remember_nothing) if False else None" over "_placeholder =
+    # None": a whole reply, shown and pushed to the phone as the answer — issue #263). The
+    # lines a reply opens with are held back while one could still be a stub, and dropped
+    # when it is. A stub opens with `_` or `(`; any other reply is never held.
+    STUB_LINE = re.compile(r"_[\w ]*placeholder[\w ]*|dummy|_\w* = None|[_(][\w() ]* if False else None")
+    STUB_HOLD_LIMIT = 60
 
     def _could_become_stub(self, text: str) -> bool:
         text = text.strip()
         return len(text) <= self.STUB_HOLD_LIMIT and (
-            "dummy".startswith(text) or re.fullmatch(r"_[\w ]*", text) is not None)
+            "dummy".startswith(text) or re.fullmatch(r"[_(][\w ()=]*", text) is not None)
 
-    def _without_stub(self, held: str, complete: bool) -> str | None:
-        """The held start of the reply as it may be shown: None while its first line could
-        still turn out a stub, the text without that line when it did, else the text."""
-        line, newline, rest = held.partition("\n")
-        if not newline and not complete and self._could_become_stub(line):
-            return None
-        stub = line.strip()
-        if not self.STUB_LINE.fullmatch(stub):
-            return held
-        note(f"Dropped a stub line the model wrote in place of its reply: {stub!r}")
-        self.stub_dropped = stub
-        self._cut_stub_from_raw(stub)
-        return rest.lstrip()
+    def _past_stubs(self, held: str, complete: bool) -> tuple[str | None, str | None]:
+        """The held start of the reply without the stub lines it opens with, as (what is held
+        on, what may be shown): held on while the first line left could still turn out a
+        stub, shown from the first line that is none."""
+        while True:
+            line, newline, rest = held.partition("\n")
+            if not newline and not complete and self._could_become_stub(line):
+                return held, None
+            stub = line.strip()
+            if not self.STUB_LINE.fullmatch(stub):
+                return None, held
+            note(f"Dropped a stub line the model wrote in place of its reply: {stub!r}")
+            self.stub_dropped = stub
+            self._cut_stub_from_raw(stub)
+            held = rest.lstrip()
 
     def _cut_stub_from_raw(self, stub: str):
         """Cuts the stub from the raw turn where it stood as a line: the last place it ends a
@@ -684,10 +689,7 @@ class DialogManager:
             if processed_chunk is not None and not self.llm_response and not held:
                 processed_chunk = processed_chunk.lstrip()  # strip whitespace at the beginning of response
             if held is not None and processed_chunk:
-                held += processed_chunk
-                processed_chunk = self._without_stub(held, complete=False)
-                if processed_chunk is not None:
-                    held = None
+                held, processed_chunk = self._past_stubs(held + processed_chunk, complete=False)
             if processed_chunk is not None:
                 # First user-facing reply token — anything emitted after the optional
                 # <thinking> block (stripped by the command processor). Measured from the
@@ -714,8 +716,8 @@ class DialogManager:
         # chunks); a cut it raises there would otherwise leave the calls that never ran in the turn.
         if not cut_in_stream and getattr(self.command_processor, "reply_cut", False):
             self._keep_the_cut_turn("at the end of the stream")
-        if held:
-            flushed = self._without_stub(held + (flushed or ""), complete=True)
+        if held is not None:
+            held, flushed = self._past_stubs(held + (flushed or ""), complete=True)
         if flushed:
             self.llm_response += flushed
             observers().on_tokens(flushed)

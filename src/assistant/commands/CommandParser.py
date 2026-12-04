@@ -7,7 +7,9 @@ class CommandParser:
     Where a call stands decides whether it is one: a call starts its line — behind nothing but
     whitespace and the backticks or `<code>` tag a model wraps it in — or follows another
     call on the same line. A `name(…)` anywhere else is the model talking about the command
-    and stays reply text. On the production server, June to November 2026, 16,714 of 17,003
+    and stays reply text. A line starts behind a newline and behind the tag a chat reply
+    breaks its lines with (`<br>`, `<p>`): a reply that was `<br>browse_open(…)` and nothing
+    else ran nothing and ended its turn in silence (issue #262). On the production server, June to November 2026, 16,714 of 17,003
     calls started their line and 12 followed another call; not one of the 243 written inside
     a sentence was meant to run, and about 45 of those ran (a `restart_server()` out of
     "Want me to run restart_server() after you've edited the file?"). A list bullet in front
@@ -586,22 +588,44 @@ class CommandParser:
             self._names_of = names
         return self._names_re
 
-    # A reply as received still holds its thinking blocks, and the text behind one begins
-    # the reply as the stream showed it: the block's end counts as a line's end.
-    _LINE_ENDS = ("\n", "</thinking>", "</think>")
+    # The tags that end a line as a newline does: HTML's line break and paragraph, and the end
+    # of a thinking block — a reply as received still holds those, and the text behind one
+    # begins the reply as the stream showed it.
+    _LINE_TAG_RE = re.compile(r"<br\s*/?>|</?p>|</think(?:ing)?>", re.I)
+    # A text's end that may still grow into a line break or paragraph tag.
+    _LINE_TAG_TAIL_RE = re.compile(r"<(?:/p?|p|b(?:r\s*/?)?)?", re.I)
+    _LINE_TAG_TAIL_MAX = 8
+
+    @classmethod
+    def _line_start(cls, content: str, pos: int) -> int:
+        """Where the line that `pos` stands on begins."""
+        line = content.rfind("\n", 0, pos) + 1
+        for tag in cls._LINE_TAG_RE.finditer(content, line, pos):
+            line = tag.end()
+        return line
 
     @classmethod
     def _starts_line(cls, content: str, pos: int, mid_line: bool) -> bool:
         """Whether a call may start at `pos`: nothing but its wrapping stands before it on its
         line. The content's first line is the rest of a sentence when `mid_line`."""
-        line = max(at + len(end) if (at := content.rfind(end, 0, pos)) >= 0 else 0 for end in cls._LINE_ENDS)
+        line = cls._line_start(content, pos)
         return (line > 0 or not mid_line) and cls._LEAD_RE.fullmatch(content, line, pos) is not None
 
     @classmethod
     def mid_line_after(cls, text: str, mid_line: bool) -> bool:
         """Whether reply text that was `mid_line` before `text` is inside a sentence after it."""
-        line = text.rfind("\n") + 1
+        line = cls._line_start(text, len(text))
         return (mid_line and line == 0) or cls._LEAD_RE.fullmatch(text, line) is None
+
+    @classmethod
+    def line_tag_tail(cls, text: str) -> int:
+        """Where `text` ends in the start of a line break or paragraph tag (`<`, `<b`, `<br `),
+        -1 when it does not: a stream holds that end back until the next chunk says what it
+        is, since the line a call may start behind it is decided by the whole tag."""
+        for at in range(max(len(text) - cls._LINE_TAG_TAIL_MAX, 0), len(text)):
+            if cls._LINE_TAG_TAIL_RE.fullmatch(text, at):
+                return at
+        return -1
 
     def find_command_start(self, content: str, mid_line: bool = False) -> int:
         """The position of the earliest `command_name(` that starts its line, or -1. A text
@@ -637,7 +661,19 @@ class CommandParser:
         behind a list bullet — as (name, params), in order. One that is part of other code
         (`window.stop()`, `def stop(self)`) or runs over its line's end is no call anybody
         wrote, and what a call that did run holds between its parentheses is its value."""
-        found: list[tuple[str, list[str]]] = []
+        return [self.extract_command_and_params(content[start:])[0] for start, _ in self._prose_call_spans(content)]
+
+    def without_calls_in_prose(self, content: str) -> str:
+        """The reply without the calls `calls_in_prose` names: what it says beside them."""
+        kept, at = [], 0
+        for start, end in self._prose_call_spans(content):
+            kept.append(content[at:start])
+            at = end
+        return "".join(kept) + content[at:]
+
+    def _prose_call_spans(self, content: str) -> list[tuple[int, int]]:
+        """Where the calls of `calls_in_prose` stand in the reply, as (start, end)."""
+        found: list[tuple[int, int]] = []
         if not self.possible_commands:
             return found
         names, lower = self._names(), content.lower()
@@ -652,7 +688,7 @@ class CommandParser:
             before = content[max(pos - 2, 0):pos]
             glued = before[-1:].isalnum() or before[-1:] == "." or (before[-1:] == "_" and before[:-1].isalnum())
             if written and not glued:
-                found.append(self.extract_command_and_params(content[pos:])[0])
+                found.append((pos, pos + end))
             at, mid_line = (pos + end if written else match.end()), True
         return found
 

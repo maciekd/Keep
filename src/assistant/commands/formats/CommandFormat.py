@@ -110,6 +110,14 @@ class CommandFormat(ABC):
         or -1 when the buffer holds no complete call. The length of `extract`'s rest is no
         measure of it: a format may re-render or clean that rest."""
 
+    def in_value(self, buffer: str, pos: int) -> bool:
+        """Whether `pos` stands inside a value of the call the buffer opens with — one that is
+        complete and ends behind `pos`, or one still open. The processor asks it of a
+        `<function_results` tag: in a value it is text the model quotes, anywhere else in a
+        block (between two invokes) a results block of the model's own. A syntax that does
+        not say reads none as a value."""
+        return False
+
     @abstractmethod
     def unterminated(self, buffer: str) -> str | None:
         """The name of the command the buffer opens but never closes, for the report that
@@ -125,6 +133,10 @@ class CommandFormat(ABC):
         """The calls a complete reply wrote where this syntax runs none, as `(name, params)`,
         for the log. A block syntax has no such place."""
         return []
+
+    def without_calls_in_prose(self, text: str) -> str:
+        """The reply without the calls `calls_in_prose` names: what it says beside them."""
+        return text
 
     def unknown_calls(self, text: str) -> list[tuple[str, str]]:
         """The lines of a complete reply that are a call of something that is no command, as

@@ -141,6 +141,9 @@ class KeepFormat(CommandFormat):
     def call_end(self, buffer: str) -> int:
         return self.parser.call_end(buffer)
 
+    def in_value(self, buffer: str, pos: int) -> bool:
+        return True   # a call is its name and its values, nothing else stands between the parentheses
+
     def unterminated(self, buffer: str) -> str | None:
         return self.parser.unterminated_command(buffer)
 
@@ -149,6 +152,9 @@ class KeepFormat(CommandFormat):
 
     def calls_in_prose(self, text: str) -> list[tuple[str, list[str]]]:
         return self.parser.calls_in_prose(text)
+
+    def without_calls_in_prose(self, text: str) -> str:
+        return self.parser.without_calls_in_prose(text)
 
     def unknown_calls(self, text: str) -> list[tuple[str, str]]:
         return self.parser.unknown_calls(text)

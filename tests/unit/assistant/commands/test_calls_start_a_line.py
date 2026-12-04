@@ -28,6 +28,10 @@ MEANT = {
     "wrapped in a code tag": f"On it.\n<code>{LAMP}</code>",
     "with the answer after it on the line": f"{LAMP} The lamp is on.",
     "after a thinking block": f"<thinking>The lamp.\nYes.</thinking>{LAMP}",
+    "behind a line break tag, the reply's whole text": f"<br>{LAMP}",
+    "behind a line break tag after prose": f"On it.<br>{LAMP}",
+    "behind a self-closing line break tag": f"On it.<BR />{LAMP}",
+    "in a paragraph of its own": f"<p>On it.</p><p>{LAMP}</p>",
 }
 
 MENTIONED = {
@@ -39,6 +43,8 @@ MENTIONED = {
     "behind a number": f"1. {LAMP} finds the lamp",
     "in a table row": f"| 20:50 | {LAMP} | ok |",
     "behind a quote mark": f"> {LAMP}",
+    "in bold inside a sentence": f"Say the word and I <b>{LAMP}</b> for you.",
+    "behind a line break tag and words": f"On it.<br>Shall I {LAMP} now?",
 }
 
 
@@ -218,6 +224,50 @@ class TestTheStoredTurn:
         read = StoredReplyReader().read('Say the word and I run restart_server() for you.\nturn_on("Kitchen lamp")')
         assert "restart_server()" in read.prose and "turn_on" not in read.prose
         assert len(read.before) + len(read.after) == 1
+
+
+ALONE = {
+    "behind a dash": f"- {LAMP}",
+    "behind a number": f"1. {LAMP}",
+    "behind an arrow": f"→ {LAMP}",
+    "in bold": f"<b>{LAMP}</b>",
+    "two of them": f"- {LAMP}\n- {LAMP}",
+}
+
+
+class TestAReplyThatIsOnlyACallWhereNoneRuns:
+    """Beside a sentence a call is a mention; a reply of the call alone was the model's next
+    step, and the turn ended on it with nothing run and nothing said (issue #262)."""
+
+    @pytest.mark.parametrize("size", EVERY_CHUNKING)
+    @pytest.mark.parametrize("reply", ALONE.values(), ids=ALONE.keys())
+    def test_the_model_is_told_that_nothing_ran(self, processor, size, reply):
+        stream(processor, reply, size)
+        assert processor.calls == []
+        assert "turn_on" in processor.take_unterminated_command_report()
+
+    BESIDE_A_WORD = {shape: reply for shape, reply in MENTIONED.items() if shape != "behind a quote mark"}
+
+    @pytest.mark.parametrize("reply", BESIDE_A_WORD.values(), ids=BESIDE_A_WORD.keys())
+    def test_a_call_beside_a_word_is_a_mention_and_nobody_is_told(self, processor, reply):
+        stream(processor, reply, 7)
+        assert processor.take_unterminated_command_report() is None
+
+    def test_a_reply_that_ran_a_call_is_not_reported(self, processor):
+        """A report would have the model run its command a second time."""
+        stream(processor, f'turn_off("Porch")\n- {LAMP}', 7)
+        assert processor.calls == [("turn_off", ["Porch"])]
+        assert processor.take_unterminated_command_report() is None
+
+    def test_a_code_sample_is_not_reported(self, processor):
+        dm, raw = dialog(), f"```\n- {LAMP}\n```"
+        processor.process(raw.replace("`", ""), dm)
+        processor.flush_buffer(dm, raw)
+        assert processor.take_unterminated_command_report() is None
+
+    def test_the_prose_beside_the_calls_is_what_the_parser_hands_back(self, parser):
+        reply = f"Want me to run {LAMP} now, or hue_pair() first?"
+        assert parser.without_calls_in_prose(reply) == "Want me to run  now, or  first?"
 
 
 HEADLESS = {

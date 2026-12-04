@@ -1618,7 +1618,7 @@ def test_a_reply_that_writes_its_own_results_block_is_cut_there_and_the_stream_c
 
 
 # ===========================================================================
-# Stub lines the model writes where a command belonged (_without_stub)
+# Stub lines the model writes where a command belonged (_past_stubs)
 # ===========================================================================
 
 def _reply(output):
@@ -1631,6 +1631,9 @@ def _reply(output):
     ["_extract_placeholder"],
     ["_open", " placeholder", " removed"],
     ["dum", "my"],
+    ["_placeholder", " = None"],
+    ["(remember_nothing) if", " False else None\n\n_place", "holder = None"],
+    ["(remember_nothing) if False else None\n\n_placeholder = None"],
 ])
 def test_a_round_that_is_only_a_stub_is_asked_again_and_the_stub_never_shown(monkeypatch, stub_chunks):
     dm, _ = make_dialog_manager(monkeypatch, [])
@@ -1683,6 +1686,10 @@ def test_a_stub_line_above_a_command_is_dropped_and_the_round_stands(monkeypatch
     ["dummy", " load is what the charger reports."],
     ["Done."],
     ["_ok"],
+    ["(Charlotte and Frances)", " are both home."],
+    ["(", "None of the lamps is on"],
+    ["_level = None", " is what the dimmer reports."],
+    ["timeout = None"],
 ])
 def test_a_reply_that_only_starts_like_a_stub_arrives_whole(monkeypatch, chunks):
     dm, _ = make_dialog_manager(monkeypatch, [])
@@ -1706,6 +1713,19 @@ def test_a_stub_line_above_the_reply_is_dropped_from_the_bubble_and_the_stored_t
     assert _reply(output) == "Page two says 500 km."
     assert dm.ai.calls == 1
     assert dm.messages[-1] == {"role": "assistant", "content": "Page two says 500 km."}
+
+
+@pytest.mark.unit
+def test_every_stub_line_above_the_reply_is_dropped(monkeypatch):
+    dm, _ = make_dialog_manager(monkeypatch, [])
+    dm.ai = DroppingAI([["(remember_nothing) if False else None\n", "\n_placeholder = None\n\nThe hall", " is two rooms now."]])
+    _patch_stream_time(monkeypatch, [100.0, 100.1])
+
+    output = list(dm.stream_llm_response())
+
+    assert _reply(output) == "The hall is two rooms now."
+    assert dm.ai.calls == 1
+    assert dm.messages[-1] == {"role": "assistant", "content": "The hall is two rooms now."}
 
 
 @pytest.mark.unit

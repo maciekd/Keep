@@ -201,6 +201,9 @@ class InvokeFormat(NamedParameterFormat):
         rest = "\n".join(render_call(n, a) for n, a in invokes[1:])
         return (name, params, ", ".join(params)), rest + buffer[end:]
 
+    def in_value(self, buffer: str, pos: int) -> bool:
+        return buffer.rfind(PARAMETER_OPEN, 0, pos) > buffer.rfind(PARAMETER_CLOSE, 0, pos)
+
     def unterminated(self, buffer: str) -> str | None:
         stripped = buffer.strip()
         if not stripped.startswith(self._OPENERS):
