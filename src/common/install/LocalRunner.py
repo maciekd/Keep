@@ -15,12 +15,12 @@ from common import Platform
 from common.install.Terminal import GB, InstallFailed, Terminal, fmt_elapsed
 
 # The one runner, version and model that were tested together; they move together, in a Keep release.
-OMLX_VERSION = "0.8.3"
+OMLX_VERSION = "0.8.5"
 TAP = "jundot/omlx"
 TAP_URL = "https://github.com/jundot/omlx"
 # The tap is oMLX's own repository. This is the commit whose formula builds OMLX_VERSION — the
 # release's own tag still carries the formula of the release before it.
-TAP_COMMIT = "1cd5aaa9c75942560331deaa35f787123f7cf2b0"
+TAP_COMMIT = "4acaf21817382d7956dc38de81693b6e9877ce1b"
 FORMULA = f"{TAP}/omlx"
 MODEL_REPO = "Jundot/Qwen3.8-27B-oQ4e-mtp"
 MODEL_REVISION = "836759eefbef7ef588a5ffd44cc59a640808f944"   # the repository has been re-quantized in place before

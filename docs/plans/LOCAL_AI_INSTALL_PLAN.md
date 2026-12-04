@@ -274,6 +274,11 @@ Where the code differs from the text above:
 - **The pin is a commit of the tap, not the release tag.** The tag `v0.8.3` still carries the formula of 0.8.2 —
   a formula cannot hold the checksum of the release it is tagged in — so `LocalRunner.TAP_COMMIT` names the
   commit that bumps the formula to 0.8.3.
+- **The pin is oMLX 0.8.5 since 2026-12-04**, the release that runs Qwen4. The installer's model is still
+  Qwen 3.8: on 0.8.5 it passed the prompt test suite as before (93.3 % over four runs in Qwen's syntax, 92.3 %
+  on the version before). Qwen4-35B-A3B scores higher (99.0 % against 97.3 %) but is 33 GB on disk and does not
+  fit a 32 GB Mac; it also needs the formula's `--with-grammar` and Trust Remote Code for the model. The clean
+  install has not been rerun on 0.8.5, and the figures of this plan are those of 0.8.3.
 - **The model's bar reads the folder, not `huggingface_hub`'s callbacks**: the total comes from the hub's file
   list at the pinned commit, the progress from the bytes on disk, part files included. Nothing of the library's
   internals is relied on, and a resumed download starts its bar where it stopped.
