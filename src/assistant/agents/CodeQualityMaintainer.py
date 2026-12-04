@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -163,6 +164,22 @@ REGISTRY_FILES = frozenset({
     "readme.md",                             # the integration's row
 })
 _nightly_lock = threading.Lock()   # the scheduled run and //nightly work in the same checkout
+# Whatever moves the checkout holds it — a PR job, the nightly run, the nightly update: two jobs at once
+# moved the tree under each other and neither's PR could be told as its own (prod 2026-12-03).
+_checkout_lock = threading.Lock()
+
+
+@contextmanager
+def checkout_job(label: str):
+    """The checkout for one job at a time: a job started while another has it waits its turn."""
+    if not _checkout_lock.acquire(blocking=False):
+        info(f"CodeQualityMaintainer: {label} is queued — another job has the checkout, it starts when that one ends.")
+        _checkout_lock.acquire()
+        info(f"CodeQualityMaintainer: {label} has the checkout now, starting.")
+    try:
+        yield
+    finally:
+        _checkout_lock.release()
 
 
 @dataclass(frozen=True)
@@ -932,7 +949,8 @@ class CodeQualityMaintainer:
             info("CodeQualityMaintainer: a nightly run is already going, not starting another.")
             return
         try:
-            self._nightly_run(only)
+            with checkout_job("the nightly run"):
+                self._nightly_run(only)
         finally:
             _nightly_lock.release()
 
@@ -1010,7 +1028,8 @@ class CodeQualityMaintainer:
         """`_nightly_update`, where a raise (a git call past GIT_TIMEOUT) is a failed update, not
         a lost night: `_run` has marked the date by now, so the night must still run here."""
         try:
-            return self._nightly_update()
+            with checkout_job("the nightly update"):
+                return self._nightly_update()
         except Exception as e:
             error(f"CodeQualityMaintainer: the nightly update raised, the night runs on the old code — {e!r}")
             return False

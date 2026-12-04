@@ -23,7 +23,7 @@ from assistant.Procedures import Procedures
 from common.logging import trace, info, note, error, fine
 from assistant.agents.BuildPreflight import BuildPreflight
 from assistant.agents.CodeQualityMaintainer import (CodeQualityMaintainer, IssueDraft, JobPullRequest,
-                                                    build_model_refusal)
+                                                    build_model_refusal, checkout_job)
 from common.ConfigManager import ConfigManager
 from common import Backup, BrowseFillMask, ConfigSchema, ConfigStore, FullDiskAccess, IntegrationDirs, Platform, Watchdog
 from common.ConfigStore import ConfigStoreError
@@ -1308,15 +1308,17 @@ class Commands:
         own time (`_pr_outcome`) — never as an assistant row, which the window glued onto
         the reply that made the call (#137). The PR is the one the job found it opened,
         never one the report's text mentions. Nothing starts while the machine lacks what a
-        build needs (`_preflight`). Returns what the command answers with at once: that
-        refusal, or `_build_started`."""
+        build needs (`_preflight`), and a job started while another has the checkout waits
+        for it (`checkout_job`). Returns what the command answers with at once: that refusal,
+        or `_build_started`."""
         preflight, refusal = self._preflight(label)
         if refusal:
             return refusal
 
         def _run_and_deliver(_params):
             try:
-                report, pr = job()
+                with checkout_job(label):
+                    report, pr = job()
                 trace(f"Received {label.lower()} report from Code Quality Maintainer"
                       f"{f' with PR #{pr.number}' if pr else ', no PR opened'}")
                 fine(f"Report: {report}")
