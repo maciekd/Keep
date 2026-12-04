@@ -124,19 +124,28 @@ class TestConfig:
 
 
 class TestCommandFormat:
-    def test_a_qwen_model_writes_qwen_syntax_and_any_other_keeps_own(self):
+    def test_every_model_writes_keeps_own_syntax_a_qwen_included(self):
         from assistant.commands.formats.KeepFormat import KeepFormat
+        with _config({}):
+            for model in ('Qwen3.8-27B-oQ4e-mtp', 'Qwen4-35B-A3B-oQ4e-mtp', 'gemma-4-26b', None):
+                assert OpenAICompatibleLLM(model=model).command_format() is KeepFormat
+            assert create_llm('OpenAICompatibleLLM', model='qwen3-27b').command_format() is KeepFormat
+
+    def test_the_tier_key_names_another_syntax(self):
+        from assistant.commands.formats.Qwen4Format import Qwen4Format
         from assistant.commands.formats.QwenFormat import QwenFormat
         with _config({}):
-            assert OpenAICompatibleLLM(model='Qwen3.8-27B-oQ4e-mtp').command_format() is QwenFormat
-            assert OpenAICompatibleLLM(model='gemma-4-26b').command_format() is KeepFormat
-            assert OpenAICompatibleLLM().command_format() is KeepFormat, "no model name to read yet"
-            assert create_llm('OpenAICompatibleLLM', model='qwen3-27b').command_format() is QwenFormat
+            assert create_llm('OpenAICompatibleLLM', model='qwen3-27b', command_format='qwen').command_format() is QwenFormat
+            assert create_llm('OpenAICompatibleLLM', model='qwen4-35b', command_format='qwen4').command_format() is Qwen4Format
 
-    def test_the_tier_key_wins_over_the_model_name(self):
-        from assistant.commands.formats.KeepFormat import KeepFormat
+    def test_the_sampling_section_goes_out_with_every_request_and_nothing_does_without_it(self):
+        llm = OpenAICompatibleLLM(model='qwen4-35b')
+        messages = [{'role': 'user', 'content': 'hello'}]
+        with _config({'openai_compatible.sampling': {'temperature': 0.2, 'top_k': 20}}):
+            extra = llm._request_kwargs(messages, False, stream=True)['extra_body']
+            assert extra['temperature'] == 0.2 and extra['top_k'] == 20 and 'reasoning_effort' in extra
         with _config({}):
-            assert create_llm('OpenAICompatibleLLM', model='qwen3-27b', command_format='keep').command_format() is KeepFormat
+            assert set(llm._request_kwargs(messages, False, stream=True)['extra_body']) <= {'reasoning_effort', 'return_progress'}
 
     def test_ds4_keeps_its_own_choice_whatever_the_model_is_called(self):
         from assistant.commands.formats.KeepFormat import KeepFormat

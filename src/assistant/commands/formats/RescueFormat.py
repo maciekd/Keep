@@ -23,6 +23,7 @@ from common.logging import info, note
 from .CommandFormat import CommandFormat
 from .DsmlFormat import DsmlFormat
 from .InvokeFormat import InvokeFormat
+from .Qwen4Format import Qwen4Format
 from .Signatures import Declaration, Value
 
 
@@ -31,7 +32,7 @@ class RescueFormat(CommandFormat):
     model writes in that shape instead; the texts render in the active format alone."""
 
     # The native block syntaxes a model slips into; each reads its own and offers `blocks`.
-    RESCUES: tuple[type[CommandFormat], ...] = (InvokeFormat, DsmlFormat)
+    RESCUES: tuple[type[CommandFormat], ...] = (InvokeFormat, DsmlFormat, Qwen4Format)
 
     def __init__(self, primary: CommandFormat, rescues: Sequence[CommandFormat]):
         super().__init__(primary.possible_commands)
@@ -44,8 +45,10 @@ class RescueFormat(CommandFormat):
 
     @classmethod
     def wrap(cls, fmt: CommandFormat) -> "RescueFormat":
-        """`fmt` with the rescues it is not itself beside it."""
-        return cls(fmt, [rescue(fmt.possible_commands) for rescue in cls.RESCUES if not isinstance(fmt, rescue)])
+        """`fmt` with the rescues it is not itself beside it — nor one that reads the block
+        `fmt` reads (Qwen4's beside Qwen's): the active format opens it first."""
+        return cls(fmt, [rescue(fmt.possible_commands) for rescue in cls.RESCUES
+                         if not isinstance(fmt, rescue) and not issubclass(rescue, type(fmt))])
 
     # --- rendering: the active format's ------------------------------------------------------
 
@@ -138,7 +141,9 @@ class RescueFormat(CommandFormat):
 
     def rewritten(self, text: str) -> str:
         """The text with every block a rescue syntax read written in the active syntax, one
-        call per line; a block of nothing (a closer nothing opened) is dropped."""
+        call per line; a block of nothing (a closer nothing opened) is dropped. The active
+        format first tidies what it read of its own (`Qwen4Format`)."""
+        text = self.primary.rewritten(text)
         out, at, blocks, calls = [], 0, 0, 0
         for start, end, reader in self._spans(text):
             if reader is self.primary:

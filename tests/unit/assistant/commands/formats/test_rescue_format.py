@@ -8,6 +8,8 @@ from assistant.commands.formats import DsmlFormat as dsml
 from assistant.commands.formats.DsmlFormat import DsmlFormat
 from assistant.commands.formats.InvokeFormat import InvokeFormat, OPEN, CLOSE, INVOKE_OPEN, INVOKE_CLOSE, render_call
 from assistant.commands.formats.KeepFormat import KeepFormat
+from assistant.commands.formats.Qwen4Format import Qwen4Format
+from assistant.commands.formats.QwenFormat import QwenFormat
 from assistant.commands.formats.RescueFormat import RescueFormat
 
 NAMES = ["turn_on", "dim", "load_toolkit", "restart_server", "remember"]
@@ -66,8 +68,8 @@ def stream(processor, chunks):
 
 class TestWrapping:
     def test_the_processor_reads_through_the_rescue_under_every_format_with_the_rescues_it_is_not(self):
-        for primary, rescues in ((KeepFormat, {InvokeFormat, DsmlFormat}), (DsmlFormat, {InvokeFormat}),
-                                 (InvokeFormat, {DsmlFormat})):
+        for primary, rescues in ((KeepFormat, {InvokeFormat, DsmlFormat, Qwen4Format}), (DsmlFormat, {InvokeFormat, Qwen4Format}),
+                                 (InvokeFormat, {DsmlFormat, Qwen4Format}), (QwenFormat, {InvokeFormat, DsmlFormat})):
             CommandFormats.set_active(primary)
             try:
                 processor = CommandProcessor(test_suite_mode=True)

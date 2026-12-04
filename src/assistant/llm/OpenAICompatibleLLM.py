@@ -61,7 +61,6 @@ from .CacheBreakTracker import CacheBreakTracker
 from .ChatGPTLLM import ChatGPTLLM
 from .Ds4Replay import ReplayStore, replay, split_thinking
 from .PrefillTracker import PrefillTracker
-from assistant.commands.formats import QwenFormat as qwen
 from assistant.commands.formats.CommandFormats import CommandFormats
 from assistant.commands.formats.KeepFormat import KeepFormat
 from common.ConfigManager import config
@@ -228,11 +227,13 @@ class OpenAICompatibleLLM(ChatGPTLLM):
         return True
 
     def default_command_format(self):
-        """Qwen's <tool_call> syntax for a Qwen model (what the family was trained on, and what
-        `OllamaLLM` writes for the same models), Keep's own call text for any other; the tier's
-        `command_format:` key wins over both. Read from the model name, so a model left to
-        `initialize` to discover is Keep's syntax until the server has been reached once."""
-        return qwen.QwenFormat if 'qwen' in (self.model or '').lower() else KeepFormat
+        """Keep's own call text, for a Qwen model too: on the prompt test suite (oMLX, 2026-12-04)
+        Qwen 3.8 passed 94.8 % in it against 92.3 % in Qwen's <tool_call> syntax, and Qwen4
+        93.8 % against 71.9 % — no request declares a tool, and with the declarations spread
+        over the prompt as JSON schema lines Qwen4 writes its calls as JSON as well. A
+        <tool_call> block a model writes all the same is read by the rescue (`Qwen4Format`);
+        the tier's `command_format:` key names another syntax."""
+        return KeepFormat
 
     def prefers_prepended_user_query(self) -> bool:
         """A local server's prefix cache matches from byte 0: a query prepended to the system
@@ -256,6 +257,14 @@ class OpenAICompatibleLLM(ChatGPTLLM):
                  f"using {cls.DEFAULT_REASONING_EFFORT}")
             return cls.DEFAULT_REASONING_EFFORT
         return effort
+
+    @classmethod
+    def sampling(cls) -> dict:
+        """The sampling parameters every request carries (`<section>.sampling`: `temperature`,
+        `top_p`, `top_k` … as the server names them); none by default, and the server's own
+        settings for the model then decide."""
+        sampling = config.get(f'{cls.SECTION}.sampling', None)
+        return dict(sampling) if isinstance(sampling, dict) else {}
 
     @classmethod
     def returns_progress(cls) -> bool:
@@ -413,7 +422,7 @@ class OpenAICompatibleLLM(ChatGPTLLM):
     def _request_kwargs(self, messages: list[dict], thinking: Thinking | bool, stream: bool) -> dict:
         messages = self._prepare_messages(self._convert_anthropic_content(messages))
         # No `tools`: see the module docstring — the model writes its calls as text in the prompt's syntax.
-        extra = {'reasoning_effort': self._effort_for(thinking)}
+        extra = {**self.sampling(), 'reasoning_effort': self._effort_for(thinking)}
         kwargs = dict(model=self.model, messages=messages, stream=stream, extra_body=extra)
         if stream:
             kwargs['stream_options'] = {'include_usage': True}

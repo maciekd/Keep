@@ -1,0 +1,165 @@
+"""The Qwen4 format: the `<function=…>` invoke, and the JSON and opener-less bodies Qwen4 writes in its place."""
+import json
+
+import pytest
+
+from assistant.commands.CommandProcessor import CommandProcessor
+from assistant.commands.formats.KeepFormat import KeepFormat
+from assistant.commands.formats.Qwen4Format import Qwen4Format
+from assistant.commands.formats.QwenFormat import CLOSE, OPEN, QwenFormat, render_call
+from assistant.commands.formats.RescueFormat import RescueFormat
+
+NAMES = ["turn_on", "dim", "load_toolkit", "restart_server", "remember"]
+TABLE = {"turn_on": ["light_name"], "dim": ["light_name", "dim_percentage"], "load_toolkit": ["name"],
+         "restart_server": [], "remember": ["text"]}
+VARIADIC = {"load_toolkit"}
+
+
+@pytest.fixture
+def fmt():
+    return Qwen4Format(NAMES, table=TABLE, variadic=VARIADIC)
+
+
+def body(text) -> str:
+    return f"{OPEN}\n{text if isinstance(text, str) else json.dumps(text)}\n{CLOSE}"
+
+
+class TestTheNativeInvoke:
+    def test_reads_what_the_qwen_format_reads(self, fmt):
+        block = render_call("dim", [("dim_percentage", "40"), ("light_name", "Kitchen lamp")])
+        assert fmt.extract(block)[0][:2] == ("dim", ["Kitchen lamp", "40"])
+        assert fmt.rewritten(block) == block
+
+    def test_a_json_object_under_an_undeclared_parameters_parameter_is_the_arguments(self, fmt):
+        assert fmt.extract(render_call("restart_server", [("parameters", "{}")]))[0][:2] == ("restart_server", [])
+        assert fmt.extract(render_call("dim", [("arguments", '{"dim_percentage": 40, "light_name": "Lamp"}')]))[0][:2] \
+            == ("dim", ["Lamp", "40"])
+
+    def test_a_declared_parameter_called_arguments_is_left_alone(self):
+        fmt = Qwen4Format(["run"], table={"run": ["arguments"]}, variadic=set())
+        assert fmt.extract(render_call("run", [("arguments", '{"a": 1}')]))[0][1] == ['{"a": 1}']
+
+
+class TestAJsonBody:
+    @pytest.mark.parametrize("call", [
+        {"name": "dim", "arguments": {"light_name": "Lamp", "dim_percentage": 40}},
+        {"name": "dim", "parameters": {"dim_percentage": 40, "light_name": "Lamp"}},
+        {"type": "function", "function": {"name": "dim", "arguments": {"light_name": "Lamp", "dim_percentage": 40}}},
+        {"type": "function", "function": {"name": "dim", "parameters": {"light_name": "Lamp", "dim_percentage": 40}}},
+        {"name": "dim", "arguments": '{"light_name": "Lamp", "dim_percentage": 40}'},
+        {"name": "dim", "light_name": "Lamp", "dim_percentage": 40},
+        {"type": "function", "function": "dim", "light_name": "Lamp", "dim_percentage": 40},
+        [{"name": "dim", "parameters": {"light_name": "Lamp", "dim_percentage": 40}, "id": "call_1", "type": "function"}],
+    ])
+    def test_every_shape_runs_the_call_in_the_declared_order(self, fmt, call):
+        assert fmt.extract(body(call))[0] == ("dim", ["Lamp", "40"], "Lamp, 40")
+
+    def test_the_keys_of_an_echoed_schema_are_no_arguments(self, fmt):
+        echoed = {"type": "function", "function": {"name": "turn_on", "parameters": {
+            "light_name": "Lamp", "type": "object", "required": ["light_name"], "properties": {}}}}
+        assert fmt.extract(body(echoed))[0][:2] == ("turn_on", ["Lamp"])
+
+    def test_several_objects_are_several_calls_and_the_text_after_the_block_stays(self, fmt):
+        text = body('{"name": "turn_on", "arguments": {"light_name": "Lamp"}}\n{"name": "restart_server", "arguments": {}}') + " Done."
+        assert fmt.extract_all(text) == [("turn_on", ["Lamp"]), ("restart_server", [])]
+        first, rest = fmt.extract(text)
+        assert first[0] == "turn_on" and fmt.extract(rest)[0][0] == "restart_server" and rest.endswith(" Done.")
+
+    def test_a_variadic_list_is_split(self, fmt):
+        assert fmt.extract(body({"name": "load_toolkit", "arguments": {"name": ["email", "web"]}}))[0][1] == ["email", "web"]
+
+    @pytest.mark.parametrize("text", ["nonsense", '{"arguments": {"light_name": "Lamp"}}', '{"name": "dim", "arguments": {'])
+    def test_a_body_that_names_no_call_is_a_block_without_one(self, fmt, text):
+        call, rest = fmt.extract(body(text) + "tail")
+        assert call is None and rest == "tail"
+
+    def test_the_qwen_format_itself_reads_none_of_it(self):
+        qwen = QwenFormat(NAMES, table=TABLE, variadic=VARIADIC)
+        assert qwen.extract(body({"name": "turn_on", "arguments": {"light_name": "Lamp"}}))[0] is None
+
+    def test_a_stream_that_ends_inside_a_json_call_names_its_command(self, fmt):
+        assert fmt.unterminated(f'{OPEN}\n{{"name": "dim", "argu') == "dim"
+
+
+class TestALostOpener:
+    def test_a_command_name_in_front_of_the_parameters_is_the_call(self, fmt):
+        assert fmt.extract(f"{OPEN}load_toolkit>\n<parameter=name>\n[\"email\"]\n</parameter>\n</function>\n{CLOSE}")[0][:2] \
+            == ("load_toolkit", ["email"])
+
+    def test_a_name_that_is_no_command_is_not(self, fmt):
+        assert fmt.extract(f"{OPEN}query>\nlamps\n</query>\n{CLOSE}")[0] is None
+
+
+class TestABlockTheReplyEndsIn:
+    UNCLOSED = [
+        f'{OPEN}\n{{"name": "turn_on", "arguments": {{"light_name": "Lamp"}}}}',
+        f"{OPEN}\n<function=turn_on>\n<parameter=light_name>\nLamp\n</parameter>\n</function>\n",
+        f"{OPEN}\n<function=turn_on>\n<parameter=light_name>\nLamp\n</parameter>\n</function_call>",
+    ]
+
+    @pytest.mark.parametrize("reply", UNCLOSED)
+    def test_runs_once_the_stream_has_ended_and_never_while_it_may_grow(self, fmt, reply):
+        assert not fmt.complete(reply, streaming=True)
+        assert fmt.complete(reply) and fmt.extract(reply)[0][:2] == ("turn_on", ["Lamp"])
+        assert fmt.extract_all("Sure. " + reply) == [("turn_on", ["Lamp"])]
+        assert fmt.call_end(reply) == len(reply)
+
+    @pytest.mark.parametrize("reply", UNCLOSED)
+    def test_the_processor_runs_it_at_the_end_of_the_stream_and_stores_it_closed(self, fmt, reply):
+        processor = CommandProcessor(test_suite_mode=True)
+        processor.format = RescueFormat.wrap(fmt)
+        calls = []
+        processor.invoke_command = lambda name, params, dm: calls.append((name, params))
+        try:
+            shown = "".join(text for chunk in (reply[:20], reply[20:]) if (text := processor.process(chunk, None)))
+            assert calls == []
+            shown += processor.flush_buffer(None) or ""
+        finally:
+            processor.kill()
+        assert calls == [("turn_on", ["Lamp"])] and shown.strip() == ""
+        assert processor.format.rewritten(reply) == render_call("turn_on", [("light_name", "Lamp")])
+
+    def test_prose_after_the_invoke_keeps_the_block_open(self, fmt):
+        reply = f"{OPEN}\n<function=restart_server>\n</function>\nBack in a minute."
+        assert not fmt.complete(reply) and fmt.unterminated(reply) == "restart_server"
+
+    def test_a_closed_block_before_it_ends_where_it_closes(self, fmt):
+        first = render_call("restart_server", [])
+        assert fmt.call_end(first + "\n" + self.UNCLOSED[0]) == len(first)
+        assert fmt.extract_all(first + "\n" + self.UNCLOSED[0]) == [("restart_server", []), ("turn_on", ["Lamp"])]
+
+
+class TestTheStoredTurn:
+    def test_a_json_block_is_stored_as_the_native_invoke_and_the_prose_around_it_kept(self, fmt):
+        stored = fmt.rewritten("On it. " + body({"name": "dim", "arguments": {"light_name": "Lamp", "dim_percentage": 40}}) + " Done.")
+        assert stored == "On it. " + render_call("dim", [("light_name", "Lamp"), ("dim_percentage", "40")]) + " Done."
+
+    def test_under_the_rescue_wrapper_too(self, fmt):
+        stored = RescueFormat.wrap(fmt).rewritten(body({"name": "restart_server", "arguments": {}}))
+        assert stored == render_call("restart_server", [])
+
+
+class TestAsARescueUnderKeepsSyntax:
+    @pytest.fixture
+    def processor(self, fmt):
+        processor = CommandProcessor(test_suite_mode=True)
+        processor.format = RescueFormat(KeepFormat(NAMES), [fmt])
+        processor.calls = []
+        processor.invoke_command = lambda name, params, dm: processor.calls.append((name, params))
+        yield processor
+        processor.kill()
+
+    @pytest.mark.parametrize("block", [
+        render_call("turn_on", [("light_name", "Lamp")]),
+        body({"name": "turn_on", "arguments": {"light_name": "Lamp"}}),
+    ])
+    def test_a_tool_call_block_runs_and_none_of_it_is_shown(self, processor, block):
+        shown = "".join(text for chunk in (block[:9], block[9:]) if (text := processor.process(chunk, None)))
+        shown += processor.flush_buffer(None) or ""
+        assert processor.calls == [("turn_on", ["Lamp"])] and shown.strip() == ""
+        assert processor.format.rewritten(block).startswith("turn_on(") and OPEN not in processor.format.rewritten(block)
+
+    def test_the_wrapper_puts_it_beside_keep_and_not_beside_the_qwen_formats(self):
+        beside = lambda primary: {type(r) for r in RescueFormat.wrap(primary(NAMES)).rescues}
+        assert Qwen4Format in beside(KeepFormat)
+        assert Qwen4Format not in beside(QwenFormat) and Qwen4Format not in beside(Qwen4Format)

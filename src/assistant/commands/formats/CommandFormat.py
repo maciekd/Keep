@@ -18,7 +18,7 @@ class CommandFormat(ABC):
     renders the texts that teach it (the COMMAND SYSTEM instructions, a declaration, an
     example) in the same syntax."""
 
-    name: str  # "keep" | "qwen" | "dsml" | "invoke"
+    name: str  # "keep" | "qwen" | "qwen4" | "dsml" | "invoke"
 
     def __init__(self, possible_commands: list[str]):
         # The command names a call may carry. Kept as the list given, not a copy, so a name a

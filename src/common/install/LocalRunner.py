@@ -24,8 +24,7 @@ TAP_COMMIT = "1cd5aaa9c75942560331deaa35f787123f7cf2b0"
 FORMULA = f"{TAP}/omlx"
 MODEL_REPO = "Jundot/Qwen3.8-27B-oQ4e-mtp"
 MODEL_REVISION = "836759eefbef7ef588a5ffd44cc59a640808f944"   # the repository has been re-quantized in place before
-MODEL = MODEL_REPO.split("/")[1]    # the folder's name is the id oMLX serves it under; "qwen" in it is what
-                                    # makes Keep write Qwen's call syntax
+MODEL = MODEL_REPO.split("/")[1]    # the folder's name is the id oMLX serves it under
 MODEL_LABEL = "Qwen 3.8 27B"
 DOWNLOAD_GB = 18
 

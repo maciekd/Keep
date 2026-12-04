@@ -626,12 +626,16 @@ local_backend: none
 #openai_compatible:
 #  base_url: http://127.0.0.1:8000/v1
 #  model: qwen3-27b                # An id or alias `GET /v1/models` on the server lists; unset, the first one it
-#                                  # lists. An `ai:` tier's `model:` wins. A model called qwen… writes its commands
-#                                  # in Qwen's syntax, any other in Keep's own (a tier's `command_format:` overrides).
+#                                  # lists. An `ai:` tier's `model:` wins. Every model writes its commands in Keep's
+#                                  # own syntax (a tier's `command_format:` names another).
 #  api_key: ""                     # Only for a server that wants one; most local servers take none.
 #  reasoning_effort: low           # How much the model reasons before a conversation turn: none, minimal, low,
 #                                  # medium, high, xhigh or max. The autonomous check gets one step more (medium
 #                                  # at least); the memory curator always gets high.
+#  sampling:                       # Sampling parameters sent with every request, named as the server names them
+#    temperature: 0.2              # (temperature, top_p, top_k …). Unset, the server's own settings for the model
+#                                  # decide. Qwen4 needs this: at its recommended 1.0 it passed 93.8 % of the prompt
+#                                  # test suite, at 0.2 96.1 %; Qwen 3.8 scores the same from 0.2 to 1.0.
 #  return_progress: true           # Ask the server to stream its prefill progress (the bar's source). Set false
 #                                  # for a server that rejects the key; the bar then runs on a time estimate.
 #  background_idle_seconds: 20     # Photo indexing runs only after this much quiet since the last chat request;
@@ -656,12 +660,13 @@ local_backend: none
 #    # llm: Ds4LLM             # or a local ds4-server (the `ds4:` section above); the model is the one it loaded
 #    # llm: OpenAICompatibleLLM  # or any OpenAI-compatible local server (the `openai_compatible:` section above)
 #    # command_format: qwen   # Optional, any tier: the syntax the model writes its commands in — `keep` (Keep's own
-#                           # call text, what GPT, Gemini and Ds4LLM use), `qwen` (the <tool_call> block Qwen was
-#                           # trained on, OllamaLLM's own choice), `dsml` (DeepSeek's block, which ds4 parses) or
+#                           # call text, what GPT, Gemini, Ds4LLM and an OpenAI-compatible server use), `qwen` (the
+#                           # <tool_call> block Qwen was trained on, OllamaLLM's own choice), `qwen4` (the same,
+#                           # read in the JSON shapes Qwen4 also writes), `dsml` (DeepSeek's block, which ds4 parses) or
 #                           # `invoke` (the <function_calls>/<invoke> block Claude was trained to write tool
 #                           # calls in; a Claude tier reads one it writes anyway, whatever the format). Unset,
-#                           # the LLM class decides — Keep's own for Claude, GPT, Gemini and ds4, Qwen's for
-#                           # Ollama and for a Qwen model on an OpenAI-compatible server; set it for an Ollama
+#                           # the LLM class decides — Keep's own for Claude, GPT, Gemini, ds4 and an
+#                           # OpenAI-compatible server, Qwen's for Ollama; set it for an Ollama
 #                           # model that is not a Qwen, or to try a syntax
 #                           # (`invoke` on a Claude tier, say). The smart tier's
 #                           # format is the one every reply is parsed in and the prompt's command texts are

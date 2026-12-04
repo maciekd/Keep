@@ -130,7 +130,7 @@ def parse_llm_config(tier: str) -> tuple[str, str | None]:
 
 
 def command_format_override(tier: str) -> str | None:
-    """The command format the `ai.<tier>` block names with `command_format:` — `keep`, `qwen`,
+    """The command format the `ai.<tier>` block names with `command_format:` — `keep`, `qwen`, `qwen4`,
     `dsml` or `invoke`, for an Ollama model that is not a Qwen or to try a syntax —, None when the block
     leaves it to the LLM class. The FLOXY_COMMAND_FORMAT environment variable names one for every
     tier over the blocks (the prompt test runner's --format). A name no format has is logged and
