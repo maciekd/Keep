@@ -150,13 +150,19 @@ class TestACommandThatSucceedsWithoutAWordInTheBackground:
         assert running_processor.command_reply is None and running_processor.result_parts == []
         assert not running_processor.command_running_in_background
 
-    @pytest.mark.xfail(strict=True, reason="a car command runs in the background and succeeds without output, so it is "
-                                           "neither in the round's result nor among silent_commands: beside a fetch "
-                                           "the result holds the fetch alone, the misreading 5545621 fixed for inline "
-                                           "commands")
     def test_a_destination_sent_beside_a_fetch_is_named_under_the_fetchs_result(self, running_processor):
         reply_with(running_processor, ("car_navigate", ["family", "Storgatan 1"]), ("load_calendar", []),
                    results={"load_calendar": "Dentist 14:00"})
         assert running_processor.result_parts == ["Dentist 14:00"]
         told = _with_silent_commands(running_processor.command_reply, running_processor.silent_commands)
         assert told.startswith("Dentist 14:00") and "car_navigate" in told
+
+    def test_a_car_command_that_fails_beside_a_fetch_is_not_named_as_executed(self, running_processor):
+        reply_with(running_processor, ("car_navigate", ["nosuchcar", "Storgatan 1"]), ("load_calendar", []),
+                   results={"load_calendar": "Dentist 14:00"})
+        assert running_processor.silent_commands == []
+        assert "Dentist 14:00" in running_processor.command_reply
+
+    def test_a_fetch_with_output_is_not_named_as_silent(self, running_processor):
+        reply_with(running_processor, ("load_calendar", []), results={"load_calendar": "Dentist 14:00"})
+        assert running_processor.silent_commands == []

@@ -23,7 +23,7 @@ from assistant.Procedures import Procedures
 from common.logging import trace, info, note, error, fine
 from assistant.agents.BuildPreflight import BuildPreflight
 from assistant.agents.CodeQualityMaintainer import (CodeQualityMaintainer, IssueDraft, JobPullRequest,
-                                                    build_model_refusal)
+                                                    build_model_refusal, checkout_job)
 from common.ConfigManager import ConfigManager
 from common import Backup, BrowseFillMask, ConfigSchema, ConfigStore, FullDiskAccess, IntegrationDirs, Platform, Watchdog
 from common.ConfigStore import ConfigStoreError
@@ -231,6 +231,9 @@ class Commands:
         # The notifier's handle for the running command's chat echo; background_command
         # takes it along so the background worker can complete the echo when the work ends.
         self._current_echo = None
+        # The command the worker is running, for a background task to carry: one that ends
+        # without output is named in the round's result like an inline command.
+        self._current_command_name: Optional[str] = None
         # Background batch state — see the "background commands" section below.
         # bg_lock serializes submit / finish / publish so commands running on several
         # lane threads can't race the batch bookkeeping.
@@ -238,6 +241,7 @@ class Commands:
         self._bg_outstanding = 0
         self._bg_seq = 0
         self._bg_results: dict[int, object] = {}
+        self._bg_names: dict[int, str] = {}
         self.bg_results_contain_error = False
         self._bg_batch_started = 0.0
         self._bg_batch_count = 0
@@ -1308,15 +1312,17 @@ class Commands:
         own time (`_pr_outcome`) — never as an assistant row, which the window glued onto
         the reply that made the call (#137). The PR is the one the job found it opened,
         never one the report's text mentions. Nothing starts while the machine lacks what a
-        build needs (`_preflight`). Returns what the command answers with at once: that
-        refusal, or `_build_started`."""
+        build needs (`_preflight`), and a job started while another has the checkout waits
+        for it (`checkout_job`). Returns what the command answers with at once: that refusal,
+        or `_build_started`."""
         preflight, refusal = self._preflight(label)
         if refusal:
             return refusal
 
         def _run_and_deliver(_params):
             try:
-                report, pr = job()
+                with checkout_job(label):
+                    report, pr = job()
                 trace(f"Received {label.lower()} report from Code Quality Maintainer"
                       f"{f' with PR #{pr.number}' if pr else ', no PR opened'}")
                 fine(f"Report: {report}")
@@ -2374,6 +2380,8 @@ class Commands:
                 self._bg_busy_seconds = 0.0
                 self._bg_idle.clear()
             self._bg_outstanding += 1
+            if self._current_command_name:
+                self._bg_names[seq] = self._current_command_name
             task = (seq, function, params, echo)
             if lane in self.SERIAL_LANES:
                 self._serial_queues.setdefault(lane, queue.Queue()).put(task)
@@ -2454,8 +2462,12 @@ class Commands:
     def _finish_one(self, seq: int, result, failed: bool, elapsed: float):
         with self.bg_lock:
             self._bg_results[seq] = result
+            name = self._bg_names.pop(seq, None)
             if failed:
                 self.bg_results_contain_error = True
+            elif name and not (result.strip() if isinstance(result, str) else result):
+                trace(f"Background command {name} finished without output — named as executed in the round's result.")
+                self.command_processor.silent_commands.append(name)
             self._bg_batch_count += 1
             self._bg_busy_seconds += elapsed
             self._bg_outstanding -= 1

@@ -16,6 +16,7 @@ from assistant.commands.Commands import Commands, is_reference_result
 from assistant.agents.BuildPreflight import BuildPreflight, Unmet
 from assistant.agents.CodeQualityMaintainer import JobPullRequest, IssueDraft
 from assistant.agents.CodeQualityMaintainer import CodeQualityMaintainer
+import assistant.agents.CodeQualityMaintainer as cqm_module
 from assistant.tools.WebAccess import WebAccess
 from tests.unit.waiting import FAILURE_BOUND, wait_until
 
@@ -1092,6 +1093,50 @@ class TestABuildOnASmallMachine:
         assert all(said in answer for said in ("gh is not logged in.", "git has no author.", self.WARNING))
         # a job on the local folders opens no pull request, so it is not held to what one needs
         assert check.call_args.kwargs.get("pull_request", True) is (starter == "_run_pr_job")
+
+    def test_two_pr_jobs_started_together_run_one_after_the_other(self, commands_instance):
+        """Two self-improvement jobs ran Claude Code in one checkout at once: neither PR could
+        be told as its job's (prod 2026-12-03)."""
+        first_running, release_first, both_done = threading.Event(), threading.Event(), threading.Event()
+        running, overlaps, finished = [], [], []
+
+        def job(name):
+            def run():
+                running.append(name)
+                overlaps.append(len(running))
+                if name == "first":
+                    first_running.set()
+                    assert release_first.wait(FAILURE_BOUND)
+                running.remove(name)
+                finished.append(name)
+                if len(finished) == 2:
+                    both_done.set()
+                return "report", None
+            return run
+
+        chat = Mock()
+        chat.markdown_to_html.side_effect = lambda md: md
+        with patch.object(BuildPreflight, "check", return_value=BuildPreflight(())), \
+             patch("assistant.commands.Commands.system_note"), \
+             patch("assistant.Notifier._notifier", chat):
+            commands_instance._run_pr_job("Self-improvement", job("first"))
+            assert first_running.wait(FAILURE_BOUND)
+            queued = threading.Event()
+            real_info = cqm_module.info
+            with patch.object(cqm_module, "info", side_effect=lambda m: (queued.set() if "queued" in m else None,
+                                                                         real_info(m))):
+                commands_instance._run_pr_job("Self-improvement", job("second"))
+                assert queued.wait(FAILURE_BOUND)
+            assert running == ["first"]
+            release_first.set()
+            assert both_done.wait(FAILURE_BOUND)
+        assert finished == ["first", "second"] and overlaps == [1, 1]
+
+    def test_a_pr_job_that_raises_leaves_the_checkout_to_the_next(self, commands_instance):
+        with patch.object(BuildPreflight, "check", return_value=BuildPreflight(())), \
+             patch.object(commands_instance, "fire_and_forget", side_effect=lambda fn, p: fn(p)):
+            commands_instance._run_pr_job("Self-improvement", Mock(side_effect=RuntimeError("claude is gone")))
+        assert not cqm_module._checkout_lock.locked()
 
     def test_the_commands_hand_the_answer_on(self, commands_instance):
         """What `run` gives the LLM is the command's own return value."""
