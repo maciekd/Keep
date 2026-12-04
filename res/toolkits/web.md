@@ -11,6 +11,7 @@ You can also Google things:
 And search Google News:
 `google_news(query: str, period: str = "")`
 `period` keeps it to the last `hour`, `day`, `week`, `month` or `year`.
+Neither search is for a subject your memory names a site for (news, traffic, flights): open that site.
 
 Both go through Serper (`api_keys.serper`, 2,500 free queries on signup). Without the key they
 return an error. But you can use Google through the browser instead: `open_url("https://www.google.com/search?q=...")` 
@@ -21,6 +22,7 @@ search result.
 
 Use these commands if:
     - User is asking about current events or something that requires real-time information (sports scores, flight times etc.)
+    - User is asking for a fact a company sets and changes (a price, a limit, a rule, opening hours)
     - User is asking about some term you are totally unfamiliar with (it might be new)´
     - User explicitly asks you to browse or provide links to references
 
