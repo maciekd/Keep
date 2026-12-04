@@ -99,3 +99,26 @@ class TestTakingACopy:
         config.write_text("owner_name: Marcus\n")
         taken = ConfigBackups.take(config)
         assert taken.parent.stat().st_mode & 0o077 == 0 and taken.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.unit
+class TestACopyWhoseNameCarriesNoDate:
+    def test_one_among_the_dated_copies_stays_and_the_stale_one_after_it_still_goes(self, backups):
+        """A migration's copy renamed by hand sorts in front of the dated ones: its age cannot
+        be read, and neither it nor the thinning of the rest may fail for that."""
+        undated = backups / f"config-2026-{ConfigBackups.MIGRATION_LABEL}.yaml"
+        undated.write_text("owner_name: Marcus\n")
+        stale = _copy(backups, ConfigBackups.MIGRATION_DAYS + 30, ConfigBackups.MIGRATION_LABEL)
+        newest = _copy(backups, 1, ConfigBackups.MIGRATION_LABEL)
+        assert ConfigBackups.prune() == 1
+        assert _names(backups) == {undated.name, newest.name} and not stale.exists()
+
+    @pytest.mark.xfail(strict=True, reason="prune() keeps the last name of the sorted list for good, and a hand-named "
+                                           "config-<word>-before-migration.yaml sorts after every dated copy: the "
+                                           "newest real migration copy then goes after MIGRATION_DAYS")
+    def test_a_hand_named_copy_does_not_cost_the_last_migrations_copy_its_keep(self, backups):
+        own = backups / f"config-mine-{ConfigBackups.MIGRATION_LABEL}.yaml"
+        own.write_text("owner_name: Marcus\n")
+        only = _copy(backups, 2 * ConfigBackups.MIGRATION_DAYS, ConfigBackups.MIGRATION_LABEL)
+        ConfigBackups.prune()
+        assert only.exists() and own.exists()
