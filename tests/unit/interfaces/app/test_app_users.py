@@ -224,7 +224,8 @@ class TestWhatOnlyTheOwnerAnswers:
         (card,) = marcus.of("approval")
         assert card["title"] == "Send the email?" and not card["outcome"]
         assert charlotte.of("approval") == []
-        assert len(charlotte.of("notice")) == before + 1, "the asker is told the turn waits for the owner"
+        assert wait_until(lambda: len(charlotte.of("notice")) == before + 1), \
+            "the asker is told the turn waits for the owner"
         assert transport.answer_approval(card["token"], "approve")
         thread.join(timeout=FAILURE_BOUND)
         assert result["d"] == "approve"
