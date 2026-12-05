@@ -88,6 +88,23 @@ class TestAJsonBody:
     def test_null_arguments_are_no_arguments(self, fmt):
         assert fmt.extract(body({"name": "restart_server", "arguments": None}))[0][:2] == ("restart_server", [])
 
+    def test_an_invoke_quoted_in_an_argument_is_that_arguments_text(self, fmt):
+        quoting = "the syntax is <function=restart_server></function>"
+        block = body({"name": "remember", "arguments": {"text": quoting}})
+        assert fmt.extract_all(block) == [("remember", [quoting])]
+        stored = RescueFormat(KeepFormat(NAMES), [fmt]).rewritten(block)
+        assert KeepFormat(NAMES).extract_all(stored) == [("remember", [quoting])]
+
+    def test_a_cut_list_of_calls_keeps_the_ones_that_ran(self, fmt):
+        lamps = [{"name": "turn_on", "arguments": {"light_name": name}} for name in ("Hall", "Porch", "Attic")]
+        for reply in ("On it.\n" + body(lamps) + "\nDone.", "On it.\n" + OPEN + "\n" + json.dumps(lamps)):
+            for count in (1, 2):
+                for cutter in (fmt, RescueFormat(KeepFormat(NAMES), [fmt])):
+                    kept = cutter.cut(reply, count)
+                    assert fmt.extract_all(kept) == [("turn_on", [name]) for name in ("Hall", "Porch", "Attic")[:count]]
+                    assert kept.startswith("On it.\n") and "Done." not in kept
+            assert fmt.cut(reply, 3) == reply
+
     def test_a_stream_that_ends_inside_a_json_call_names_its_command(self, fmt):
         assert fmt.unterminated(f'{OPEN}\n{{"name": "dim", "argu') == "dim"
 
@@ -178,8 +195,6 @@ class TestAsARescueUnderKeepsSyntax:
         shown += processor.flush_buffer(None) or ""
         assert processor.calls == [("turn_on", ["Lamp"])] and shown.strip() == "On it."
 
-    @pytest.mark.xfail(strict=True, reason="RescueFormat.rewritten asks Qwen4Format.blocks for the invokes of the span, and "
-                                           "blocks reads closed blocks only: the call that ran is dropped from the stored turn")
     def test_a_block_the_reply_ends_in_is_stored_as_the_call_that_ran(self, processor):
         stored = processor.format.rewritten(self.UNCLOSED)
         assert KeepFormat(NAMES).extract_all(stored) == [("turn_on", ["Lamp"])] and OPEN not in stored
