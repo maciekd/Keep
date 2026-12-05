@@ -1728,6 +1728,35 @@ def test_every_stub_line_above_the_reply_is_dropped(monkeypatch):
     assert dm.messages[-1] == {"role": "assistant", "content": "The hall is two rooms now."}
 
 
+JUNK = "(remember_nothing) if False else None\n\n_placeholder = None\n\n"
+OPENS_LIKE_A_STUB = {
+    "two junk lines above the answer": (JUNK + "The hall is two rooms now.", "The hall is two rooms now."),
+    "a junk line above a bracketed answer": ("_placeholder = None\n(Charlotte is home.)", "(Charlotte is home.)"),
+    "an indented junk line": ("  _placeholder = None  \nDone.", "Done."),
+    "a bracketed opening": ("(Charlotte and Frances) are both home.", None),
+    "a bracketed line above the answer": ("(as of 20:50)\nThe porch lamp is on.", None),
+    "a numbered list in brackets": ("(1) The porch lamp is on.\n(2) The hall is dark.", None),
+    "names in italics": ("_Charlotte_ is home.\n_Frances_ is out.", None),
+    "a sentence about the junk": ("(x) if False else None is Python that does nothing.", None),
+    "a bracket longer than the hold": ("(the lamps of the hall and of the porch and of the attic are all on tonight)", None),
+    "a bracket and nothing else": ("(yes)", None),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("case", OPENS_LIKE_A_STUB)
+def test_the_hold_on_a_reply_that_opens_like_a_stub_loses_nothing_wherever_the_chunks_break(monkeypatch, case):
+    """The opening is held while it could become junk: what is shown must not depend on where the stream broke."""
+    text, shown = OPENS_LIKE_A_STUB[case]
+    for size in (1, 2, 3, 5, 8, 13, len(text)):
+        dm, _ = make_dialog_manager(monkeypatch, [])
+        dm.ai = DroppingAI([[text[at:at + size] for at in range(0, len(text), size)]])
+        _patch_stream_time(monkeypatch, [100.0, 100.1])
+
+        assert _reply(list(dm.stream_llm_response())) == (text if shown is None else shown), f"in chunks of {size}"
+        assert dm.ai.calls == 1
+
+
 @pytest.mark.unit
 def test_the_stub_is_cut_from_where_it_stood_not_from_the_thinking_that_names_it(monkeypatch):
     thinking = "<thinking>No dummy call this time.</thinking>"

@@ -174,6 +174,21 @@ class TestTheStream:
         stream(processor, 'turn_on("Hall") Done. Say the word and I run restart_server() too.', size)
         assert processor.calls == [("turn_on", ["Hall"])]
 
+    @pytest.mark.parametrize("reply", [
+        "The hall is <b>lit</b>.<br>The porch is dark.<p>Good night.</p>",
+        "Is 3 < 5? A <button> says so, and <pre> is no <p",
+        "The dimmer shows <b",
+        "On it.<br",
+        "Good night.</",
+    ])
+    def test_text_held_as_the_start_of_a_line_tag_is_shown_whole_and_in_order(self, processor, size, reply):
+        assert stream(processor, reply, size) == reply and processor.calls == []
+
+    def test_a_call_behind_a_line_tag_runs_once_and_the_tags_around_it_stay(self, processor, size):
+        shown = stream(processor, f"On it.<br/>`{LAMP}`<br/>Done.", size)
+        assert processor.calls == RUNS
+        assert words(shown) == "Onit.<br/>``<br/>Done."
+
     def test_a_word_that_begins_like_a_command_is_shown_whole(self, processor, size):
         reply = "I will stop here, play it safe and remember the next step."
         assert stream(processor, reply, size) == reply and processor.calls == []

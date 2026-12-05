@@ -77,6 +77,17 @@ class TestAJsonBody:
         qwen = QwenFormat(NAMES, table=TABLE, variadic=VARIADIC)
         assert qwen.extract(body({"name": "turn_on", "arguments": {"light_name": "Lamp"}}))[0] is None
 
+    def test_a_declared_parameter_named_like_a_schema_key_is_an_argument(self):
+        """`id` and `type` are dropped as the echo of a tool call or a schema — unless the command takes them."""
+        fmt = Qwen4Format(["pr_feedback", "turn_on"], table={"pr_feedback": ["id", "type"], "turn_on": ["light_name"]}, variadic=set())
+        assert fmt.extract(body({"name": "pr_feedback", "arguments": {"id": 72, "type": "works"}}))[0][1] == ["72", "works"]
+        assert fmt.extract(body({"name": "turn_on", "arguments": {"light_name": "Lamp", "id": "call_1", "type": "object"}}))[0][1] == ["Lamp"]
+
+    @pytest.mark.xfail(strict=True, reason="_json_call reads `\"arguments\": null` as no wrapper at all, so the key itself "
+                                           "becomes an argument and the command is called with the text 'null'")
+    def test_null_arguments_are_no_arguments(self, fmt):
+        assert fmt.extract(body({"name": "restart_server", "arguments": None}))[0][:2] == ("restart_server", [])
+
     def test_a_stream_that_ends_inside_a_json_call_names_its_command(self, fmt):
         assert fmt.unterminated(f'{OPEN}\n{{"name": "dim", "argu') == "dim"
 
@@ -158,6 +169,30 @@ class TestAsARescueUnderKeepsSyntax:
         shown += processor.flush_buffer(None) or ""
         assert processor.calls == [("turn_on", ["Lamp"])] and shown.strip() == ""
         assert processor.format.rewritten(block).startswith("turn_on(") and OPEN not in processor.format.rewritten(block)
+
+    UNCLOSED = 'On it.\n' + OPEN + '\n{"name": "turn_on", "arguments": {"light_name": "Lamp"}}'
+
+    def test_a_block_the_reply_ends_in_runs_at_the_end_of_the_stream(self, processor):
+        shown = "".join(text for at in range(0, len(self.UNCLOSED), 9) if (text := processor.process(self.UNCLOSED[at:at + 9], None)))
+        assert processor.calls == []
+        shown += processor.flush_buffer(None) or ""
+        assert processor.calls == [("turn_on", ["Lamp"])] and shown.strip() == "On it."
+
+    @pytest.mark.xfail(strict=True, reason="RescueFormat.rewritten asks Qwen4Format.blocks for the invokes of the span, and "
+                                           "blocks reads closed blocks only: the call that ran is dropped from the stored turn")
+    def test_a_block_the_reply_ends_in_is_stored_as_the_call_that_ran(self, processor):
+        stored = processor.format.rewritten(self.UNCLOSED)
+        assert KeepFormat(NAMES).extract_all(stored) == [("turn_on", ["Lamp"])] and OPEN not in stored
+
+    def test_a_block_quoted_in_the_value_of_a_call_of_keeps_own_is_that_calls_text(self, processor):
+        """A `remember` or `report_issue` describing the slip: the block it quotes, closed or not, runs nothing."""
+        for quoted in (body({"name": "turn_on", "arguments": {"light_name": "Lamp"}}), self.UNCLOSED):
+            reply = f'remember("""Qwen wrote {quoted}""")'
+            processor.calls.clear()
+            processor.process(reply, None)
+            processor.flush_buffer(None)
+            assert processor.calls == [("remember", [f"Qwen wrote {quoted}"])]
+            assert processor.format.rewritten(reply) == reply
 
     def test_the_wrapper_puts_it_beside_keep_and_not_beside_the_qwen_formats(self):
         beside = lambda primary: {type(r) for r in RescueFormat.wrap(primary(NAMES)).rescues}

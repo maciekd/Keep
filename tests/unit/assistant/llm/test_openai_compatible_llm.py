@@ -147,6 +147,13 @@ class TestCommandFormat:
         with _config({}):
             assert set(llm._request_kwargs(messages, False, stream=True)['extra_body']) <= {'reasoning_effort', 'return_progress'}
 
+    @pytest.mark.parametrize("typed", [0.2, "temperature=0.2", ["temperature", 0.2], True])
+    def test_a_sampling_key_that_holds_no_parameters_sends_none_and_the_request_still_goes(self, typed):
+        llm = OpenAICompatibleLLM(model='qwen4-35b')
+        with _config({'openai_compatible.sampling': typed}):
+            extra = llm._request_kwargs([{'role': 'user', 'content': 'hello'}], False, stream=True)['extra_body']
+        assert set(extra) <= {'reasoning_effort', 'return_progress'}
+
     def test_ds4_keeps_its_own_choice_whatever_the_model_is_called(self):
         from assistant.commands.formats.KeepFormat import KeepFormat
         with _config({}):
