@@ -83,10 +83,14 @@ class Qwen4Format(QwenFormat):
     # --- parsing ---------------------------------------------------------------------------
 
     def _invokes(self, block: str) -> list[tuple[str, list[tuple[str, str]]]]:
+        # JSON first: a `<function=…>` inside a JSON body is text one of its arguments quotes.
+        if calls := self._json_calls(block):
+            trace(f"Qwen4 format: {len(calls)} call(s) read from a JSON <tool_call> body: {', '.join(name for name, _ in calls)}")
+            return calls
         native = QwenFormat._invokes(block.replace(_WRONG_INVOKE_CLOSE, _INVOKE_CLOSE))
         if native:
             return [(name, self._unwrapped(name, arguments)) for name, arguments in native]
-        calls = self._json_calls(block) or self._loose(block)
+        calls = self._loose(block)
         if calls:
             trace(f"Qwen4 format: {len(calls)} call(s) read from a <tool_call> block that is no <function=…> invoke: "
                   f"{', '.join(name for name, _ in calls)}")
@@ -188,7 +192,22 @@ class Qwen4Format(QwenFormat):
     def blocks(self, text: str) -> list[tuple[int, int, list[tuple[str, list[tuple[str, str]]]]]]:
         """Every block of the text in order as `(start, end, invokes)`, the invokes as
         `(name, [(parameter, value text)])` — what `RescueFormat` renders in the active syntax."""
-        return [(match.start(), match.end(), self._invokes(match.group(1))) for match in _BLOCK_RE.finditer(text)]
+        return [(match.start(), min(match.end(), len(text)), self._invokes(match.group(1)))
+                for match in _BLOCK_RE.finditer(self._closed(text))]
+
+    def _cut_block(self, block: str, keep: int) -> str:
+        """The block's first `keep` calls under the closer again: as written when they are
+        native invokes, as native invokes when the body was JSON — which has no call to cut at."""
+        block = self._closed(block)
+        start = block.find(OPEN)
+        end = block.find(CLOSE, start) if start >= 0 else -1
+        calls = self._json_calls(block[start + len(OPEN):end]) if end >= 0 else []
+        if not calls:
+            return super()._cut_block(block, keep)
+        if len(calls) <= keep:
+            return block
+        info(f"Qwen4 format: a block of {len(calls)} JSON calls cut to the {keep} that ran, stored as <function=…> invokes")
+        return block[:start] + "\n".join(render_call(name, arguments) for name, arguments in calls[:keep])
 
     # --- the stored turn -------------------------------------------------------------------
 
@@ -199,7 +218,7 @@ class Qwen4Format(QwenFormat):
         def native(match: "re.Match[str]") -> str:
             nonlocal rewrote
             body = match.group(1)
-            if QwenFormat._invokes(body) or not (calls := self._invokes(body)):
+            if (QwenFormat._invokes(body) and not self._json_calls(body)) or not (calls := self._invokes(body)):
                 return match.group(0)
             rewrote += len(calls)
             return "\n".join(render_call(name, arguments) for name, arguments in calls)
