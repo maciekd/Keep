@@ -2529,6 +2529,20 @@ class TestFabricatedResults:
         assert invoke.reply_cut
         assert ("remember", ["the vacuum knows it"]) not in ran
 
+    def test_the_stored_turn_keeps_the_block_that_quoted_the_tag_and_ends_before_the_invented_results(self, invoke, dm, ran):
+        block = render_call("remember", [("text", self.NOTE)])
+        raw = f"{block}\n{self.FAKE}turn_on(other) Sent."
+        self._stream(invoke, dm, raw, 7)
+        assert ran == [("remember", [self.NOTE])] and invoke.reply_cut
+        assert invoke.kept_of(raw).rstrip() == block
+
+    @pytest.mark.parametrize("call", [QUOTING, render_call("remember", [("text", NOTE)])], ids=["keep", "invoke"])
+    def test_a_turn_that_only_quoted_the_tag_is_stored_whole(self, invoke, dm, ran, call):
+        raw = f"On it.\n{call}\n{self.QUOTING}\nSaved."
+        self._stream(invoke, dm, raw, 7)
+        assert ran == [("remember", [self.NOTE])] * 2
+        assert invoke.kept_of(raw) == raw
+
 
 class TestTurnStart:
     def test_the_turn_start_is_the_requests_arrival_or_what_the_processors_owner_set(self):
