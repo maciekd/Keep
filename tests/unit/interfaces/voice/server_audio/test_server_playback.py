@@ -345,6 +345,31 @@ class TestFinishReply:
 
         mock_thread.join.assert_called_once_with(timeout=2.0)
 
+    def test_a_worker_that_never_exits_is_handed_to_the_wedge_check(self, playback):
+        """2026-12-04: the worker hung closing its stream after a reply, and nothing looked
+        until the next request killed the handler 32 minutes later."""
+        wedged = self._running(playback)
+
+        with patch(f"{MOD}.time.sleep"), patch(f"{MOD}.error"), \
+             patch.object(playback, "_watch_abandoned") as watch:
+            playback.finish_reply("Hello")
+            playback.stop()
+
+        watch.assert_called_once_with(wedged)
+        playback.speech_analyzer.clean.assert_called_once()
+
+    def test_a_worker_that_exits_after_the_reply_is_not_watched(self, playback):
+        exiting = Mock()
+        exiting.is_alive.side_effect = [True, False]
+        playback.audio_thread = exiting
+
+        with patch(f"{MOD}.time.sleep"), patch.object(playback, "_watch_abandoned") as watch, \
+             patch.object(playback, "_wait_for_playback_to_drain", return_value=True):
+            playback.finish_reply("Hello")
+
+        watch.assert_not_called()
+        assert playback.audio_thread is exiting
+
     def test_calls_speech_analyzer_clean(self, playback):
         self._running(playback)
 
