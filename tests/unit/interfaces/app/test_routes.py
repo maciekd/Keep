@@ -361,8 +361,9 @@ class TestSecret:
             assert post(app, "/app/secret", {"token": token, "value": "4111 1111 1111 1111"})[0] == 200
             thread.join(timeout=FAILURE_BOUND)
         assert result["d"] == "accepted" and seen == ["4111 1111 1111 1111"]
-        assert "4111" not in json.dumps(transport.transcript.items())
-        assert "4111" not in caplog.text
+        # two groups of it: one alone is four hex digits, which a random token holds now and then
+        assert "4111 1111" not in json.dumps(transport.transcript.items())
+        assert "4111 1111" not in caplog.text
 
     def test_a_null_value_cancels(self, app, hub, transport):
         result = {}

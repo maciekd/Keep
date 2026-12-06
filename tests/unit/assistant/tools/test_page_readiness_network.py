@@ -8,7 +8,7 @@ import threading
 import time
 
 import pytest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, call, Mock, patch
 
 from assistant.tools.WebAccess import WebAccess
 from tests.unit.assistant.tools.virtual_time import virtual_time
@@ -53,10 +53,13 @@ RENDERED = """<html><body><main><h1>Order W1608015212</h1>
 class TestWaitForNetworkIdle:
 
     def test_a_page_without_captured_traffic_passes_straight_through(self):
+        # The patch is the process's `asyncio.sleep`, which a loop on any other thread of the
+        # worker sleeps through too: the poll looked for is this wait's own, by its length.
         wa = make_wa()
+        wa._PAGE_READY_POLL = 987.0
         with patch("assistant.tools.WebAccess.asyncio.sleep", new=AsyncMock()) as poll:
             assert run(wa._async_wait_for_network_idle()) == "idle:no-traffic"
-        poll.assert_not_awaited()
+        assert call(987.0) not in poll.await_args_list
 
     def test_waits_for_an_in_flight_request_to_finish(self):
         wa = make_wa()

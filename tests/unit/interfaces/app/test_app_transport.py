@@ -319,7 +319,8 @@ class TestSecrets:
         assert kinds(transcript) == ["secret"]
         assert transcript.items()[0]["outcome"]
         transcript.flush()
-        assert "4111" not in "".join(path.read_text() for path in transcript._path.parent.glob("*.json"))
+        # two groups of it: one alone is four hex digits, which a random item id or log id holds now and then
+        assert "4111 1111" not in "".join(path.read_text() for path in transcript._path.parent.glob("*.json"))
         assert hub.transcript == []
 
     def test_a_value_typed_into_an_expired_prompt_is_not_handed_to_the_one_open_now(self, hub, transport, transcript):

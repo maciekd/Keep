@@ -2,7 +2,7 @@
 the network stage, with a shorter DOM-quiet cap and a single consent pass, while a browse
 session keeps every wait it had."""
 import asyncio
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 
@@ -39,13 +39,15 @@ class TestNetworkStageSkipped:
 @pytest.mark.unit
 class TestOnePassConsent:
     def test_nothing_matched_is_not_re_checked_and_costs_no_pause(self):
-        wa = make_wa(_COOKIE_RETRY_DELAY=1.0)
+        # The patch is the process's `asyncio.sleep`, so a loop on any other thread of the worker
+        # sleeps through it too: the pause looked for is this banner's own, by its length.
+        wa = make_wa(_COOKIE_RETRY_DELAY=987.0)
         remove = AsyncMock(return_value={'clicked': 0, 'removed': 0})
         with patch.object(WebAccess, '_async_remove_cookies_banner', new=remove), \
                 patch('assistant.tools.WebAccess.asyncio.sleep', new=AsyncMock()) as sleep:
             run(wa._async_settle_cookie_banner(wa._tab, "https://news.example", retry=False))
         assert remove.await_count == 1
-        sleep.assert_not_awaited()
+        assert call(987.0) not in sleep.await_args_list
 
     def test_a_kept_only_result_is_still_traced_without_the_retry(self):
         wa = make_wa(_COOKIE_RETRY_DELAY=0)

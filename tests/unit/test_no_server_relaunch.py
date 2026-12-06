@@ -356,3 +356,13 @@ def test_an_interpreter_a_test_starts_keeps_its_config_copies_out_of_the_install
                          env={**os.environ, "PYTHONPATH": str(SRC_DIR)})
     assert out.returncode == 0, out.stderr[-2000:]
     assert CACHE_DIR.resolve() not in Path(out.stdout.strip().splitlines()[-1]).parents
+
+
+@pytest.mark.unit
+def test_the_real_browser_is_never_built():
+    """WebAccess's constructor sweeps every Chrome on the install's browser profile — the running
+    server's — and launches its own on a thread that outlives the test."""
+    from assistant.tools.WebAccess import WebAccess
+    with pytest.raises(RuntimeError, match="Chrome"):
+        WebAccess()
+    assert WebAccess._instance is None

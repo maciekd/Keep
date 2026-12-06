@@ -1829,7 +1829,14 @@ class TestCommandProcessorSensitiveGate:
             return value if key == "approve_guarded_commands" else real_get(key, *args, **kwargs)
         return patch.object(config_module.config, "get", get)
 
-    def test_a_browser_action_runs_without_a_card_unless_the_install_asked_for_one(self, monkeypatch):
+    @pytest.fixture
+    def no_page_open(self, monkeypatch):
+        # The echo and the card describe a `browse_act` by the open page's snapshot: unstubbed,
+        # that builds the real WebAccess — a Chrome on the install's own browser profile.
+        browser = Mock(get_snapshot_label=Mock(return_value=None), fill_is_secret=Mock(return_value=False))
+        monkeypatch.setattr("assistant.tools.WebAccess.WebAccess.get_instance", lambda: browser)
+
+    def test_a_browser_action_runs_without_a_card_unless_the_install_asked_for_one(self, monkeypatch, no_page_open):
         # A card per click would make a booking a series of taps, so the browser actions
         # are gated only where approve_guarded_commands says so (PR #148).
         with self._guarded_approval(False):
@@ -1839,7 +1846,7 @@ class TestCommandProcessorSensitiveGate:
         assert run_calls == [("browse_act", ["3=query\n"])]
         processor.kill()
 
-    def test_a_browser_action_is_approved_before_execution_when_the_install_asked_for_it(self, monkeypatch):
+    def test_a_browser_action_is_approved_before_execution_when_the_install_asked_for_it(self, monkeypatch, no_page_open):
         with self._guarded_approval(True):
             processor, run_calls, approval_calls, _ = self._run_with_decision(
                 "deny", monkeypatch, params=["3=query\n"], command="browse_act")
