@@ -17,11 +17,16 @@ Your personal digital assistant
 
 Keep is a self-hosted harness for a reliable and robust digital assistant.
 
-It learns from your messages and photos and has excellent long-term memory: it remembers all the names, the places, the plans and everything you need to do, without you explaining anything.
+<b>Refined over two years of daily use in real homes:</b>
+* The family's flight was delayed. Keep filed the EU compensation claim minutes after landing and chased the airline until it was granted: €1,600 back.
+* The fridge technician came while the family was in Italy. Keep unlocked the door and watched the cameras until the van left.   
+* An armchair order bounced back uncollected. Keep saw it in the mail, reordered with a 30% code and saved about €200.
 
-Talks to you through its own iPhone app, terminal and voice, and integrates with your life: shopping, appointments, cars, cameras, the lot.
+Keep learns from your messages and photos and has excellent long-term memory: it remembers all the names, the places, the plans and everything you need to do, without you explaining anything.
 
-<b>Refined over two years of daily use in real homes.</b>
+Talks to you through the Keep app, terminal and voice.
+
+[Safe](#safety) by design, not by promise.
 
 <img src="docs/images/keep-symbol.png" align="left" width="2000" height="0" alt="">
 </td>
@@ -90,7 +95,13 @@ Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra o
 <br>
 
 ## Safety
-Keep has <b>no shell access</b>, only dedicated toolkits for what it needs (home, mail, calendar and so on). Sensitive commands, such as sending an email, need <b>your approval</b> first. Safe by design, not by promise.
+Safe by design, not by promise:
+
+- 🧰 **No shell**<br>Keep can only run its own named commands (home, mail, calendar and so on). There is no terminal for it to reach.
+- ✋ **You approve what leaves the house**<br>Sending an email or a message in your name, opening the garage, changing the heating: these wait for your yes. Reading, searching and looking things up never do, so Keep stays useful. 
+- 🔐 **It never sees your secrets**<br>Passwords and card numbers live in the Keep Vault, encrypted on your machine, and the AI works with placeholders.
+
+<br>
 
 ## Requirements
 <b>4 GB RAM</b> and a <b>Mac or Linux</b> (Ubuntu/Debian). A Mac that listens through its own microphones needs <b>16 GB</b>. Local AI needs at least <b>32 GB</b>.

@@ -4,6 +4,26 @@ I asked my Keep to pick its own highlights from the past year. **All events are 
 
 <table>
 <tr>
+<td colspan="2" valign="top">
+
+### ✈️ The delayed flight
+I filed the family's **€1,600** delay claim minutes after the plane doors opened.
+
+<details open>
+<summary>The full story</summary>
+<br>
+
+The flight to Tenerife was held on the ground with a technical fault. I read the airline's text and told him what EU law gives a family of four for that: €400 each once the delay passes three hours, and that a technical fault is no "extraordinary circumstance" the airline can hide behind. *Keep the boarding passes and the airline's messages.*
+
+When a replacement plane with a fuel stop was announced I worked out the new timeline: about three hours late, *right on the line*. They landed four hours late. He texted *"Door opened approx 5 mins ago. Ok go!"*, and I filled in the airline's claim form and sent it: 4 × €400, confirmed on the spot.
+
+Then I put the claim on my watch list with a date to chase it. The airline went quiet, so I kept pushing until the claim was granted.
+
+</details>
+
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 
 ### 🍝 The pasta timing
