@@ -341,15 +341,17 @@ class PhotosIntegration(Integration, Feed):
                          remaining=left)
 
     def _redescribe_renamed(self, cursor: Optional[str]) -> FeedBatch:
-        """The sweep's second job, once nothing is unindexed: describe again, at the backfill's
-        price, the assets on which Photos has named a face since they were described, so the
-        description and the search carry the names. The history rows stay as they were."""
+        """The sweep's second job, once nothing is unindexed: describe again the assets on which
+        Photos has named a face since they were described, so the description and the search
+        carry the names. They are few and somebody named those people to find them, so they run
+        on the `photo_indexing` tier like a new asset, not on the backfill's. The history rows
+        stay as they were."""
         rows, total = self._processor.assets_with_new_names(FETCH_BATCH_SIZE)
         if not rows:
             return FeedBatch([], cursor=cursor, exhausted=True, remaining=0)
         info(f"Photos: {total} indexed asset(s) have faces Photos named since they were described, "
              f"re-describing {len(rows)} of them now")
-        refused = self._index(rows, " (new names in Photos)", batched=True, cursor=cursor)
+        refused = self._index(rows, " (new names in Photos)", batched=False, cursor=cursor)
         refused_uuids = set(self._processor.refused_last_run())
         self._processor.retry_renamed(r["cloud_asset_guid"] for r in rows if r["uuid"] in refused_uuids)
         return FeedBatch(self._drain_entries(), cursor=cursor,

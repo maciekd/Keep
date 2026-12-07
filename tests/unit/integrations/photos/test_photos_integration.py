@@ -3370,7 +3370,7 @@ class TestNamesPhotosLearnedLater:
         rows = [TestPhotosFeed._row("a", 600.0, "G-A")]
         batch, processor = self._sweep(rows, total=1)
         handed = processor.process_rows.call_args
-        assert handed.args[0] == rows and handed.kwargs["batched"] is True, "backfill work, backfill price"
+        assert handed.args[0] == rows and handed.kwargs["batched"] is False, "the indexing tier, not the backfill's"
         assert batch.exhausted is True and batch.cursor == "750000000.0"
 
     @pytest.mark.unit
