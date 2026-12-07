@@ -1,23 +1,27 @@
 ---
 name: active-users
-description: Build the "Who talked to the assistant" HTML page from Keep's PostHog telemetry - a heat-shaded table of how many messages each active install sent to the AI per day and how many Keep sent on its own (days as rows, installs as columns, totals on both edges). Use whenever the user asks who has been active, how much the testers use Keep, for active users or interactions per user per day, or for a usage table, grid or heatmap over the last days - even if they don't say "PostHog".
+description: Build the "Who talked to the assistant" HTML page from Keep's PostHog telemetry - a heat-shaded table of how many messages each install's people sent to the AI per day and how many Keep sent on its own, the installs Keep wrote to and got no answer from included (days as rows, installs as columns, totals on both edges). Use whenever the user asks who has been active, how much the testers use Keep, for active users or interactions per user per day, or for a usage table, grid or heatmap over the last days - even if they don't say "PostHog".
 disable-model-invocation: false
 allowed-tools: Bash(python3 *), Bash(security find-generic-password *), Bash(open *), Bash(ls *), Read, Write
 argument-hint: "[window, default 7d] [output path]"
 ---
 
-Write a self-contained HTML page showing how many messages each active install sent to the
-assistant per day, and how many the assistant sent on its own. Argument: $ARGUMENTS - a window
+Write a self-contained HTML page showing how many messages each install sent to the assistant
+per day, and how many the assistant sent on its own. Argument: $ARGUMENTS - a window
 (default the last 7 calendar days, today included) and optionally where to put the page (default
 `~/Desktop/keep-active-users.html`).
 
 ## What the page answers
 
 Two numbers per install and day, Keep's in front: the messages Keep sent on its own and the
-`user_turn` events of that `distinct_id`, on calendar days in Stockholm time. An install is
-active when it has at least one `user_turn` in the window; columns are ordered by their total,
-largest first, and the shade follows them too. Days with no message show as empty cells, and
-today is a partial day - say until when in the lede.
+`user_turn` events of that `distinct_id`, on calendar days in Stockholm time. An install has a
+column when either side wrote in the window: a `user_turn`, a message of Keep's own or a
+reactivation push. It is active when it has at least one `user_turn`; the others are the
+installs Keep wrote to and got no answer from, and they belong in the page - a push nobody
+answered is half of what it is read for. Columns are ordered by the person's total, largest
+first, then by Keep's, and the shade follows the person's. Days with no message show as empty
+cells, and today is a partial day - say until when in the lede. An install that is running and
+has neither (heartbeats, restart notices) gets no column: name it in the notes.
 
 Keep's own messages are the `assistant_turn` events with `proactive = true`: what a check, a
 wake-up or a report posted, never a reply. The notices of a restart or an update are reported

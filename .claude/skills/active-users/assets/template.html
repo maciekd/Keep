@@ -103,20 +103,22 @@ const data = {
     { who: "Alice", tag: "new, Linux", id: "4e5f6a7b" },
     { who: "Bob", tag: "", id: "8c9d0e1f" },
     { who: "", tag: "unnamed", id: "2a3b4c5d" },
+    { who: "Carol", tag: "no reply", id: "6e7f8a9b" },
   ],
   // A day: per install, the messages the person sent, then the messages Keep sent on its own.
+  // An install nobody wrote from has a column too when Keep wrote to it (the last one here).
   // Its optional fifth entry: per install, the step of the reactivation push sent that day (0 = none).
   // Its optional sixth: per install, what a hover shows - { said: the last message the person wrote
   // that day, kept: the last one Keep sent on its own, push: the reactivation message sent } with
   // any key left out, or 0 for nothing.
   days: [
-    ["Mon", "3 Mar", [72, 40, 9, 0], [6, 2, 0, 0]],
-    ["Tue", "4 Mar", [65, 22, 4, 2], [4, 1, 1, 0]],
-    ["Wed", "5 Mar", [98, 6, 11, 0], [9, 0, 0, 0]],
-    ["Thu", "6 Mar", [120, 0, 7, 1], [5, 0, 2, 0], [], [{ kept: "The washing machine is done." }, 0, 0, 0]],
-    ["Fri", "7 Mar", [31, 0, 10, 0], [3, 1, 0, 0], [0, 1, 0, 0], [{ said: "Turn the porch light off at eleven." }, { push: "The tomatoes you asked about are in season now. Want the recipe?" }, 0, 0]],
-    ["Sat", "8 Mar", [84, 3, 0, 0], [7, 1, 0, 0], [0, 2, 0, 0], [0, { said: "Yes, send it!", push: "Your parcel is due tomorrow. Shall I watch it?" }, 0, 0]],
-    ["Sun", "9 Mar", [12, 0, 13, 0], [1, 1, 0, 1], [], [0, { kept: "Good morning. The ferry at 08:10 is cancelled." }, 0, 0]],
+    ["Mon", "3 Mar", [72, 40, 9, 0, 0], [6, 2, 0, 0, 1]],
+    ["Tue", "4 Mar", [65, 22, 4, 2, 0], [4, 1, 1, 0, 0]],
+    ["Wed", "5 Mar", [98, 6, 11, 0, 0], [9, 0, 0, 0, 2]],
+    ["Thu", "6 Mar", [120, 0, 7, 1, 0], [5, 0, 2, 0, 1], [], [{ kept: "The washing machine is done." }, 0, 0, 0, 0]],
+    ["Fri", "7 Mar", [31, 0, 10, 0, 0], [3, 1, 0, 0, 1], [0, 1, 0, 0, 3], [{ said: "Turn the porch light off at eleven." }, { push: "The tomatoes you asked about are in season now. Want the recipe?" }, 0, 0, { push: "The pool pump has run dry twice this week. Shall I show you?" }]],
+    ["Sat", "8 Mar", [84, 3, 0, 0, 0], [7, 1, 0, 0, 0], [0, 2, 0, 0, 0], [0, { said: "Yes, send it!", push: "Your parcel is due tomorrow. Shall I watch it?" }, 0, 0, 0]],
+    ["Sun", "9 Mar", [12, 0, 13, 0, 0], [1, 1, 0, 1, 1], [], [0, { kept: "Good morning. The ferry at 08:10 is cancelled." }, 0, 0, 0]],
   ],
 };
 const { users, days } = data;
@@ -132,6 +134,7 @@ const pair = (k, v) => {
   return `<span class="pair"><span class="k">${n(k)}</span><span class="sep">/</span>${n(v)}</span>`;
 };
 const lead = colTotals.indexOf(Math.max(...colTotals));
+const active = colTotals.filter(Boolean).length, silent = users.length - active;
 const busiest = days.reduce((a, b) => sum(b[2]) > sum(a[2]) ? b : a);
 
 document.getElementById("lede").textContent = data.lede;
@@ -142,7 +145,7 @@ document.getElementById("notes").innerHTML = `<span class="legend">${pair(2, 12)
 document.getElementById("stats").innerHTML = [
   [grand, `messages to Keep in ${days.length} days`],
   [keptGrand, "messages Keep sent on its own"],
-  [users.length, "active installs"],
+  [active, "active installs" + (silent ? `, ${silent} more Keep wrote to unanswered` : "")],
   [Math.round(100 * colTotals[lead] / grand) + "%", "from the busiest install, " + (users[lead].who || users[lead].id)],
   [sum(busiest[2]), "on the busiest day, " + busiest[0] + " " + busiest[1]],
 ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
