@@ -1,9 +1,4 @@
 <p align="center"><img src="docs/images/keep-symbol.png" width="680" alt="Keep"></p>
-<p align="center">
-Self-hosted digital assistant
-</p>
-<br>
-
 <table>
 <tr>
 <td>
