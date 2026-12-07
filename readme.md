@@ -11,7 +11,7 @@
 </p>
 
 ### Keep
-Keep is your personal <b>digital assistant</b>. 
+Your personal <b>digital assistant</b>. 
 
 It learns from your messages and photos and has excellent long-term memory: it remembers all the names, all the places, all the plans and everything you need to do, without you explaining anything.
 
