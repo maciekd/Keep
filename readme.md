@@ -1,4 +1,5 @@
 <p align="center"><img src="docs/images/keep-symbol.png" width="680" alt="Keep"></p>
+<br>
 <table>
 <tr>
 <td>
