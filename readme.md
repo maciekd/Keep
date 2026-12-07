@@ -1,5 +1,4 @@
-<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Keep — personal AI done right"></p>
-<br>
+<p align="center"><img src="docs/images/keep-symbol.png" width="680" alt="Keep"></p>
 <p align="center">
 Self-hosted digital assistant
 </p>
@@ -24,7 +23,7 @@ Talks to you through its own iPhone and Mac app, chat, terminal and voice, and i
 
 <b>Refined over two years of daily use in real homes.</b>
 
-<img src="docs/images/banner.svg" align="left" width="2000" height="0" alt="">
+<img src="docs/images/keep-symbol.png" align="left" width="2000" height="0" alt="">
 </td>
 </tr>
 </table>
