@@ -126,6 +126,18 @@ class Transcript:
             self._changed()
         return item_id
 
+    def amend(self, item_id: str, **fields) -> Optional[dict]:
+        """The item as it is, with *fields* changed; the item as it was, or None for one the
+        log does not hold — then nothing is written."""
+        with self._lock:
+            before = self.item(item_id)
+            if before is None:
+                trace(f"{self._name}: nothing to amend under {item_id}")
+                return None
+            kept = {k: v for k, v in before.items() if k not in ("id", "kind", "at", "order")}
+            self.upsert(item_id, before["kind"], **{**kept, **fields})
+            return before
+
     def remove(self, item_id: str) -> None:
         with self._lock:
             if self._entries.pop(item_id, None) is None:

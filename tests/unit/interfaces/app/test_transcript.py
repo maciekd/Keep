@@ -53,6 +53,28 @@ class TestItems:
         transcript.upsert("a", "approval", token="t")
         assert "outcome" not in transcript.item("a")
 
+    def test_an_amended_item_keeps_what_it_was_not_given_anew(self, transcript):
+        transcript.upsert("a", "notice", html="Done.")
+        transcript.upsert("b", "notice", html="Later.")
+        before = transcript.amend("a", reaction="👍")
+        assert "reaction" not in before
+        first, second = transcript.items()
+        assert (first["id"], first["kind"], first["html"], first["reaction"]) == ("a", "notice", "Done.", "👍")
+        assert first["order"] == before["order"] and second["id"] == "b"
+
+    def test_an_amended_item_is_told_to_whoever_saw_it(self, transcript):
+        transcript.upsert("a", "notice", html="Done.")
+        seen = replay(transcript)[-1]["seq"]
+        transcript.amend("a", reaction="👍")
+        (line,) = replay(transcript, after=seen)
+        assert line["item"]["reaction"] == "👍"
+
+    def test_amending_what_the_log_does_not_hold_writes_nothing(self, transcript):
+        transcript.upsert("a", "notice", html="Done.")
+        seen = replay(transcript)[-1]["seq"]
+        assert transcript.amend("gone", reaction="👍") is None
+        assert replay(transcript, after=seen) == [] and ids(replay(transcript)) == ["a"]
+
 
 class TestReplay:
     def test_a_fresh_app_gets_every_item(self, transcript):

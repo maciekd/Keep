@@ -622,6 +622,13 @@ class TestIntake:
         _, query = self._submit_and_wait(session, hub, transport, msg(text="my reply", reply_to_text="Previous message"))
         assert query == '[Replying to: "Previous message"]\nmy reply'
 
+    def test_a_photo_sent_as_a_reply_is_quoted_what_it_answers(self, session, hub, transport):
+        photo = Attachment(b"\xff\xd8jpeg", "image/jpeg")
+        _, query = self._submit_and_wait(session, hub, transport,
+                                         msg(kind=KIND_PHOTO, text="this one?", attachments=[photo],
+                                             reply_to_text="Which lamp is broken?"))
+        assert query == '[Replying to: "Which lamp is broken?"]\nthis one?'
+
     def test_long_quote_truncated_to_80_chars(self):
         assert ChatSession._with_reply_context("x" * 120, "reply") == f'[Replying to: "{"x" * 80}..."]\nreply'
         assert ChatSession._with_reply_context("", "hello") == "hello"

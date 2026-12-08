@@ -1,7 +1,9 @@
 """The phone apps' side of the chat, under `/app`: one long response of events, a JSON
 object per line, and plain POSTs for what the app does — so each has a status the app
-can show. A message with pictures is the one POST that is a form and not JSON. `/app/device` is
-where a phone says how its notifications reach it (`docs/plans/APP_PUSH_PLAN.md`).
+can show. A message with pictures is the one POST that is a form and not JSON; one written as
+a reply names the text it answers (`quote`). `/app/reaction` is a thumb put on a message of
+Keep's, or taken back. `/app/device` is where a phone says how its notifications reach it
+(`docs/plans/APP_PUSH_PLAN.md`).
 
 Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
 stream says who is listening — `device`, the app's own id of the device, and `user`, the
@@ -16,7 +18,7 @@ from quart import Blueprint, Response, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from common.logging import info, trace
-from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, PicturesRefused
+from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, PicturesRefused, ReactionRefused
 from interfaces.app.Devices import DeviceRefused
 from interfaces.chat.ChatTypes import DECISION_APPROVE, DECISION_DENY
 from interfaces.Interface import on_shutdown
@@ -92,11 +94,24 @@ def build_blueprint(transport: AppTransport) -> Blueprint:
         try:
             # The pictures are re-encoded on the way in: off the event loop.
             taken = await asyncio.to_thread(transport.submit, str(body.get('id') or ''), str(body.get('text') or ''),
-                                            str(body.get('user') or ''), pictures, str(body.get('device') or ''))
+                                            str(body.get('user') or ''), pictures, str(body.get('device') or ''),
+                                            str(body.get('quote') or ''))
         except PicturesRefused as e:
             return {"error": str(e)}, 400
         if not taken:
             return {"error": "empty message"}, 400
+        return {"ok": True}, 200
+
+    @bp.route('/reaction', methods=['POST'])
+    async def reaction():
+        body = await request.get_json(silent=True) or {}
+        try:
+            taken = await asyncio.to_thread(transport.react, str(body.get('id') or ''), str(body.get('reaction') or ''),
+                                            str(body.get('user') or ''), str(body.get('device') or ''))
+        except ReactionRefused as e:
+            return {"error": str(e)}, 400
+        if not taken:
+            return {"error": "no such message"}, 410
         return {"ok": True}, 200
 
     @bp.route('/stop', methods=['POST'])
@@ -165,4 +180,4 @@ def register(app, transport: AppTransport) -> None:
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/stop, /app/approval, /app/secret, /app/device, /app/media).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media).")

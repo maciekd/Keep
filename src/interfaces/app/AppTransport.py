@@ -1,7 +1,8 @@
 """The phone app as a chat transport: what the chat layer renders (drafts, command lines,
 notices, photos, approval and secret prompts) becomes items of the `Transcript` the apps draw,
-and what is typed in an app — with the pictures staged beside it — goes to the hub as an
-`IncomingMessage`.
+and what is typed in an app — with the pictures staged beside it, and the message it answers when it is
+a reply to one — goes to the hub as an `IncomingMessage`. So does a thumb put on a message of
+Keep's: the reaction stands on the item, and is a turn as a reaction in Telegram is.
 
 A conversation per user of the app (`Users`, `docs/plans/APP_USERS_PLAN.md`), each with a
 transcript of its own: "app" is the owner's, as the console has "tui", and `app:<id>`
@@ -44,11 +45,16 @@ from interfaces.app.Push import Sender
 from interfaces.app.Transcript import Transcript, new_id
 from interfaces.app.Users import FIRST_OWNER, Users, is_device
 from interfaces.chat.ChatTransport import ChatTransport
-from interfaces.chat.ChatTypes import KIND_PHOTO, PHASE_THINKING, PHASE_WAITING, Attachment, IncomingMessage, Progress
+from interfaces.chat.ChatTypes import (KIND_PHOTO, KIND_REACTION, PHASE_THINKING, PHASE_WAITING, Attachment,
+                                       IncomingMessage, Progress)
 from interfaces.chat.MediaIntake import picture_as_jpeg
 
 CONVERSATION = "app"    # the owner's; another user's is "app:<id>"
 MAX_PICTURES = 10       # in one message, as many as the console's composer stages
+# What a message of Keep's can be answered with by a tap; "" takes the reaction back.
+REACTIONS = ("👍", "👎")
+# The most of the message it answers a bubble carries; the turn is given the whole.
+QUOTE_CHARS = 300
 
 
 def conversation_of(user_id: str) -> str:
@@ -115,6 +121,10 @@ def working_facts(progress: Progress) -> dict:
 
 class PicturesRefused(Exception):
     """The pictures sent with a message cannot be taken: why, in a few words the app shows."""
+
+
+class ReactionRefused(Exception):
+    """A reaction that cannot be taken: why, in a few words."""
 
 
 class AppDraft:
@@ -372,19 +382,18 @@ class AppTransport(ChatTransport):
         still streaming, a command still running or a question still open after a restart."""
         settled = 0
         for item in transcript.items():
-            fields = {k: v for k, v in item.items() if k not in ("id", "kind", "at", "order")}
             kind = item["kind"]
-            if kind == KIND_ASSISTANT and not fields.get("final"):
-                fields["final"] = True
-            elif kind == KIND_THINKING and not fields.get("done"):
-                fields["done"] = True
-            elif kind == KIND_COMMAND and fields.get("state") == STATE_RUNNING:
-                fields.update(state=STATE_FAILED, detail=INTERRUPTED)
-            elif kind in (KIND_APPROVAL, KIND_SECRET) and not fields.get("outcome"):
-                fields["outcome"] = NO_LONGER_PENDING
+            if kind == KIND_ASSISTANT and not item.get("final"):
+                closed = {"final": True}
+            elif kind == KIND_THINKING and not item.get("done"):
+                closed = {"done": True}
+            elif kind == KIND_COMMAND and item.get("state") == STATE_RUNNING:
+                closed = {"state": STATE_FAILED, "detail": INTERRUPTED}
+            elif kind in (KIND_APPROVAL, KIND_SECRET) and not item.get("outcome"):
+                closed = {"outcome": NO_LONGER_PENDING}
             else:
                 continue
-            transcript.upsert(item["id"], kind, **fields)
+            transcript.amend(item["id"], **closed)
             settled += 1
         if settled:
             info(f"App chat [{conversation}]: {settled} item(s) the last run left unfinished were closed")
@@ -468,13 +477,16 @@ class AppTransport(ChatTransport):
 
     # --- from the apps ------------------------------------------------------------------------
 
-    def submit(self, item_id: str, text: str, user: str = "", pictures: list = (), device: str = "") -> bool:
+    def submit(self, item_id: str, text: str, user: str = "", pictures: list = (), device: str = "",
+               quote: str = "") -> bool:
         """A message typed in an app, under the id the app gave its bubble, with the pictures
         staged beside it (their bytes): a text message, or a photo message carrying every
         picture with the text as its caption, as the console sends one. *device* is the phone
         it was typed on: the message goes to the list of the user that device is linked to
         (the owner's for a device that is nobody's, where *user* is who wrote it), and
-        the end of its reply is a notification there. False for an empty message;
+        the end of its reply is a notification there. *quote* is the text of the message it
+        was written as a reply to, as the app showed it: the bubble carries it and the turn
+        is told, as for a reply in Telegram. False for an empty message;
         `PicturesRefused` for pictures that cannot be taken. An id the list already holds is
         an app sending again what did arrive: taken, and no second turn."""
         text = (text or "").strip()
@@ -489,8 +501,10 @@ class AppTransport(ChatTransport):
             info(f"App chat [{conversation}]: message {item_id} is in the list already, sent again — no second turn")
             return True
         jpegs = self._as_jpegs(pictures)
+        quote = (quote or "").strip()
+        shown = {"quote": quote if len(quote) <= QUOTE_CHARS else quote[:QUOTE_CHARS] + "…"} if quote else {}
         transcript.upsert(item_id or new_id(), KIND_USER, text=text,
-                          images=[self._keep_picture(jpeg) for jpeg in jpegs])
+                          images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown)
         if self._hub is None:
             info("App chat: no chat hub attached, cannot send the message")
             self.send_text(conversation, "Sorry, the chat is not connected to the assistant.")
@@ -501,9 +515,10 @@ class AppTransport(ChatTransport):
                  f"who is not the owner — refused")
             self.send_text(conversation, DEBUG_IS_THE_OWNERS)
             return True
-        info(f"App chat [{conversation}]: {text or '[no text]'}" + (f" (+{len(jpegs)} picture(s))" if jpegs else ""))
-        sender = self.users.name_of(who) if who else (user or config.get_owner_name())
-        message = IncomingMessage(conversation=conversation, sender=sender, message_id=item_id, text=text)
+        info(f"App chat [{conversation}]: {text or '[no text]'}" + (f" (+{len(jpegs)} picture(s))" if jpegs else "")
+             + (f" (a reply to a message of {len(quote)} chars)" if quote else ""))
+        message = IncomingMessage(conversation=conversation, sender=self._writer(who, user), message_id=item_id,
+                                  text=text, reply_to_text=quote or None)
         if jpegs:
             message.kind = KIND_PHOTO
             message.attachments = [Attachment(jpeg, "image/jpeg", "photo") for jpeg in jpegs]
@@ -514,6 +529,52 @@ class AppTransport(ChatTransport):
         if self._hub.receive(self, message) is False:
             with self._turns:
                 self._turns_of(conversation).asked_by = None    # dropped on the spot: no reply will start for it
+        return True
+
+    def _writer(self, who: str, user: str) -> str:
+        """Who a device's user is to the assistant; for a device that is nobody's, the name it sent."""
+        return self.users.name_of(who) if who else (user or config.get_owner_name())
+
+    def react(self, item_id: str, reaction: str, user: str = "", device: str = "") -> bool:
+        """A thumb put on a message of Keep's in the list of *device*'s user — one of
+        `REACTIONS`, or "" to take it back. The item carries it from now on, for every device
+        of that list, and a thumb that is new is a turn as a reaction in Telegram is: the
+        assistant is told what was reacted to and answers only when it has something to say.
+        One taken back is no turn. False for an item the list no longer holds;
+        `ReactionRefused` for a reaction or an item that takes none."""
+        if reaction and reaction not in REACTIONS:
+            info(f"App chat: a reaction of {len(reaction)} chars that is none of {' '.join(REACTIONS)} — refused")
+            raise ReactionRefused(f"the reaction must be one of {' '.join(REACTIONS)}, or empty")
+        who = self.users.of(device)
+        conversation = conversation_of(who)
+        transcript = self.transcript_of(conversation)
+        item = transcript.item(item_id)
+        if item is None:
+            info(f"App chat [{conversation}]: a reaction to {item_id[:8] or 'no item'}, which the list does not hold")
+            return False
+        if item["kind"] not in (KIND_ASSISTANT, KIND_NOTICE):
+            info(f"App chat [{conversation}]: a reaction to a {item['kind']} item — refused, only what Keep said takes one")
+            raise ReactionRefused("only a message of Keep's takes a reaction")
+        if item["kind"] == KIND_ASSISTANT and not item.get("final"):
+            # The reply's next word would write the item anew, without the thumb.
+            info(f"App chat [{conversation}]: a reaction to a reply still being written — refused")
+            raise ReactionRefused("the reply is still being written")
+        if item.get("reaction", "") == reaction:
+            trace(f"App chat [{conversation}]: {item_id[:8]} has the reaction {reaction or 'none'} already, nothing changes")
+            return True
+        transcript.amend(item_id, reaction=reaction)
+        if not reaction:
+            info(f"App chat [{conversation}]: the reaction to {item_id[:8]} was taken back, which is no turn")
+            return True
+        info(f"App chat [{conversation}]: reaction {reaction} to {item_id[:8]}")
+        if self._hub is None:
+            info("App chat: no chat hub attached, the reaction is shown and told to nobody")
+            return True
+        with self._turns:
+            self._turns_of(conversation).asked_by = device or ""
+        self._hub.receive(self, IncomingMessage(
+            conversation=conversation, sender=self._writer(who, user), message_id=item_id, kind=KIND_REACTION,
+            reaction=reaction, reaction_target_text=plain_text(item.get("html") or "") or None))
         return True
 
     @staticmethod
@@ -767,10 +828,5 @@ class AppTransport(ChatTransport):
         return f"{kind}-{token}"
 
     def _close_prompt(self, conversation, kind: str, item_id: str, outcome_text: str) -> None:
-        transcript = self.transcript_of(conversation)
-        item = transcript.item(item_id)
-        if item is None:
+        if self.transcript_of(conversation).amend(item_id, outcome=outcome_text or "Closed") is None:
             trace(f"App chat [{conversation}]: the {kind} prompt {item_id} is gone from the log, nothing to close")
-            return
-        transcript.upsert(item_id, kind, token=item["token"], title=item["title"], details=item["details"],
-                          outcome=outcome_text or "Closed")

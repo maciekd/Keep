@@ -265,6 +265,15 @@ class TestTheEndOfAReply:
         assert sender.to("assistant") == [IPHONE]
         assert telegram.calls == []
 
+    def test_what_is_said_to_a_thumb_goes_to_the_phone_that_gave_it(self, hub, transport, sender):
+        both_phones(transport)
+        transport.send_text(CONVERSATION, "The washing machine is done.")
+        (notice,) = transport.transcript.items()
+        hub.assistant = answering("Glad to hear it.")
+        assert transport.react(notice["id"], "👍", device=IPAD)
+        assert wait_until(lambda: idle(hub, transport) and sender.pushes)
+        assert sender.to("assistant") == [IPAD]
+
     def test_a_turn_the_server_started_ends_on_every_phone(self, hub, transport, sender):
         both_phones(transport)
         hub.assistant = answering("Good morning — the heating is back on.")

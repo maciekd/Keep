@@ -56,11 +56,11 @@ appeared under, which a later change does not move), and by kind —
 
 | Kind | Fields | Comes from |
 |---|---|---|
-| `user` | `text`, `images` (each `url`, `width`, `height`; the bytes under `/app/media/`) | `/app/send` (the id is the app's) |
-| `assistant` | `html`, `final` | a `Draft`: `update` / `finalize` / `discard` |
+| `user` | `text`, `images` (each `url`, `width`, `height`; the bytes under `/app/media/`); `quote` when it was written as a reply — the text of the message it answers, 300 characters at most | `/app/send` (the id is the app's) |
+| `assistant` | `html`, `final`; `reaction` once it has been given one (`👍` `👎`, `""` for one taken back) | a `Draft`: `update` / `finalize` / `discard`; `/app/reaction` |
 | `thinking` | `text`, `done`, `seconds` | `Progress.thinking_text` |
 | `command` | `text`, `state` (`running` `done` `failed`), `detail`; once it has ended `result` (the route to the text it handed back, under `/app/media/`; `""` for none) and `images` (its pictures, as a `user` item's) | `send_command_line` / `finish_command_line` |
-| `notice` | `html` | `send_text` — `post_message`, the check's findings, apologies |
+| `notice` | `html`; `reaction` as an `assistant` item's | `send_text` — `post_message`, the check's findings, apologies; `/app/reaction` |
 | `media` | `media` (`photo` `video`), `url`, `poster`, `caption`, `width`, `height`, `album` | `send_photo` / `_album` / `send_video` |
 | `approval` | `token`, `title`, `details`, `outcome` | `send_approval_prompt` / `close_…` |
 | `secret` | `token`, `title`, `details`, `outcome` | `send_secret_prompt` / `close_…` |
@@ -77,7 +77,8 @@ state wins). Whole, not appended: `RichText.repair_markdown` rewrites text that 
 
 | Route | Body |
 |---|---|
-| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — the message goes to the list of the user that device is linked to, and the reply's end is a notification there) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
+| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — the message goes to the list of the user that device is linked to, and the reply's end is a notification there) and, for a reply to a message, `quote` (that message's text as the app shows it) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
+| `POST /app/reaction` | `id` (an `assistant` item that is final, or a `notice`), `reaction` (`👍`, `👎`, or `""` to take it back), `user`, `device` |
 | `POST /app/stop` | `device` — `ChatSession.cancel()` of that device's conversation |
 | `POST /app/approval` | `token`, `decision` |
 | `POST /app/secret` | `token`, `value` (null cancels) — goes to `hub.claim_secret`, never logged, never an item |
@@ -86,6 +87,14 @@ state wins). Whole, not appended: `RichText.repair_markdown` rewrites text that 
 
 An answer to a question that is no longer open is a 410. A server without the routes answers
 404 on `/app/events`: the app then says the server needs an update.
+
+A reply and a reaction are what they are in Telegram. A message sent with `quote` reaches the
+assistant as `[Replying to: "…"]` over its text (`ChatSession._with_reply_context`). A reaction
+is kept on its item, so every device of the list shows it, and a new one is a turn — "User
+reacted 👍 to message: …" — which a bare NO answers without a word in the chat; behind a reply
+in flight it waits for that reply's end. One taken back is no turn. A reaction to an item the
+list no longer holds is a 410; to anything but a finished message of Keep's, or one that is
+neither thumb, a 400.
 
 A message's pictures are re-encoded on the way in (`picture_as_jpeg`: any format, 2048 px at
 most) and go to the session as one photo message with the text as its caption. A send under an

@@ -10,10 +10,12 @@ from PIL import Image
 from assistant.AssistantEvents import Done, RoundEnd, Thinking, ThinkingDone, Token
 from interfaces.app import AppTransport as app_transport
 from interfaces.app import Transcript as transcript_module
-from interfaces.app.AppTransport import CONVERSATION, MAX_PICTURES, AppDraft, AppTransport, PicturesRefused
+from interfaces.app.AppTransport import (CONVERSATION, MAX_PICTURES, QUOTE_CHARS, AppDraft, AppTransport,
+                                         PicturesRefused, ReactionRefused, conversation_of)
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
 from interfaces.chat.ChatTypes import PHASE_COMMANDS, PHASE_THINKING, Progress
+from tests.unit.interfaces.app.household import IPAD
 from tests.unit.interfaces.chat.fakes import FakeAssistant, FakeTransport, wait_until
 from tests.unit.waiting import FAILURE_BOUND
 
@@ -195,6 +197,143 @@ class TestPicturesIn:
         assert transport.submit("bubble-1", "look", pictures=[png(4, 4)])
         assert len(received) == 1
         assert len(transcript.item("bubble-1")["images"]) == 1
+
+
+class TestAReply:
+    def test_the_turn_is_told_what_the_message_answers_and_the_bubble_carries_it(self, hub, transport, transcript):
+        hub.assistant = FakeAssistant([Token("At ten"), RoundEnd("At ten"), Done("At ten")])
+        assert transport.submit("bubble-1", "when exactly?", "Marcus", quote="The parcel arrives tomorrow.")
+        assert wait_until(lambda: idle(hub, transport))
+        _, query = hub.assistant.requests[0]
+        assert "The parcel arrives tomorrow." in query and query.endswith("when exactly?")
+        bubble = transcript.item("bubble-1")
+        assert (bubble["text"], bubble["quote"]) == ("when exactly?", "The parcel arrives tomorrow.")
+
+    def test_a_message_that_answers_nothing_carries_no_quote(self, hub, transport, transcript):
+        hub.assistant = FakeAssistant([Done("")])
+        transport.submit("bubble-1", "when exactly?", quote="  ")
+        assert wait_until(lambda: idle(hub, transport))
+        assert hub.assistant.requests[0][1] == "when exactly?"
+        assert "quote" not in transcript.item("bubble-1")
+
+    def test_a_reply_with_pictures_is_told_what_it_answers_too(self, hub, transport, transcript):
+        hub.assistant = FakeAssistant([Done("")])
+        transport.submit("bubble-1", "this one?", pictures=[png(4, 4)], quote="Which lamp is broken?")
+        assert wait_until(lambda: hub.assistant.requests and idle(hub, transport))
+        assert "Which lamp is broken?" in hub.assistant.requests[0][1]
+        assert len(hub.assistant.images[0]) == 1
+
+    def test_the_bubble_carries_the_start_of_a_long_message_it_answers(self, transport, transcript):
+        long = "The heating schedule changes. " * 40
+        transport.submit("bubble-1", "why?", quote=long)
+        quote = transcript.item("bubble-1")["quote"]
+        assert len(quote) < len(long.strip()) and len(quote) <= QUOTE_CHARS + 1
+        assert long.startswith(quote[:QUOTE_CHARS])
+
+
+def said(transport, conversation=CONVERSATION, text: str = "The washing machine is done.") -> str:
+    """Something Keep said in a list, by its id."""
+    transport.send_text(conversation, text)
+    return transport.transcript_of(conversation).items()[-1]["id"]
+
+
+@pytest.fixture
+def received(hub, monkeypatch):
+    """What the transport hands the hub, in place of the turns it would start."""
+    received = []
+    monkeypatch.setattr(hub, "receive", lambda transport, message: received.append(message))
+    return received
+
+
+class TestReactions:
+    def test_a_thumb_stands_on_the_message_and_the_assistant_is_told_which(self, hub, transport, transcript):
+        hub.assistant = FakeAssistant([RoundEnd("NO"), Done("NO")])
+        notice = said(transport)
+        assert transport.react(notice, "👍", "Marcus")
+        assert wait_until(lambda: hub.assistant.requests and idle(hub, transport))
+        req, query = hub.assistant.requests[0]
+        assert req.user == "Marcus" and "👍" in query and "The washing machine is done." in query
+        item = transcript.item(notice)
+        assert (item["kind"], item["html"], item["reaction"]) == ("notice", "The washing machine is done.", "👍")
+        assert kinds(transcript) == ["notice"], "a NO is the answer to a reaction that needs none: no bubble"
+
+    def test_what_the_assistant_says_to_a_thumb_is_a_reply(self, hub, transport, transcript):
+        hub.assistant = FakeAssistant([Token("Noted."), RoundEnd("Noted."), Done("Noted.")])
+        transport.react(said(transport), "👎")
+        assert wait_until(lambda: hub.assistant.requests and idle(hub, transport))
+        assert kinds(transcript) == ["notice", "assistant"]
+
+    def test_the_message_is_named_by_its_words_not_its_markup(self, transport, received):
+        transport.react(said(transport, text="The <b>front door</b> is open."), "👍")
+        (message,) = received
+        assert (message.kind, message.reaction, message.reaction_target_text) == ("reaction", "👍", "The front door is open.")
+
+    def test_a_thumb_taken_back_leaves_the_message_without_one_and_is_no_turn(self, transport, transcript, received):
+        notice = said(transport)
+        transport.react(notice, "👍")
+        assert transport.react(notice, "")
+        assert len(received) == 1
+        assert not transcript.item(notice)["reaction"]
+
+    def test_the_same_thumb_again_is_no_second_turn(self, transport, received):
+        notice = said(transport)
+        transport.react(notice, "👍")
+        assert transport.react(notice, "👍")
+        assert len(received) == 1
+
+    def test_the_other_thumb_replaces_the_first_and_is_a_turn_of_its_own(self, transport, transcript, received):
+        notice = said(transport)
+        transport.react(notice, "👍")
+        transport.react(notice, "👎")
+        assert [message.reaction for message in received] == ["👍", "👎"]
+        assert transcript.item(notice)["reaction"] == "👎"
+
+    def test_a_message_the_list_no_longer_holds_takes_none(self, transport, transcript, received):
+        notice = said(transport)
+        transcript.remove(notice)
+        assert not transport.react(notice, "👍")
+        assert received == [] and transcript.items() == []
+
+    def test_what_is_no_thumb_is_refused(self, transport, transcript, received):
+        notice = said(transport)
+        with pytest.raises(ReactionRefused):
+            transport.react(notice, "🔥")
+        assert received == [] and "reaction" not in transcript.item(notice)
+
+    def test_the_users_own_message_takes_none(self, transport, transcript, received):
+        transport.submit("bubble-1", "is the car charged?")
+        received.clear()
+        with pytest.raises(ReactionRefused):
+            transport.react("bubble-1", "👍")
+        assert received == [] and "reaction" not in transcript.item("bubble-1")
+
+    def test_a_reply_takes_one_once_it_is_written_and_keeps_its_words(self, transport, transcript, received):
+        draft = transport.begin_draft(CONVERSATION)
+        draft.update("78 %")
+        (reply,) = transcript.items()
+        with pytest.raises(ReactionRefused):
+            transport.react(reply["id"], "👍")
+        draft.finalize("78 %, full by 06:40.")
+        assert transport.react(reply["id"], "👍")
+        item = transcript.item(reply["id"])
+        assert (item["html"], item["final"], item["reaction"]) == ("78 %, full by 06:40.", True, "👍")
+        assert len(received) == 1
+
+    def test_it_is_given_in_the_list_of_the_device_that_gave_it(self, hub, transport, transcript, received):
+        charlottes, _ = transport.listen(IPAD, "Charlotte")
+        conversation = conversation_of(transport.users.of(IPAD))
+        hers = said(transport, conversation, "Dinner is at six.")
+        assert not transport.react(hers, "👍"), "a device that is nobody's is the owner's, whose list does not hold it"
+        assert transport.react(hers, "👍", device=IPAD)
+        (message,) = received
+        assert (message.conversation, message.sender) == (conversation, "Charlotte")
+        assert charlottes.item(hers)["reaction"] == "👍" and transcript.items() == []
+
+    def test_without_a_hub_the_thumb_still_stands(self, transcript):
+        transport = AppTransport(transcript)
+        notice = said(transport)
+        assert transport.react(notice, "👍")
+        assert transcript.item(notice)["reaction"] == "👍"
 
 
 class TestDraft:

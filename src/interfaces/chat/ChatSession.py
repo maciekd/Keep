@@ -72,6 +72,7 @@ class _Album:
         self.sender_is_bot = False
         self.overheard = True       # until something in the batch was addressed to the assistant
         self.context: Optional[str] = None    # IncomingMessage.context of the first photo that brought one
+        self.reply_to_text: Optional[str] = None    # what the first photo sent as a reply answers
         self.message_ids: list = []           # of the messages batched, for a turn that is turned away
         self.images: list[dict] = []
         self.captions: list[str] = []
@@ -310,6 +311,7 @@ class ChatSession:
             album.sender_is_bot = album.sender_is_bot or msg.sender_is_bot
             album.overheard = album.overheard and msg.overheard
             album.context = album.context or msg.context
+            album.reply_to_text = album.reply_to_text or msg.reply_to_text
             if msg.text:
                 album.captions.append(msg.text)
             album.message_ids.append(msg.message_id)
@@ -354,7 +356,7 @@ class ChatSession:
              f"query: {query}")
         self._start(IncomingMessage(conversation=self._conversation, sender=album.sender, text=query,
                                     guest=album.guest, sender_is_bot=album.sender_is_bot, context=album.context,
-                                    overheard=album.overheard),
+                                    overheard=album.overheard, reply_to_text=album.reply_to_text),
                     images=album.images or None, message_ids=album.message_ids)
 
     def _cancel_album(self):
