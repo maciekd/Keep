@@ -1212,10 +1212,10 @@ class TestApprovalsAreNeverShownInIMessage:
     def test_a_turn_with_several_questions_says_it_once(self, chat, hubbed):
         hub, _ = hubbed
         for _ in range(3):
-            hub.request_approval("send_email", timeout=0.02, source="iMessage", conversation=DIRECT)
+            hub.request_approval("send_email", timeout=0, source="iMessage", conversation=DIRECT)
         assert len(chat.host.sent(DIRECT)) == 1
         chat.transport.reply_finished(DIRECT)
-        hub.request_approval("send_email", timeout=0.02, source="iMessage", conversation=DIRECT)
+        hub.request_approval("send_email", timeout=0, source="iMessage", conversation=DIRECT)
         assert len(chat.host.sent(DIRECT)) == 2
 
     def test_without_another_chat_the_answer_is_unavailable_and_nothing_is_said(self, chat, hubbed):
