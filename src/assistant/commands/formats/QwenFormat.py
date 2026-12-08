@@ -105,7 +105,7 @@ class QwenFormat(NamedParameterFormat):
 
     def extract(self, buffer: str) -> tuple[tuple[str, list[str], str] | None, str | None]:
         start = buffer.find(OPEN)
-        end = buffer.find(CLOSE, start) if start >= 0 else -1
+        end = self._close_at(buffer, start) if start >= 0 else -1
         if end < 0:
             return None, None
         invokes = self._invokes(buffer[start + len(OPEN):end])
@@ -129,7 +129,7 @@ class QwenFormat(NamedParameterFormat):
     def extract_all(self, text: str) -> list[tuple[str, list[str]]]:
         found = []
         at = 0
-        while (start := text.find(OPEN, at)) >= 0 and (end := text.find(CLOSE, start)) >= 0:
+        while (start := text.find(OPEN, at)) >= 0 and (end := self._close_at(text, start)) >= 0:
             for name, arguments in self._invokes(text[start + len(OPEN):end]):
                 found.append((name, self._positional(name, arguments)))
             at = end + len(CLOSE)
