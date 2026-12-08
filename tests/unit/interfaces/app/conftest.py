@@ -28,7 +28,7 @@ class PassTimer:
 @pytest.fixture(autouse=True)
 def pass_timers(monkeypatch):
     """Every timer a transport set for an idle pass, in the order they were set — a real one
-    would be a thread asleep for half an hour behind every message a test sends."""
+    would be a thread asleep for ten minutes behind every message a test sends."""
     timers = []
 
     def timer(delay, body, args=()):

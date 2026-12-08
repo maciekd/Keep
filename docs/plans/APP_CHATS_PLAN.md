@@ -68,7 +68,7 @@ chat.
 
 ## The idle pass
 
-The one step that asks an LLM. `IDLE_SECONDS` (30 minutes) after a user's last message, with no
+The one step that asks an LLM. `IDLE_SECONDS` (10 minutes) after a user's last message, with no
 reply being written in their list, `ChatSplitter` reads what they wrote since its last run and
 answers three things: where a subject ends and another begins, whether the stretch opens with
 the previous chat's subject, and a title for each chat.
@@ -98,7 +98,7 @@ clock and the button and are titled by their first line.
 
 The pass goes by the user's silence and not by whether an app is listening: a Mac's app holds
 its stream for as long as its window is open and is never away. A phone's is in the background
-long before the thirty minutes are over and finds the chats cut when it returns. On a screen
+before the ten minutes are over and finds the chats cut when it returns. On a screen
 that stayed open, a cut takes what is above it off the screen and into the tab, and a merge
 puts the previous chat back above.
 
@@ -209,7 +209,7 @@ When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT
 
 - **Sending from an earlier chat's page.** It lands in the current chat and the screen follows.
   If the jump surprises, that page has no composer.
-- **Four hours and thirty minutes.** Both are constants.
+- **Four hours and ten minutes.** Both are constants.
 - **Messages that leave the screen** on a Mac whose window stayed open over the pass.
 - **The swap of the screen** when the clock starts a chat at a message just sent: the message
   stands under the earlier chat for a moment, then alone.

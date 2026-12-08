@@ -355,7 +355,7 @@ class TestTheIdlePassesHour:
         assert [chat["title"] for chat in chats_of(started)] == ["Is the car charged?"]
 
     def test_what_was_written_before_a_stop_is_read_after_the_next_start(self, tmp_path, pass_timers, llm):
-        """On the real clock, as the timer is: the half hour counts from the message, a minute at the least."""
+        """On the real clock, as the timer is: the ten minutes count from the message, a minute at the least."""
         before = AppTransport(Transcript(tmp_path, autosave=False), splitter=ChatSplitter(llm))
         turn(before, "Is the car charged?")
         before.transcript.flush(closed=True)

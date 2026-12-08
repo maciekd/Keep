@@ -31,7 +31,7 @@ from typing import Callable, NamedTuple, Optional
 from common.logging import error, info, trace
 
 QUIET_SECONDS = 4 * 3600        # after the user's last message, the next block start opens a chat
-IDLE_SECONDS = 30 * 60          # after the user's last message, the idle pass reads what they wrote
+IDLE_SECONDS = 10 * 60          # after the user's last message, the idle pass reads what they wrote
 SETTLE_SECONDS = 24 * 3600      # after its last item, a closed chat is archived without the pass
 TITLE_CHARS = 60
 PAGE = 50                       # the chats of one answer to "which came before"

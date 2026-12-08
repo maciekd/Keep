@@ -318,7 +318,7 @@ class AppTransport(ChatTransport):
             transcript.archive_chats(lambda item: unfinished(item) is None)
             waiting = transcript.chats.waiting()
             if waiting is not None:
-                # What a user wrote before the stop is read when its half hour is over, a minute from now at the least.
+                # What a user wrote before the stop is read when its ten minutes are over, a minute from now at the least.
                 self._await_pass(conversation, max(60.0, waiting + IDLE_SECONDS - time.time()))
         self._sync_destinations()
         info(f"App chat transport started (/app, a conversation per user: the owner and {len(self.users.all())} more).")
