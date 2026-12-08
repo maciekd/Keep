@@ -7,9 +7,64 @@ import pytest
 from assistant import Dashboard
 from assistant.integration.Integration import IntegrationState
 
-from .dashboard_fakes import install, needs_mac, prompt_manager, status
+from common import Platform
+
+from .dashboard_fakes import GB, install, needs_mac, prompt_manager, reading, status
 
 NOW = 1_800_000_000.0
+
+
+@pytest.mark.unit
+class TestMachine:
+    def test_a_mac_goes_by_its_chip_and_says_its_cores_and_memory(self, monkeypatch):
+        install(monkeypatch, machine=reading("Apple M4 Max", gpu_cores=32, cpu_cores=14, memory_gb=36))
+        box = Dashboard.machine()
+        assert box.name == "Apple M4 Max"
+        assert all(fact in box.detail for fact in ("32-core GPU", "14-core CPU", "36GB"))
+
+    def test_its_rows_are_the_cpu_the_gpu_and_the_gpus_memory_each_with_its_bar(self, monkeypatch):
+        install(monkeypatch, machine=reading(cpu=12.4, gpu=42, gpu_memory=9 * GB, gpu_memory_share=0.25))
+        rows = Dashboard.machine().rows
+        assert [(row.name, row.value) for row in rows] == [("CPU", "12%"), ("GPU", "42%"), ("GPU memory", "9.0 GB")]
+        assert [row.share for row in rows] == pytest.approx([0.124, 0.42, 0.25])
+
+    def test_a_machine_with_no_gpu_to_read_goes_by_its_system_and_shows_the_cpu_alone(self, monkeypatch):
+        monkeypatch.setattr(Platform, "current", lambda: Platform.LINUX)
+        install(monkeypatch, machine=reading(model="", cpu_cores=8, memory_gb=16, cpu=37.0, gpu=None))
+        box = Dashboard.machine()
+        assert box.name == Platform.label() and "GPU" not in box.detail
+        assert all(fact in box.detail for fact in ("8-core CPU", "16GB"))
+        assert [(row.name, row.value, row.share) for row in box.rows] == [("CPU", "37%", 0.37)]
+
+    def test_a_temperature_that_was_read_is_the_last_row_its_bar_against_the_scale(self, monkeypatch):
+        install(monkeypatch, machine=reading(cpu_temperature=54.6))
+        rows = Dashboard.machine().rows
+        assert [row.name for row in rows] == ["CPU", "GPU", "GPU memory", "CPU temp"]
+        assert (rows[-1].value, rows[-1].state) == ("55°C", "ok")
+        assert rows[-1].share == pytest.approx(54.6 / Dashboard.TEMP_SCALE_MAX_C)
+
+    def test_without_a_temperature_there_is_no_such_row(self, monkeypatch):
+        install(monkeypatch, machine=reading(cpu_temperature=None))
+        assert "CPU temp" not in [row.name for row in Dashboard.machine().rows]
+
+    @pytest.mark.parametrize("celsius, state", [(74.9, "ok"), (75.0, "warm"), (94.9, "warm"), (95.0, "hot"), (140.0, "hot")])
+    def test_a_temperature_is_warm_and_hot_from_the_thresholds_on(self, monkeypatch, celsius, state):
+        install(monkeypatch, machine=reading(cpu_temperature=celsius))
+        row = Dashboard.machine().rows[-1]
+        assert row.state == state and 0.0 <= row.share <= 1.0, "a reading over the scale fills the bar and no more"
+
+    def test_the_other_rows_have_no_zones(self, monkeypatch):
+        install(monkeypatch, machine=reading(cpu=99.0, gpu=100))
+        assert {row.state for row in Dashboard.machine().rows} == {"ok"}
+
+    def test_memory_that_could_not_be_read_is_left_out_of_the_words(self, monkeypatch):
+        install(monkeypatch, machine=reading(memory_gb=0))
+        assert "GB" not in Dashboard.machine().detail
+
+    @pytest.mark.parametrize("size, text", [(0, "0 B"), (512, "512 B"), (1536, "1.5 KB"), (5 * 1024 ** 2, "5.0 MB"),
+                                            (GB - 1, "1024.0 MB"), (9 * GB + GB // 2, "9.5 GB")])
+    def test_a_size_reads_in_its_largest_unit(self, size, text):
+        assert Dashboard.format_bytes(size) == text
 
 
 @pytest.mark.unit
@@ -184,9 +239,12 @@ class TestPrompt:
 
 @pytest.mark.unit
 class TestSnapshot:
-    def test_the_three_boxes_as_json_say_what_the_boxes_say(self, monkeypatch):
+    def test_the_boxes_as_json_say_what_the_boxes_say(self, monkeypatch):
         install(monkeypatch, feeds={"iMessage": status(items="messages")}, integrations=[("Tesla", "ok"), ("Ring", "disabled")])
         boxes = json.loads(json.dumps(Dashboard.snapshot(prompt_manager([("history", 1024, 0.0)]))))
+        assert list(boxes)[0] == "machine", "the machine stands on top"
+        assert (boxes["machine"]["name"], [row["name"] for row in boxes["machine"]["rows"]]) == \
+            ("Apple M4 Max", ["CPU", "GPU", "GPU memory"])
         assert [row["name"] for row in boxes["feeds"]["rows"]] == ["iMessage"]
         assert [row["name"] for row in boxes["integrations"]["rows"]] == ["Tesla", "Ring"]
         assert [row["name"] for row in boxes["prompt"]["rows"]] == ["History"]

@@ -1,6 +1,5 @@
 import collections
 import math
-import os
 import time
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -12,7 +11,7 @@ from interfaces.console.widgets import Board, ChartImage, Tile
 from interfaces.console.widgets.Board import MeterRow
 from interfaces.console.widgets.ChartImage import Bar, ChartPicture, Rule, Segment
 from interfaces.console.widgets.FeedStrip import SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING
-from common import MemorySizes, Platform
+from common import Machine, MemorySizes, Platform
 from common.logging import info
 from common.GpuMonitor import GpuMonitor
 from common.AnthropicCostMonitor import AnthropicCostMonitor
@@ -74,12 +73,7 @@ class DashboardTab(TabView):
         self.tiled_scene_bytes = 0
         self.recovery_count = 0
 
-        self.model = ""
-        self.gpu_core_count = 0
-        self.cpu_brand = ""
-        self.p_cores = 0
-        self.e_cores = 0
-        self.total_memory_gb = 0
+        self.machine: Optional[Machine.Facts] = None    # what the Mac is, from the GPU monitor's first reading
 
         self.device_history: collections.deque = collections.deque(maxlen=self.HISTORY_SIZE)
         self.tiler_history: collections.deque = collections.deque(maxlen=self.HISTORY_SIZE)
@@ -198,35 +192,21 @@ class DashboardTab(TabView):
         self._draw_cost_chart(screen, cost_x, y, cost_w, chart_h + Tile.CARD_CHROME)
 
     def _draw_header(self, screen: TUIScreen, x: int, y: int) -> int:
-        if not self._mac:
-            screen.set_color(Theme.COLOR_CYAN)
-            screen.write_at(x, y, "\u25cf")
-            screen.set_color(Theme.COLOR_BRIGHT)
-            screen.bold()
-            screen.write_at(x + 2, y, Platform.label())
-            screen.reset_color()
-            screen.set_color(Theme.COLOR_DIM)
-            screen.write_at(x + 2 + display_width(Platform.label()) + 3, y,
-                            f"{os.cpu_count() or 0}-core CPU \u00b7 {self.console.system_total_memory_gb:.0f}GB Memory")
-            screen.reset_color()
-            return y + 1
-        if not self.model:
+        """The machine in the words the app's dashboard has for it (`Dashboard.machine_words`)."""
+        if self._mac and not self.machine:
             screen.set_color(Theme.COLOR_DIM)
             screen.write_at(x, y, "Loading GPU data...")
             screen.reset_color()
             return y + 1
-
+        name, detail = Dashboard.machine_words(self.machine or Machine.facts())
         screen.set_color(Theme.COLOR_CYAN)
         screen.write_at(x, y, "\u25cf")
         screen.set_color(Theme.COLOR_BRIGHT)
         screen.bold()
-        screen.write_at(x + 2, y, self.model)
+        screen.write_at(x + 2, y, name)
         screen.reset_color()
-
-        mem = f"{self.total_memory_gb}GB Unified Memory" if self.total_memory_gb else "Unified Memory Architecture"
         screen.set_color(Theme.COLOR_DIM)
-        screen.write_at(x + 2 + display_width(self.model) + 3, y,
-                        f"{self.gpu_core_count}-core GPU \u00b7 {self.p_cores + self.e_cores}-core CPU \u00b7 {mem}")
+        screen.write_at(x + 2 + display_width(name) + 3, y, detail)
         screen.reset_color()
         return y + 1
 
@@ -434,7 +414,7 @@ class DashboardTab(TabView):
         self._draw_area_chart(screen, gpu_x, y, gpu_w, chart_h, self.device_history, Theme.COLOR_GREEN,
                               "GPU Usage", f"{self.device_util}%", **usage)
         self._draw_area_chart(screen, mem_x, y, mem_w, chart_h, self.memory_history, Theme.COLOR_BLUE,
-                              "GPU Memory", self._format_bytes(self.in_use_memory), slots=self.HISTORY_SIZE)
+                              "GPU Memory", Dashboard.format_bytes(self.in_use_memory), slots=self.HISTORY_SIZE)
         self._draw_area_chart(screen, cpu_x, y, cpu_w, chart_h, self.cpu_history, Theme.COLOR_YELLOW,
                               "CPU Usage", f"{self.console.system_cpu_percent:.0f}%", **usage)
 
@@ -468,19 +448,18 @@ class DashboardTab(TabView):
     def _format_kb(v: float) -> str:
         return f"{v:g}KB"
 
-    # Apple Silicon junction temps: throttling starts ~100-105°C, so sustained
-    # readings near 95°C mean the warm room is eating all thermal headroom.
-    TEMP_WARN_C = 75.0
+    # The zones and the scale are the dashboards' own (`assistant/Dashboard.py`): the app's bar turns with them.
+    TEMP_WARN_C = Dashboard.TEMP_WARM_C
     MEMORY_WARN_AVAILABLE_GB = 2.0   # an absolute floor: a share of RAM means little on a large machine
-    TEMP_BAD_C = 95.0
-    TEMP_SCALE_MAX_C = 110.0
+    TEMP_BAD_C = Dashboard.TEMP_HOT_C
+    TEMP_SCALE_MAX_C = Dashboard.TEMP_SCALE_MAX_C
+
+    TEMP_ZONES = {Dashboard.USAGE_HOT: (Theme.COLOR_RED, Theme.COLOR_RED_DIM, "BAD"),
+                  Dashboard.USAGE_WARM: (Theme.COLOR_YELLOW, Theme.COLOR_YELLOW_DIM, "WARM"),
+                  Dashboard.USAGE_OK: (Theme.COLOR_GREEN, Theme.COLOR_GREEN_DIM, "OK")}
 
     def _temp_zone(self, temp_c: float):
-        if temp_c >= self.TEMP_BAD_C:
-            return Theme.COLOR_RED, Theme.COLOR_RED_DIM, "BAD"
-        if temp_c >= self.TEMP_WARN_C:
-            return Theme.COLOR_YELLOW, Theme.COLOR_YELLOW_DIM, "WARM"
-        return Theme.COLOR_GREEN, Theme.COLOR_GREEN_DIM, "OK"
+        return self.TEMP_ZONES[Dashboard.temperature_state(temp_c)]
 
     TEMP_AVERAGE_SAMPLES = 10   # five minutes of the 30-second readings
 
@@ -732,18 +711,6 @@ class DashboardTab(TabView):
     @staticmethod
     def _format_pct(v: float) -> str:
         return f"{v:.0f}%"
-
-    @staticmethod
-    def _format_bytes(b: int) -> str:
-        if b <= 0:
-            return "0 B"
-        if b >= 1024 ** 3:
-            return f"{b / (1024 ** 3):.1f} GB"
-        if b >= 1024 ** 2:
-            return f"{b / (1024 ** 2):.1f} MB"
-        if b >= 1024:
-            return f"{b / 1024:.1f} KB"
-        return f"{b} B"
 
     # --- TTFT Charts ---
 

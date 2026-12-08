@@ -52,13 +52,18 @@ def macos_version() -> int:
         return 0
 
 
+def memory_bytes() -> int:
+    """The machine's memory; 0 when it cannot be read."""
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        return 0
+
+
 def memory_gb() -> int:
     """The machine's memory in whole GB, rounded up (a kernel reports a little under what is
     installed); 0 when it cannot be read."""
-    try:
-        return math.ceil(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2 ** 30)
-    except (ValueError, OSError):
-        return 0
+    return math.ceil(memory_bytes() / 2 ** 30)
 
 
 def machine() -> str:

@@ -178,7 +178,8 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict]) -> B
 
     @bp.route('/dashboard')
     async def dashboard_boxes():
-        # The boxes take the feeds' and the monitor's locks and size the prompt: off the event loop.
+        # The boxes take the feeds' and the monitor's locks, size the prompt and read the machine's load
+        # (an ioreg call on a Mac): off the event loop.
         boxes = await asyncio.to_thread(dashboard)
         shape = [f"{len(box['rows'])} {name}" for name, box in boxes.items()]
         if shape != dashboard_shape:

@@ -167,6 +167,7 @@ singletons and drew cells in one step — so the part that is not drawing moved 
 
   | Box | Fields | Row |
   |---|---|---|
+  | `machine` | `name` (the chip, or the system's name where none is known), `detail`, `rows` | `name` ("CPU", "GPU", "GPU memory", "CPU temp"), `value`, `share` (0–1 of its bar), `state` (`ok`; a temperature is `warm` from 75°C and `hot` from 95°C) |
   | `feeds` | `rows`, `total` | `name`, `state` (a `FeedState`), `paused`, `progress` (0–1, null while catching up without a count), `count`, `detail` |
   | `integrations` | `rows` (enabled first, by name), `ok`, `enabled` | `name`, `state` (an `IntegrationState`), `status`, `attention` |
   | `prompt` | `rows`, `total`, `over_budget` | `name`, `bytes`, `size`, `share` (of the largest row), `age`, `recent` |
@@ -177,6 +178,21 @@ singletons and drew cells in one step — so the part that is not drawing moved 
 - In the app (`Dashboard.swift`): `DashboardModel` asks and decodes, `DashboardTab` lays the
   boxes out as cards in one column. A server that does not answer leaves the last boxes up
   under a line saying so; one from before the route (404) is told to be updated.
+
+The **machine** box came after the three (2026-12-08) and stands on top: the chip and what it has
+("Apple M4 Max", "32-core GPU · 14-core CPU · 36GB Unified Memory") over a bar each for the CPU,
+the GPU and the GPU's memory — what the GPU has in use as a share of the machine's memory, which
+a Mac's GPU shares with the CPU (the console's chart draws it against what the GPU has allocated). `common/Machine.py` reads it at every asking: one `ioreg` call on a Mac,
+and the CPU's load over the time since the asking before (the first answer after a pause is the
+average over the pause). A server with no GPU to read — Linux — goes by its system's name and
+shows the CPU alone. The last row is the CPU's temperature where it can be read: a Mac with
+`macmon` installed. A reading takes that tool a second, so `Machine.Thermometer` answers with the
+last one and reads the next on a thread of its own — the row is missing from the first answer
+after a pause and there two seconds later; without the tool there is no row. Its zones and its
+scale (110°C) are `Dashboard.py`'s, which the console's temperature chart draws by as well. The console's header line is drawn from the same words; its GPU monitor
+reads through the same module. An app treats the box as optional, so it still reads a server
+from before it. Seen in the simulator over a stand-in server handing out a Mac's real readings;
+not yet against a running Keep.
 
 A box added later goes the same way: into `Dashboard.py` first, the console's tile onto it,
 then a field of the snapshot. The Dashboard's charts are the hard ones — their samplers belong

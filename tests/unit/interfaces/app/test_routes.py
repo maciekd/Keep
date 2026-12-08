@@ -17,7 +17,7 @@ from interfaces.app import routes
 from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
-from tests.unit.assistant.dashboard_fakes import install, needs_mac, prompt_manager, status
+from tests.unit.assistant.dashboard_fakes import GB, install, needs_mac, prompt_manager, reading, status
 from tests.unit.interfaces.chat.fakes import FakeAssistant, wait_until
 from tests.unit.waiting import FAILURE_BOUND
 
@@ -666,7 +666,7 @@ class TestDashboard:
         _, _, _, loop_thread = self.ask(transport, lambda: asked.append(threading.get_ident()) or {})
         assert asked and asked[0] != loop_thread, "sizing the prompt and taking the feeds' locks never holds up a stream"
 
-    def test_the_fields_of_the_three_boxes_are_a_contract_with_the_apps(self, transport, hub, monkeypatch):
+    def test_the_fields_of_the_boxes_are_a_contract_with_the_apps(self, transport, hub, monkeypatch):
         now = 1_800_000_000.0
         monkeypatch.setattr(Dashboard, "time", SimpleNamespace(time=lambda: now))    # the module's clock alone
         install(monkeypatch,
@@ -674,13 +674,22 @@ class TestDashboard:
                        "iCloud Photos": status("catching_up", progress=0.25, stored=1234, total=4936, remaining=3702,
                                                eta_seconds=13 * 3600, items="photos"),
                        "Indigo": status("catching_up", stored=7, paused=True)},
-                integrations=[("Tesla", "ok"), ("Gmail", "needs_2fa"), ("Ring", "disabled"), needs_mac()])
+                integrations=[("Tesla", "ok"), ("Gmail", "needs_2fa"), ("Ring", "disabled"), needs_mac()],
+                machine=reading("Apple M4 Max", gpu_cores=32, cpu_cores=14, memory_gb=36, cpu=12.4, gpu=42,
+                                gpu_memory=9 * GB, gpu_memory_share=0.25, cpu_temperature=82.5))
         manager = prompt_manager([("home", 2048, now - 12), ("history", 1024, now - 180), ("static", 4096, 0.0)],
                                  prompt="x" * 7168)
 
         status_code, boxes, _, _ = self.ask(transport, lambda: Dashboard.snapshot(manager))
 
-        assert status_code == 200 and set(boxes) == {"feeds", "integrations", "prompt"}
+        assert status_code == 200 and set(boxes) == {"machine", "feeds", "integrations", "prompt"}
+        machine = boxes["machine"]
+        assert set(machine) == {"name", "detail", "rows"}
+        assert machine["name"] == "Apple M4 Max" and "32-core GPU" in machine["detail"]
+        assert machine["rows"] == [{"name": "CPU", "value": "12%", "share": pytest.approx(0.124), "state": "ok"},
+                                   {"name": "GPU", "value": "42%", "share": 0.42, "state": "ok"},
+                                   {"name": "GPU memory", "value": "9.0 GB", "share": 0.25, "state": "ok"},
+                                   {"name": "CPU temp", "value": "82°C", "share": 0.75, "state": "warm"}]
         assert boxes["feeds"] == {"total": "24 677", "rows": [
             {"name": "iMessage", "state": "live", "paused": False, "progress": 1.0, "count": "23 436", "detail": "messages"},
             {"name": "Photos", "state": "catching_up", "paused": False, "progress": 0.25, "count": "1 234",

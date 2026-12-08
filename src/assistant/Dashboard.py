@@ -1,13 +1,15 @@
 """What a dashboard shows of the system, worked out once for every screen that shows it.
 
 The console's Dashboard tab and the app's (`GET /app/dashboard`) hold the same boxes: the
-feeds, the integrations and the prompt. Each is built here from the system's own state as plain
-values — the rows, their order, their words and their counts. A colour, a symbol and a width
-are each screen's own, chosen from a row's `state`. `snapshot` is the three as JSON, and its
-fields are a contract with the apps."""
+machine, the feeds, the integrations and the prompt. Each is built here from the system's own
+state as plain values — the rows, their order, their words and their counts. A colour, a symbol
+and a width are each screen's own, chosen from a row's `state`. `snapshot` is the boxes as JSON,
+and its fields are a contract with the apps."""
 import time
 from dataclasses import asdict, dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
+from common import Machine, Platform
 
 from assistant.integration.FeedRunner import Feeds, FeedState
 from assistant.integration.Integration import Integration, IntegrationState
@@ -53,6 +55,70 @@ def format_eta(seconds: float) -> str:
 
 def format_kb(size_bytes: int) -> str:
     return f"{size_bytes / 1024.0:.1f} KB"
+
+
+def format_bytes(size_bytes: int) -> str:
+    """In the largest unit that leaves a whole number in front: "8.4 GB", "512.0 MB", "0 B"."""
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+        if size_bytes >= size:
+            return f"{size_bytes / size:.1f} {unit}"
+    return f"{max(size_bytes, 0)} B"
+
+
+# --- Machine ---
+
+# Apple Silicon junction temperatures: throttling starts at 100-105°C, so sustained readings near
+# 95°C mean there is no thermal headroom left.
+TEMP_WARM_C = 75.0
+TEMP_HOT_C = 95.0
+TEMP_SCALE_MAX_C = 110.0        # the full bar, and the top of the console's chart
+USAGE_OK, USAGE_WARM, USAGE_HOT = "ok", "warm", "hot"
+
+
+def temperature_state(celsius: float) -> str:
+    if celsius >= TEMP_HOT_C:
+        return USAGE_HOT
+    return USAGE_WARM if celsius >= TEMP_WARM_C else USAGE_OK
+
+
+@dataclass(frozen=True)
+class UsageRow:
+    name: str                   # "CPU", "GPU", "GPU memory", "CPU temp"
+    value: str                  # "12%", "8.4 GB", "54°C"
+    share: float                # of its bar, 0..1
+    state: str = USAGE_OK       # "ok"; a temperature is "warm" and "hot" as well
+
+
+@dataclass(frozen=True)
+class MachineBox:
+    name: str                   # the chip, "Apple M4 Max"; the system's name where none is known
+    detail: str                 # "32-core GPU · 14-core CPU · 36GB Unified Memory"
+    rows: List[UsageRow]        # how busy it is now: the CPU, where there is a GPU to read it and its
+                                # memory, and where there is a temperature to read the CPU's
+
+
+def machine_words(facts: Machine.Facts) -> Tuple[str, str]:
+    """A machine's name and what it has: ("Apple M4 Max", "32-core GPU · 14-core CPU · 36GB
+    Unified Memory") where the chip is known, ("Linux", "8-core CPU · 16GB Memory") where not."""
+    parts = [f"{facts.gpu_cores}-core GPU"] if facts.model else []
+    parts.append(f"{facts.cpu_cores}-core CPU")
+    if facts.memory_gb:
+        parts.append(f"{facts.memory_gb}GB {'Unified Memory' if facts.model else 'Memory'}")
+    return facts.model or Platform.label(), " \u00b7 ".join(parts)
+
+
+def machine() -> MachineBox:
+    """The machine and its load at this moment (`Machine.read` — it blocks for the reading)."""
+    reading = Machine.read()
+    rows = [UsageRow("CPU", f"{reading.cpu:.0f}%", reading.cpu / 100.0)]
+    if reading.gpu is not None:
+        rows.append(UsageRow("GPU", f"{reading.gpu}%", min(1.0, reading.gpu / 100.0)))
+        rows.append(UsageRow("GPU memory", format_bytes(reading.gpu_memory), reading.gpu_memory_share))
+    celsius = reading.cpu_temperature
+    if celsius is not None:
+        rows.append(UsageRow("CPU temp", f"{celsius:.0f}°C", min(1.0, max(0.0, celsius / TEMP_SCALE_MAX_C)),
+                             temperature_state(celsius)))
+    return MachineBox(*machine_words(reading.facts), rows)
 
 
 # --- Feeds ---
@@ -183,5 +249,6 @@ def prompt(prompt_manager, now: Optional[float] = None) -> PromptBox:
 
 
 def snapshot(prompt_manager) -> dict:
-    """The three boxes as the apps read them."""
-    return {"feeds": asdict(feeds()), "integrations": asdict(integrations()), "prompt": asdict(prompt(prompt_manager))}
+    """The boxes as the apps read them, in the order they stand on the screen."""
+    return {"machine": asdict(machine()), "feeds": asdict(feeds()), "integrations": asdict(integrations()),
+            "prompt": asdict(prompt(prompt_manager))}

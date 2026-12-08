@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from assistant.integration.IntegrationMonitor import IntegrationMonitor
-from common import Platform
+from common import Machine, Platform
 from interfaces.console.framework.TUIScreen import TUIScreen
 from interfaces.console.tabs import DashboardTab as module
 
@@ -80,3 +80,21 @@ def test_on_a_mac_the_board_is_the_full_one(board):
     drawn = board.text(tab)
     for title in MAC_TILES + MAC_ROWS:
         assert title in drawn
+
+
+@pytest.mark.unit
+def test_on_a_mac_the_header_waits_for_the_gpu_monitor_and_then_names_the_chip(board):
+    tab, _ = board.build(Platform.MAC)
+    assert "Loading GPU data" in board.text(tab)
+    tab.machine = Machine.Facts("Apple M4 Max", gpu_cores=32, cpu_cores=14, memory_gb=36)
+    drawn = board.text(tab)
+    assert "Loading GPU data" not in drawn
+    assert all(fact in drawn for fact in ("Apple M4 Max", "32-core GPU", "14-core CPU", "36GB"))
+
+
+@pytest.mark.unit
+def test_on_linux_the_header_goes_by_the_system_and_names_no_gpu(board, monkeypatch):
+    monkeypatch.setattr(Machine, "facts", lambda gpu=None: Machine.Facts("", 0, cpu_cores=8, memory_gb=16))
+    tab, _ = board.build(Platform.LINUX)
+    header = next(line for line in board.text(tab).splitlines() if "8-core CPU" in line)
+    assert Platform.label() in header and "16GB" in header and "GPU" not in header
