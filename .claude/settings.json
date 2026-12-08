@@ -1,5 +1,9 @@
 {
   "enabledPlugins": {
     "codex@openai-codex": true
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "command -v jq >/dev/null || { echo 'context: jq missing'; exit 0; }; jq -r '(.context_window // {}) as $w | ($w.context_window_size // 0) as $s | $w.used_percentage as $rp | $w.current_usage as $cu | (if $cu then (($cu.input_tokens // 0) + ($cu.cache_creation_input_tokens // 0) + ($cu.cache_read_input_tokens // 0)) elif $rp then ($rp * $s / 100) else 0 end) as $u | ($rp // (if $s>0 then $u*100/$s else 0 end)) as $p | def k: if .>=1000000 then \"\\((./100000|round)/10)M\" elif .>=1000 then \"\\((./1000|round))k\" else (round|tostring) end; ($p|floor) as $pi | ([($pi/10|round),10]|min) as $f | (if $p>=80 then \"38;2;235;85;85\" elif $p>=50 then \"38;2;240;195;60\" else \"38;2;70;200;110\" end) as $c | \"\\([range(0;$f)|\"█\"]|join(\"\"))\\([range($f;10)|\"░\"]|join(\"\")) \\($pi)%\" as $ctx | \"\\(.model.display_name // \"\")\\(if .effort.level then \" · \\(.effort.level)\" else \"\" end) · \\((.workspace.current_dir // .cwd // \"\")|split(\"/\")|last // \"\")\" as $where | ((env.COLUMNS // \"0\") | tonumber? // 0) as $cols | ([$cols - 4 - ($ctx|length) - 3 - ($where|length), 0]|max) as $pad | \"\\u001b[0m\\([range(0;$pad)|\" \"]|join(\"\"))\\u001b[\\($c)m\\($ctx)\\u001b[0m   \\u001b[2m\\($where)\\u001b[0m\"'"
   }
 }

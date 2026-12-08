@@ -74,7 +74,8 @@ class ServerPlayback:
         # When the write the worker is in (or was last in) has played out: a worker told to
         # stop is slow, not stuck, until then.
         self._writing_until = 0.0
-        # The worker given up on while still alive: its stream is its own to close.
+        # A worker given up on while still alive. Its stream is its own for as long as it lives:
+        # closing it from another thread blocks on whatever the worker is stuck in.
         self._abandoned = None
 
         self.sample_rate = 24000
@@ -204,8 +205,6 @@ class ServerPlayback:
     def stop(self):
         """Clean up audio resources (kill path and handler teardown)."""
         if self._abandoned is not None and self._abandoned.is_alive():
-            # Closing the stream it is wedged in would block this thread on the same wedge:
-            # the kill of this handler, which is the next request.
             trace("Audio playback worker was abandoned and is still alive — leaving its stream to it.")
             return
         thread = self.audio_thread
@@ -227,7 +226,6 @@ class ServerPlayback:
         self.audio_thread = None
 
     def _abandon(self, thread):
-        """Let go of a worker that outlived its join and hand it to the wedge check."""
         self.audio_thread = None
         self._abandoned = thread
         self._watch_abandoned(thread)
@@ -287,7 +285,7 @@ class ServerPlayback:
             # speakers stalls unheard (2026-12-04: hung in sounddevice's stop at 22:56, found
             # by the next request 32 minutes later). The wedge check finds it now.
             error("Audio playback worker did not exit within 2s of the reply's end (wedged closing its "
-                  "stream or in its last write?) — handing it to the wedge check.")
+                  "stream?) — handing it to the wedge check.")
             self._abandon(thread)
 
         trace("We're done playing sound - notify all clients to start listening for wake word again.")

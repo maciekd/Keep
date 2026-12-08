@@ -257,6 +257,20 @@ def _no_real_speaker_models(cls):
 _SpeakerIdentifier.create_instance = classmethod(_no_real_speaker_models)
 _SpeakerIdentifier.VOICE_ID_DIR = _NO_SUCH_MAC / "voice_id"
 
+# The browser is a real Chrome on the install's own profile (cache/chrome_profile): building
+# WebAccess sweeps every Chrome that holds that profile — the running server's — and launches one
+# of its own on a loop thread that outlives the test and walks into whatever the next tests patch.
+# A describe of `browse_act` reached it through `WebAccess.get_instance()` (2026-12-06). The
+# constructor is the one door; a test builds its WebAccess without it (`WebAccess.__new__`).
+from assistant.tools.WebAccess import WebAccess as _WebAccess
+
+
+def _no_real_browser(self):
+    raise RuntimeError("a unit test tried to start this machine's Chrome on the install's browser profile")
+
+
+_WebAccess.__init__ = _no_real_browser
+
 
 @pytest.fixture(autouse=True)
 def integrations_enabled_unless_said_otherwise():

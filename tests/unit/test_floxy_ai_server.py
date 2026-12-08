@@ -47,7 +47,7 @@ from common.StderrLogger import StderrLogger
 class TestStderrLogger:
     def test_rapid_writes_buffered_into_single_message(self):
         logger = StderrLogger()
-        with patch('common.logging.info') as mock_info:
+        with patch('common.logging.info') as mock_info, patch('common.StderrLogger.threading.Timer'):
             logger.write("T")
             logger.write("r")
             logger.write("a")
@@ -58,7 +58,7 @@ class TestStderrLogger:
 
     def test_whitespace_only_writes_do_not_log(self):
         logger = StderrLogger()
-        with patch('common.logging.info') as mock_info:
+        with patch('common.logging.info') as mock_info, patch('common.StderrLogger.threading.Timer'):
             logger.write("   ")
             logger.write("\n")
             logger.flush()

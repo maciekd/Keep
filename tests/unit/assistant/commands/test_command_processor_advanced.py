@@ -1829,7 +1829,14 @@ class TestCommandProcessorSensitiveGate:
             return value if key == "approve_guarded_commands" else real_get(key, *args, **kwargs)
         return patch.object(config_module.config, "get", get)
 
-    def test_a_browser_action_runs_without_a_card_unless_the_install_asked_for_one(self, monkeypatch):
+    @pytest.fixture
+    def no_page_open(self, monkeypatch):
+        # The echo and the card describe a `browse_act` by the open page's snapshot: unstubbed,
+        # that builds the real WebAccess — a Chrome on the install's own browser profile.
+        browser = Mock(get_snapshot_label=Mock(return_value=None), fill_is_secret=Mock(return_value=False))
+        monkeypatch.setattr("assistant.tools.WebAccess.WebAccess.get_instance", lambda: browser)
+
+    def test_a_browser_action_runs_without_a_card_unless_the_install_asked_for_one(self, monkeypatch, no_page_open):
         # A card per click would make a booking a series of taps, so the browser actions
         # are gated only where approve_guarded_commands says so (PR #148).
         with self._guarded_approval(False):
@@ -1839,7 +1846,7 @@ class TestCommandProcessorSensitiveGate:
         assert run_calls == [("browse_act", ["3=query\n"])]
         processor.kill()
 
-    def test_a_browser_action_is_approved_before_execution_when_the_install_asked_for_it(self, monkeypatch):
+    def test_a_browser_action_is_approved_before_execution_when_the_install_asked_for_it(self, monkeypatch, no_page_open):
         with self._guarded_approval(True):
             processor, run_calls, approval_calls, _ = self._run_with_decision(
                 "deny", monkeypatch, params=["3=query\n"], command="browse_act")
@@ -2535,6 +2542,41 @@ class TestFabricatedResults:
         self._stream(invoke, dm, raw, 7)
         assert ran == [("remember", [self.NOTE])] and invoke.reply_cut
         assert invoke.kept_of(raw).rstrip() == block
+
+    @staticmethod
+    def _block_formats(names):
+        from assistant.commands.formats import DsmlFormat as dsml, QwenFormat as qwen
+        from assistant.commands.formats.Qwen4Format import Qwen4Format
+        table = {"remember": ["text"]}
+        return {
+            "qwen": (RescueFormat.wrap(qwen.QwenFormat(names, table=table)), qwen.render_call("remember", [("text", TestFabricatedResults.NOTE)])),
+            "qwen4 beside keep": (RescueFormat(KeepFormat(names), [Qwen4Format(names, table=table)]),
+                                  qwen.render_call("remember", [("text", TestFabricatedResults.NOTE)])),
+            "dsml": (RescueFormat.wrap(dsml.DsmlFormat(names, table=table)),
+                     dsml.render_call("remember", [("text", TestFabricatedResults.NOTE, True)])),
+        }
+
+    @pytest.mark.xfail(strict=True, reason="only Keep's and Claude's syntax say where a value is (`in_value`): a results "
+                                           "tag quoted in a parameter of a <tool_call> or DSML block cuts the reply inside "
+                                           "the call, which never runs")
+    @pytest.mark.parametrize("syntax", ["qwen", "qwen4 beside keep", "dsml"])
+    @pytest.mark.parametrize("size", [1, 7, 1000])
+    def test_the_tag_inside_a_parameter_of_a_qwen_or_dsml_block_is_the_value(self, processor, dm, ran, size, syntax):
+        """Issue #262 for the local models: ds4 writes DSML, a Qwen its <tool_call> block."""
+        processor.format, block = self._block_formats(processor.possible_commands)[syntax]
+        shown = self._stream(processor, dm, f"On it.\n{block}\nSaved.", size)
+        assert ran == [("remember", [self.NOTE])]
+        assert not processor.reply_cut and processor.unterminated_command_report is None
+        assert shown.split() == ["On", "it.", "Saved."]
+
+    @pytest.mark.parametrize("syntax", ["qwen", "qwen4 beside keep", "dsml"])
+    def test_a_results_block_after_a_qwen_or_dsml_block_is_cut_and_the_block_before_it_ran(self, processor, dm, ran, syntax):
+        """What a fix of the quoted tag must keep: the block is no cover for the invented results behind it."""
+        processor.format, block = self._block_formats(processor.possible_commands)[syntax]
+        block = block.replace(self.NOTE, "the hall is split")
+        shown = self._stream(processor, dm, f"{block}\n{self.FAKE}Here they are.", 7)
+        assert ran == [("remember", ["the hall is split"])]
+        assert processor.reply_cut and "Here they are" not in shown
 
     @pytest.mark.parametrize("call", [QUOTING, render_call("remember", [("text", NOTE)])], ids=["keep", "invoke"])
     def test_a_turn_that_only_quoted_the_tag_is_stored_whole(self, invoke, dm, ran, call):

@@ -1,10 +1,8 @@
-<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Keep — personal AI done right"></p>
-<br>
+<p align="center"><img src="docs/images/keep-symbol.png" width="680" alt="Keep"></p>
 <p align="center">
-Self-hosted digital assistant
+Your personal digital assistant
 </p>
 <br>
-
 <table>
 <tr>
 <td>
@@ -15,31 +13,25 @@ Self-hosted digital assistant
 <a href="LICENSE"><img src="https://img.shields.io/github/license/maciekd/Keep?color=blue&label=License" alt="License: AGPL-3.0"></a>
 </p>
 
-### Keep
-Keep is your personal <b>digital assistant</b>. 
+<h3 align="center">Keep</h3>
 
-It learns from your messages and photos and has excellent long-term memory: it remembers all the names, all the places, all the plans and everything you need to do, without you explaining anything.
+Keep is a self-hosted harness for a reliable and robust digital assistant.
 
-Talks to you through its own iPhone and Mac app, chat, terminal and voice, and integrates with your life: shopping, appointments, cameras, the lot.
+<b>Refined over two years of daily use in real homes:</b>
+* The family's flight was delayed. Keep filed the EU compensation claim minutes after landing and chased the airline until it was granted: €1,600 back.
+* The fridge technician came while the family was in Italy. Keep unlocked the door and watched the cameras until the van left.   
+* An armchair order bounced back uncollected. Keep saw it in the mail, reordered with a 30% code and saved about €200.
 
-<b>Refined over two years of daily use in real homes.</b>
+Keep learns from your messages and photos and has excellent long-term memory: it remembers all the names, the places, the plans and everything you need to do, without you explaining anything.
 
-<img src="docs/images/banner.svg" align="left" width="2000" height="0" alt="">
+Talks to you through the Keep app, terminal and voice.
+
+[Safe](#safety) by design, not by promise.
+
+<img src="docs/images/keep-symbol.png" align="left" width="2000" height="0" alt="">
 </td>
 </tr>
 </table>
-
-## Select your AI
-
-### Claude…
-Keep runs best on our <b>Opus + Fable hybrid</b>, which makes your assistant exceptionally intelligent and robust. It stores everything on your machine but thinks on Anthropic’s servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
-
-Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra or Team plan you get <b>$100–500 of free</b> API credits.
-
-### …or 100% local AI
-[Keep is highly optimized for local AI](docs/local-ai.md) too: on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
-
-<br>
 
 ## Try it out!
 You can have Keep running in minutes:
@@ -52,6 +44,13 @@ The installer asks which AI you want to use.
 
 ## Interfaces
 
+### 🎙️ Voice
+Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation. This can be done through local mics on the server or the Keep app:
+
+<p align="center">
+<a href="https://keep-ai.dev/voice.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
+</p>
+
 ### 📱 Keep app
 The best way to talk to Keep: chat, voice and notifications on your iPhone, iPad and Mac.
 
@@ -63,13 +62,6 @@ https://github.com/user-attachments/assets/5abcfb86-b5aa-4512-8502-f6df98ee4fca
 <img src="docs/images/app_interface.webp" width="300" alt="A chat with Keep"><br><br>
 <a href="https://testflight.apple.com/join/mxRZAfM4"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
 <sub>Currently available over TestFlight</sub>
-</p>
-
-### 🎙️ Voice
-Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation. This can be done through local mics on the server or the Keep app:
-
-<p align="center">
-<a href="https://keep-ai.dev/voice.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
 </p>
 
 ### ⌨️ Terminal
@@ -90,8 +82,26 @@ Keep reads your WhatsApp chats and groups and sends messages for you, after your
 
 <br>
 
+## Select your AI
+
+### Claude…
+Keep runs best on our <b>Opus + Fable hybrid</b>, which makes your assistant exceptionally intelligent and robust. It stores everything on your machine but thinks on Anthropic’s servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
+
+Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra or Team plan you get <b>$100–500 of free</b> API credits.
+
+### …or 100% local AI
+[Keep is highly optimized for local AI](docs/local-ai.md) too: on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
+
+<br>
+
 ## Safety
-Keep has <b>no shell access</b>, only dedicated toolkits for what it needs (home, mail, calendar and so on). Sensitive commands, such as sending an email, need <b>your approval</b> first. Safe by design, not by promise.
+Safe by design, not by promise:
+
+- 🧰 **No shell**<br>Keep can only run its own named commands (home, mail, calendar and so on). There is no terminal for it to reach.
+- ✋ **You approve what leaves the house**<br>Sending an email or a message in your name, opening the garage, changing the heating: these wait for your yes. Reading, searching and looking things up never do, so Keep stays useful. 
+- 🔐 **It never sees your secrets**<br>Passwords and card numbers live in the Keep Vault, encrypted on your machine, and the AI works with placeholders.
+
+<br>
 
 ## Requirements
 <b>4 GB RAM</b> and a <b>Mac or Linux</b> (Ubuntu/Debian). A Mac that listens through its own microphones needs <b>16 GB</b>. Local AI needs at least <b>32 GB</b>.

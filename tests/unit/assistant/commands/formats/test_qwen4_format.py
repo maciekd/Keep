@@ -39,6 +39,17 @@ class TestTheNativeInvoke:
         fmt = Qwen4Format(["run"], table={"run": ["arguments"]}, variadic=set())
         assert fmt.extract(render_call("run", [("arguments", '{"a": 1}')]))[0][1] == ['{"a": 1}']
 
+    @pytest.mark.parametrize("value", ["the porch lamp flickers", "[1, 2]", '"Kitchen lamp"', '{"text": '],
+                             ids=["words", "a JSON list", "a JSON string", "an object cut short"])
+    def test_a_lone_parameters_parameter_that_holds_no_json_object_is_the_value_the_model_wrote(self, fmt, value):
+        """Only an object is a set of arguments: anything else under the name is a value, and the call runs with it."""
+        assert fmt.extract(render_call("remember", [("parameters", value)]))[0][:2] == ("remember", [value])
+
+    def test_a_parameters_parameter_beside_another_is_not_opened(self, fmt):
+        block = render_call("dim", [("light_name", "Lamp"), ("parameters", '{"dim_percentage": 40}')])
+        assert fmt.extract(block)[0][1][0] == "Lamp"
+        assert "40" not in fmt.extract(block)[0][1]
+
 
 class TestAJsonBody:
     @pytest.mark.parametrize("call", [
