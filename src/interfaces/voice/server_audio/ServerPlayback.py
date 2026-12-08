@@ -74,6 +74,9 @@ class ServerPlayback:
         # When the write the worker is in (or was last in) has played out: a worker told to
         # stop is slow, not stuck, until then.
         self._writing_until = 0.0
+        # A worker given up on while still alive. Its stream is its own for as long as it lives:
+        # closing it from another thread blocks on whatever the worker is stuck in.
+        self._abandoned = None
 
         self.sample_rate = 24000
         self.channels = 1
@@ -201,6 +204,9 @@ class ServerPlayback:
 
     def stop(self):
         """Clean up audio resources (kill path and handler teardown)."""
+        if self._abandoned is not None and self._abandoned.is_alive():
+            trace("Audio playback worker was abandoned and is still alive — leaving its stream to it.")
+            return
         thread = self.audio_thread
         if thread and thread.is_alive():
             # Signal audio thread to stop and wait for it to clean up the stream.
@@ -212,13 +218,17 @@ class ServerPlayback:
                 # cleanup to the daemon worker's finally if it ever unwedges.
                 error("Audio playback worker did not exit within 1s (wedged in CoreAudio?) "
                       "— skipping stream close so this thread doesn't hang too.")
-                self.audio_thread = None
-                self._watch_abandoned(thread)
+                self._abandon(thread)
                 return
 
         # Ensure residual stream resources are released once.
         self._close_audio_stream()
         self.audio_thread = None
+
+    def _abandon(self, thread):
+        self.audio_thread = None
+        self._abandoned = thread
+        self._watch_abandoned(thread)
 
     def _watch_abandoned(self, thread):
         """Look at a worker that outlived stop() once more, when it can no longer be merely
@@ -276,8 +286,7 @@ class ServerPlayback:
             # by the next request 32 minutes later). The wedge check finds it now.
             error("Audio playback worker did not exit within 2s of the reply's end (wedged closing its "
                   "stream?) — handing it to the wedge check.")
-            self.audio_thread = None
-            self._watch_abandoned(thread)
+            self._abandon(thread)
 
         trace("We're done playing sound - notify all clients to start listening for wake word again.")
         self.speech_analyzer.clean()

@@ -86,6 +86,36 @@ class TestStop:
             playback.stop()
         watch.assert_not_called()
 
+    def test_a_second_stop_leaves_the_stream_to_the_worker_it_abandoned(self, playback):
+        """kill() and then the handler's teardown: the second call found no thread and closed
+        the stream the wedged worker was still in."""
+        wedged = Mock()
+        wedged.is_alive.return_value = True
+        playback.audio_thread = wedged
+        stream = playback.audio_stream = Mock()
+
+        with patch.object(playback, "_watch_abandoned") as watch, patch(f"{MOD}.error"):
+            playback.stop()
+            playback.stop()
+
+        stream.stop.assert_not_called()
+        stream.close.assert_not_called()
+        watch.assert_called_once_with(wedged)
+
+    def test_a_stop_after_the_abandoned_worker_has_exited_closes_what_is_left(self, playback):
+        gone = Mock()
+        gone.is_alive.return_value = True
+        playback.audio_thread = gone
+        stream = playback.audio_stream = Mock()
+        with patch.object(playback, "_watch_abandoned"), patch(f"{MOD}.error"):
+            playback.stop()
+        gone.is_alive.return_value = False
+
+        playback.stop()
+
+        stream.close.assert_called_once()
+        assert playback.audio_stream is None
+
 
 class TestAbandonedWorker:
     """2026-11-26: a worker stuck in stream.stop() was abandoned with an error line at 18:31;
@@ -369,6 +399,21 @@ class TestFinishReply:
 
         watch.assert_not_called()
         assert playback.audio_thread is exiting
+
+    def test_a_worker_stuck_in_its_last_write_keeps_its_stream_through_a_later_stop(self, playback):
+        """The queue is empty once the worker has taken the last chunk, so a write that never
+        returns gets here too — with the stream still the worker's. The kill of a superseding
+        request must not block on it."""
+        self._running(playback)
+        stream = playback.audio_stream = Mock()
+
+        with patch(f"{MOD}.time.sleep"), patch(f"{MOD}.error"), patch.object(playback, "_watch_abandoned"):
+            playback.finish_reply("Hello")
+            playback.stop()
+
+        stream.stop.assert_not_called()
+        stream.close.assert_not_called()
+        assert playback.audio_stream is stream
 
     def test_calls_speech_analyzer_clean(self, playback):
         self._running(playback)
