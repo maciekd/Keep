@@ -12,7 +12,7 @@ from common.logging import trace
 from interfaces.console import Theme
 from interfaces.console.framework.TUIScreen import TUIScreen, Color
 from interfaces.console.tabs.TabView import TabView, SUB_CONTENT_TOP
-from interfaces.console.tabs.WatchListTab import span
+from assistant.MemoryView import span
 from interfaces.console.widgets import Board, Tile
 from interfaces.console.widgets.Board import Fact, SummaryTile, Table
 

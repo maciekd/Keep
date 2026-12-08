@@ -7,12 +7,13 @@ from datetime import datetime, timedelta
 import pytest
 
 from assistant.Memos import Memos
+from assistant.MemoryView import IDLE_DAYS, age
 from assistant.Procedures import Procedures
 from common.vault.Redactor import Redactor
 from common.vault.Vault import Vault
 from interfaces.console.framework.TUIScreen import TUIScreen
 from interfaces.console.tabs.MemosTab import MemosTab
-from interfaces.console.tabs.ProceduresTab import IDLE_DAYS, ProceduresTab, age
+from interfaces.console.tabs.ProceduresTab import ProceduresTab
 from interfaces.console.tabs.TabView import SUB_CONTENT_TOP
 
 WIDTH, HEIGHT = 160, 30

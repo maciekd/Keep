@@ -2,7 +2,7 @@
 the watch list. Every one masks a vaulted value; only the bank has a history to browse."""
 import pytest
 
-from assistant import WatchList
+from assistant import MemoryView, WatchList
 
 from assistant.Memos import Memos
 from assistant.Procedures import Procedures
@@ -98,7 +98,7 @@ class TestEachTabShowsItsOwnPart:
 
     def test_a_missing_bank_says_so_instead_of_failing(self, bank, tmp_path):
         bank.memory_file_path = str(tmp_path / "memory" / "absent.md")
-        assert "absent.md" in bank._live_text()
+        assert "absent.md" in text_of(bank)
         assert "Error" not in text_of(bank) and "Marcus likes tea." not in text_of(bank)
 
     def test_the_memos_tab_shows_the_memos_alone(self, tmp_path, redactor):
@@ -106,7 +106,7 @@ class TestEachTabShowsItsOwnPart:
         memos = make(MemosTab, redactor, tmp_path)
         assert Memos.EMPTY in text_of(memos)
         Memos.save("wine-list", "choosing wine", "## Reds\nBarolo")
-        text = memos._live_text()
+        text = MemoryView.docs_text(Memos)
         assert "## wine-list" in text and "### Reds" in text and "Barolo" in text
         assert "shop-checkout" not in text
 
@@ -142,7 +142,7 @@ class TestEachTabShowsItsOwnPart:
                         "open the cart\n\n## Card declined\nuse the other card\n\n### 3-D Secure\napprove in the app")
         Procedures.note("shop-checkout", "the Pay button moved")
         Procedures.save("courier", "rebooking a delivery", "call the courier")
-        text = procedures._live_text()
+        text = MemoryView.docs_text(Procedures)
         headings = [line for line in text.splitlines() if line.startswith("#")]
         assert headings == ["## courier", "## shop-checkout", "### Card declined", "#### 3-D Secure", "### notes"]
         assert "the Pay button moved" in text and "use the other card" in text

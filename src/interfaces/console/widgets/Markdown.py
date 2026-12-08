@@ -1,5 +1,8 @@
 """Markdown laid out as rows of styled glyphs, for a tile that wants a document rather than its source.
 
+The reading is `common/MarkdownBlocks` — which line is a heading, where bold starts, which
+sections divide the document; this module wraps what it read to a width and gives it colours.
+
 No marker survives: a heading is drawn by weight, colour and a rule under it, never with its
 `#`; `**bold**`, `*italic*`, `` `code` ``, `~~struck~~` and `[links](…)` lose their marks; a
 bullet becomes a dot with a hanging indent, a quote a bar, a fence a plate, a table aligned
@@ -13,10 +16,11 @@ is the outline, with the row each heading landed on.
 A glyph remembers where in its source line it came from, so a caller can light a character
 range of the source (an inline diff) on the laid-out rows.
 """
-import re
 from dataclasses import dataclass
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
+from common import MarkdownBlocks
+from common.MarkdownBlocks import BULLET, NUMBERED, Span     # the line kinds a caller counts by
 from interfaces.console import Theme
 from interfaces.console.framework.TUIScreen import Color, TUIScreen
 from interfaces.console.framework.TextWidth import char_width, chunks, normalize
@@ -39,25 +43,8 @@ COLOR_BAND_BG = Theme.COLOR_YELLOW_DIM
 BULLETS = "•◦·"
 RULE_CHAR = "━"
 RULE_FADE = 0.6             # the share of the width over which a heading's rule fades out
-TAB_WIDTH = 4
-MAX_INDENT = 12
 MIN_TEXT_W = 8
 MIN_COLUMN_W = 6
-
-FENCE = re.compile(r"^\s*(```|~~~)")
-HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
-BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
-TASK = re.compile(r"^\[([ xX])\]\s+")
-NUMBERED = re.compile(r"^(\s*)(\d+[.)])\s+(.*)$")
-QUOTE = re.compile(r"^\s*>\s?(.*)$")
-TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
-TABLE_RULE = re.compile(r"^:?-+:?$")
-# "Mobile: …" at the head of a bullet: a short label that starts with a letter.
-KEY = re.compile(r"[^\W\d_][^:*`\[\]]{0,31}:(?=\s|$)")
-LINK = re.compile(r"\[([^\]]+)\]\((\S+?)\)")
-URL = re.compile(r"https?://[^\s<>]+")
-ESCAPABLE = "\\`*_~[]#"
 
 
 class Ink(NamedTuple):
@@ -117,84 +104,32 @@ def text_of(glyphs: List[Glyph]) -> str:
     return "".join(glyph.char for glyph in glyphs)
 
 
-def _closes(text: str, mark: str, at: int) -> bool:
-    """Whether the `mark` at `at` can end an emphasis: it follows a non-space, stands alone
-    and — an underscore — is not inside a word."""
-    if text[at - 1].isspace() or text[at - 1] == mark or text[at + 1:at + 2] == mark:
-        return False
-    return mark == "*" or not text[at + 1:at + 2].isalnum()
+def accent_color(accent: int) -> Color:
+    """The colour of the section with this index; the band's under a band."""
+    return COLOR_BAND if accent == MarkdownBlocks.BAND else ACCENTS[accent % len(ACCENTS)]
 
 
-def _opens(text: str, mark: str, at: int) -> bool:
-    """Whether the `mark` at `at` starts an emphasis that is closed further on."""
-    following = text[at + 1:at + 2]
-    if not following or following.isspace() or following == mark:
-        return False
-    if mark == "_" and at > 0 and text[at - 1].isalnum():
-        return False
-    return any(text[j] == mark and _closes(text, mark, j) for j in range(at + 2, len(text)))
+def glyphs(spans: List[Span], base: Ink = NORMAL, key: Optional[Ink] = None) -> List[Glyph]:
+    """`spans` as glyphs, each in the ink its marks make of `base`; a bullet's label in `key`."""
+    out: List[Glyph] = []
+    for span in spans:
+        if span.code:
+            ink = base._replace(color=COLOR_CODE, bold=False)
+        elif span.key and key is not None:
+            ink = key
+        else:
+            color = COLOR_STRUCK if span.struck else COLOR_BOLD if span.bold and not base.bold else base.color
+            ink = base._replace(color=color, bold=base.bold or span.bold, italic=base.italic or span.italic)
+            if span.href:
+                ink = ink._replace(color=COLOR_LINK, underline=True, href=span.href)
+        out.extend(Glyph(ch, ink, span.start + k) for k, ch in enumerate(span.text))
+    return out
 
 
 def inline(text: str, base: Ink = NORMAL, offset: int = 0) -> List[Glyph]:
     """`text` without its inline marks, each glyph in the ink its marks gave it. `offset` is
     where `text` starts in its source line."""
-    out: List[Glyph] = []
-    bold = struck = False
-    emphasis = ""
-    i, n = 0, len(text)
-
-    def ink() -> Ink:
-        color = COLOR_STRUCK if struck else COLOR_BOLD if bold and not base.bold else base.color
-        return base._replace(color=color, bold=base.bold or bold, italic=base.italic or bool(emphasis))
-
-    def put(start: int, end: int, with_ink: Ink):
-        out.extend(Glyph(text[k], with_ink, offset + k) for k in range(start, end))
-
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and text[i + 1:i + 2] and text[i + 1] in ESCAPABLE:
-            put(i + 1, i + 2, ink())
-            i += 2
-            continue
-        if ch == "`":
-            end = text.find("`", i + 1)
-            if end > i + 1:
-                put(i + 1, end, base._replace(color=COLOR_CODE, bold=False))
-                i = end + 1
-                continue
-        if text.startswith("**", i) and (bold or text.find("**", i + 2) > i + 2):
-            bold = not bold
-            i += 2
-            continue
-        if text.startswith("~~", i) and (struck or text.find("~~", i + 2) > i + 2):
-            struck = not struck
-            i += 2
-            continue
-        if ch in "*_":
-            if emphasis == ch and i > 0 and _closes(text, ch, i):
-                emphasis = ""
-                i += 1
-                continue
-            if not emphasis and _opens(text, ch, i):
-                emphasis = ch
-                i += 1
-                continue
-        if ch == "[":
-            link = LINK.match(text, i)
-            if link:
-                put(link.start(1), link.end(1), ink()._replace(color=COLOR_LINK, underline=True, href=link.group(2)))
-                i = link.end()
-                continue
-        if ch == "h" and (i == 0 or not text[i - 1].isalnum()):
-            url = URL.match(text, i)
-            if url:
-                end = i + len(url.group().rstrip(".,;:!?)"))
-                put(i, end, ink()._replace(color=COLOR_LINK, underline=True, href=text[i:end]))
-                i = end
-                continue
-        put(i, i + 1, ink())
-        i += 1
-    return out
+    return glyphs(MarkdownBlocks.inline(text, offset), base)
 
 
 def wrap(glyphs: List[Glyph], width: int) -> List[List[Glyph]]:
@@ -226,16 +161,6 @@ def wrap(glyphs: List[Glyph], width: int) -> List[List[Glyph]]:
     return rows
 
 
-def _table_cells(line: str) -> List[Tuple[str, int]]:
-    """A table row's cells as (text, where it starts in the line)."""
-    pipes = [i for i, ch in enumerate(line) if ch == "|" and (i == 0 or line[i - 1] != "\\")]
-    out = []
-    for a, b in zip(pipes, pipes[1:]):
-        cell = line[a + 1:b]
-        out.append((cell.strip(), a + 1 + len(cell) - len(cell.lstrip())))
-    return out
-
-
 def _clip(glyphs: List[Glyph], width: int) -> List[Glyph]:
     """`glyphs` cut or padded to exactly `width` cells, an ellipsis where it was cut."""
     if cells(glyphs) > width:
@@ -250,43 +175,17 @@ def _clip(glyphs: List[Glyph], width: int) -> List[Glyph]:
     return glyphs + plain(" " * (width - cells(glyphs)), NORMAL)
 
 
-class _Table(NamedTuple):
-    end: int
-    widths: List[int]
-    headers: FrozenSet[int]
-    rules: FrozenSet[int]
-
-
 class _Layout:
-    def __init__(self, lines: List[str], width: int, removed: FrozenSet[int], bands: Dict[int, Tuple[str, str]]):
-        self.lines = [normalize(line).expandtabs(TAB_WIDTH) for line in lines]
+    """The blocks `MarkdownBlocks.parse` read, wrapped to a width."""
+
+    def __init__(self, document: MarkdownBlocks.Document, width: int):
+        self.document = document
         self.width = max(MIN_TEXT_W, width)
-        self.removed = removed
-        self.bands = bands
         self.rows: List[Row] = []
         self.headings: List[Heading] = []
-        self.top = self._top_level()
-        self.accent = ACCENTS[0]
-        self.sections = 0
-        self.code = False
+        self.outline = iter(document.headings)
         self.after_heading = False
-        self.table: Optional[_Table] = None
-
-    def _top_level(self) -> int:
-        """The level of the headings that divide the document: the shallowest that occurs
-        more than once, else the shallowest there is."""
-        counts: Dict[int, int] = {}
-        code = False
-        for i, line in enumerate(self.lines):
-            if i in self.removed:
-                continue
-            if FENCE.match(line):
-                code = not code
-            match = None if code else HEADING.match(line)
-            if match:
-                counts[len(match.group(1))] = counts.get(len(match.group(1)), 0) + 1
-        repeated = [level for level, count in counts.items() if count > 1]
-        return min(repeated or counts or [1])
+        self.widths: Dict[int, List[int]] = {}      # a table's column widths, by the line it starts at
 
     def emit(self, glyphs: List[Glyph], line: int, fill: Optional[Color] = None):
         self.rows.append(Row(glyphs, line, fill))
@@ -302,159 +201,128 @@ class _Layout:
             self.emit((lead if k == 0 else plain(" " * indent, NORMAL)) + piece, line)
 
     def run(self) -> Document:
-        for i, raw in enumerate(self.lines):
-            if i in self.bands:
-                self.band(i, self.bands[i])
-            ghost = i in self.removed   # a line the diff shows but the document no longer has
-            if not ghost and FENCE.match(raw):
-                self.code = not self.code
-                continue
-            if self.code and not ghost:
-                self.code_line(i, raw)
-                continue
-            if not raw.strip():
+        for block in self.document.blocks:
+            kind = block.kind
+            if kind == MarkdownBlocks.BAND_KIND:
+                self.band(block)
+            elif kind == MarkdownBlocks.CODE:
+                self.code_line(block)
+            elif kind == MarkdownBlocks.BLANK:
                 if not self.after_heading:
                     self.space()
-                continue
-            heading = HEADING.match(raw)
-            if heading:
-                self.heading(i, heading, ghost)
-                continue
-            self.after_heading = False
-            self.line(i, raw)
-        self._measure()
+            elif kind == MarkdownBlocks.HEADING_KIND:
+                self.heading(block)
+            else:
+                self.after_heading = False
+                self.line(block)
         return Document(self.rows, self.headings)
 
-    def line(self, i: int, raw: str):
-        if RULE.match(raw):
+    def _outlined(self, row: int, accent: Color):
+        """The heading the reader listed for the block being laid out, with the row it landed on."""
+        read = next(self.outline)
+        self.headings.append(Heading(read.title, read.level, read.depth, row, read.line, accent, read.until, read.size))
+
+    def line(self, block: MarkdownBlocks.Block):
+        i, kind = block.line, block.kind
+        accent = accent_color(block.accent)
+        indent = plain(" " * block.indent, NORMAL)
+        if kind == MarkdownBlocks.RULE_KIND:
             self.emit(plain("─" * self.width, Ink(COLOR_RULE)), i)
-        elif TABLE_ROW.match(raw):
-            self.table_row(i, raw)
-        elif match := BULLET.match(raw):
-            self.bullet(i, match)
-        elif match := NUMBERED.match(raw):
-            indent = min(MAX_INDENT, len(match.group(1)))
-            lead = plain(" " * indent, NORMAL) + plain(match.group(2) + " ", Ink(self.accent, bold=True))
-            self.block(i, lead, inline(match.group(3), NORMAL, match.start(3)))
-        elif match := QUOTE.match(raw):
-            lead = plain("▎ ", Ink(Theme.mix(Theme.COLOR_PANEL_BG, self.accent, 0.6)))
-            self.block(i, lead, inline(match.group(1), Ink(COLOR_QUOTE, italic=True), match.start(1)))
+        elif kind == MarkdownBlocks.TABLE:
+            self.table_row(block)
+        elif kind == MarkdownBlocks.BULLET_KIND:
+            mark, mark_ink = BULLETS[min(len(BULLETS) - 1, block.indent // 2)], Ink(accent, bold=True)
+            if block.task:
+                done = block.task == MarkdownBlocks.TASK_DONE
+                mark, mark_ink = ("✓", Ink(Theme.COLOR_GREEN, bold=True)) if done else ("○", Ink(Theme.COLOR_DIM))
+            key_ink = Ink(Theme.mix(COLOR_BOLD, accent, 0.45))
+            self.block(i, indent + plain(mark + " ", mark_ink), glyphs(block.spans, NORMAL, key_ink))
+        elif kind == MarkdownBlocks.NUMBERED_KIND:
+            self.block(i, indent + plain(block.marker + " ", Ink(accent, bold=True)), glyphs(block.spans))
+        elif kind == MarkdownBlocks.QUOTE_KIND:
+            lead = plain("▎ ", Ink(Theme.mix(Theme.COLOR_PANEL_BG, accent, 0.6)))
+            self.block(i, lead, glyphs(block.spans, Ink(COLOR_QUOTE, italic=True)))
         else:
-            indent = min(MAX_INDENT, len(raw) - len(raw.lstrip()))
-            self.block(i, plain(" " * indent, NORMAL), inline(raw.strip(), NORMAL, len(raw) - len(raw.lstrip())))
+            self.block(i, indent, glyphs(block.spans))
 
-    def bullet(self, i: int, match: re.Match):
-        indent = min(MAX_INDENT, len(match.group(1)))
-        text, offset = match.group(2), match.start(2)
-        mark, mark_ink = BULLETS[min(len(BULLETS) - 1, indent // 2)], Ink(self.accent, bold=True)
-        task = TASK.match(text)
-        if task:
-            done = task.group(1) != " "
-            mark, mark_ink = ("✓", Ink(Theme.COLOR_GREEN, bold=True)) if done else ("○", Ink(Theme.COLOR_DIM))
-            text, offset = text[task.end():], offset + task.end()
-        body = inline(text, NORMAL, offset)
-        key = KEY.match(text)
-        if key:
-            key_ink = Ink(Theme.mix(COLOR_BOLD, self.accent, 0.45))
-            body = [glyph._replace(ink=key_ink) if glyph.ink == NORMAL and 0 <= glyph.src < offset + key.end() else glyph
-                    for glyph in body]
-        self.block(i, plain(" " * indent, NORMAL) + plain(mark + " ", mark_ink), body)
-
-    def heading(self, i: int, match: re.Match, ghost: bool):
-        level = len(match.group(1))
-        depth = level - self.top
-        if depth == 0 and not ghost:
-            self.accent = ACCENTS[self.sections % len(ACCENTS)]
-            self.sections += 1
-        offset = match.start(2)
+    def heading(self, block: MarkdownBlocks.Block):
+        i, depth = block.line, block.depth
+        accent = accent_color(block.accent)
         if not self.after_heading:      # a part's heading sits right under its section's rule
             self.space()
         row = len(self.rows)
         if depth <= 0:
-            color = self.accent if depth == 0 else COLOR_BOLD
-            for piece in wrap(inline(match.group(2), Ink(color, bold=True), offset), self.width):
+            color = accent if depth == 0 else COLOR_BOLD
+            for piece in wrap(glyphs(block.spans, Ink(color, bold=True)), self.width):
                 self.emit(piece, i)
             fade = max(1.0, self.width * RULE_FADE)
             self.emit([Glyph(RULE_CHAR, Ink(Theme.mix(color, COLOR_RULE, k / fade)), -1) for k in range(self.width)], i)
         elif depth == 1:
-            self.block(i, plain("▌ ", Ink(self.accent)), inline(match.group(2), Ink(COLOR_BOLD, bold=True), offset))
+            self.block(i, plain("▌ ", Ink(accent)), glyphs(block.spans, Ink(COLOR_BOLD, bold=True)))
         elif depth == 2:
-            self.block(i, [], inline(match.group(2), Ink(Theme.mix(COLOR_NORMAL, self.accent, 0.6), bold=True), offset))
+            self.block(i, [], glyphs(block.spans, Ink(Theme.mix(COLOR_NORMAL, accent, 0.6), bold=True)))
         else:
-            self.block(i, [], inline(match.group(2), Ink(Theme.COLOR_TITLE, bold=True, italic=True), offset))
+            self.block(i, [], glyphs(block.spans, Ink(Theme.COLOR_TITLE, bold=True, italic=True)))
         self.after_heading = True
-        if not ghost:
-            title = text_of(inline(match.group(2)))
-            self.headings.append(Heading(title, level, depth, row, i, self.accent if depth >= 0 else COLOR_BOLD))
+        if not block.ghost:
+            self._outlined(row, accent if depth >= 0 else COLOR_BOLD)
 
-    def band(self, i: int, band: Tuple[str, str]):
+    def band(self, block: MarkdownBlocks.Block):
         """A titled strip across the document, opening a part of it that is not a section of its own making."""
-        title, detail = band
         self.space()
-        self.accent = COLOR_BAND
-        self.headings.append(Heading(title, 0, 0, len(self.rows), i, COLOR_BAND))
-        glyphs = plain(" " + title, Ink(COLOR_BAND, bold=True))
-        if detail:
-            glyphs += plain(" · " + detail, Ink(Theme.mix(COLOR_BAND_BG, COLOR_BAND, 0.7)))
-        self.emit(glyphs, -1, COLOR_BAND_BG)
+        self._outlined(len(self.rows), COLOR_BAND)
+        strip = plain(" " + block.title, Ink(COLOR_BAND, bold=True))
+        if block.detail:
+            strip += plain(" · " + block.detail, Ink(Theme.mix(COLOR_BAND_BG, COLOR_BAND, 0.7)))
+        self.emit(strip, -1, COLOR_BAND_BG)
         self.after_heading = True
 
-    def code_line(self, i: int, raw: str):
+    def code_line(self, block: MarkdownBlocks.Block):
         ink = Ink(COLOR_CODE_BLOCK)
         at = 0
-        for piece in chunks(raw, max(MIN_TEXT_W, self.width - 2)):
-            self.emit(plain(" ", ink) + [Glyph(ch, ink, at + k) for k, ch in enumerate(piece)], i, COLOR_CODE_BG)
+        for piece in chunks(MarkdownBlocks.text_of(block.spans), max(MIN_TEXT_W, self.width - 2)):
+            self.emit(plain(" ", ink) + [Glyph(ch, ink, at + k) for k, ch in enumerate(piece)], block.line, COLOR_CODE_BG)
             at += len(piece)
         self.after_heading = False
 
-    def _table_from(self, start: int) -> _Table:
-        end = start
-        while end < len(self.lines) and TABLE_ROW.match(self.lines[end]) and (end == start or end not in self.bands):
-            end += 1
-        rows = {i: _table_cells(self.lines[i]) for i in range(start, end)}
-        rules = frozenset(i for i, row in rows.items() if row and all(TABLE_RULE.match(text) for text, _ in row))
-        widths = [0] * max(len(row) for row in rows.values())
-        for i, row in rows.items():
-            if i not in rules:
-                for column, (text, _) in enumerate(row):
-                    widths[column] = max(widths[column], cells(inline(text)))
-        while sum(widths) + 3 * (len(widths) - 1) > self.width and max(widths) > MIN_COLUMN_W:
-            widths[widths.index(max(widths))] -= 1
-        return _Table(end, widths, frozenset(i - 1 for i in rules), rules)
+    def _widths(self, table: int) -> List[int]:
+        """The column widths of the table that starts at line `table`: each as wide as its
+        widest cell, the widest cut until the row fits."""
+        if table not in self.widths:
+            rows = [block for block in self.document.blocks if block.table == table]
+            widths = [0] * max(len(row.cells) for row in rows)
+            for row in rows:
+                if not row.rule:
+                    for column, spans in enumerate(row.cells):
+                        widths[column] = max(widths[column], cells(glyphs(spans)))
+            while sum(widths) + 3 * (len(widths) - 1) > self.width and max(widths) > MIN_COLUMN_W:
+                widths[widths.index(max(widths))] -= 1
+            self.widths[table] = widths
+        return self.widths[table]
 
-    def table_row(self, i: int, raw: str):
-        if self.table is None or i >= self.table.end:
-            self.table = self._table_from(i)
-        table = self.table
+    def table_row(self, block: MarkdownBlocks.Block):
+        widths = self._widths(block.table)
         grid = Ink(COLOR_RULE)
-        if i in table.rules:
-            self.emit(plain("─┼─".join("─" * width for width in table.widths), grid), i)
+        if block.rule:
+            self.emit(plain("─┼─".join("─" * width for width in widths), grid), block.line)
             return
-        ink = Ink(Theme.COLOR_TITLE, bold=True) if i in table.headers else NORMAL
-        row = _table_cells(raw)
-        glyphs: List[Glyph] = []
-        for column, width in enumerate(table.widths):
+        ink = Ink(Theme.COLOR_TITLE, bold=True) if block.header else NORMAL
+        row: List[Glyph] = []
+        for column, width in enumerate(widths):
             if column:
-                glyphs += plain(" │ ", grid)
-            text, offset = row[column] if column < len(row) else ("", 0)
-            glyphs += _clip(inline(text, ink, offset), width)
-        self.emit(glyphs, i)
-
-    def _measure(self):
-        """Each heading's section: up to the next heading at its level or above."""
-        sizes = [0 if i in self.removed else len(line) for i, line in enumerate(self.lines)]
-        for k, heading in enumerate(self.headings):
-            after = (other.line for other in self.headings[k + 1:] if other.level <= heading.level)
-            heading.until = next(after, len(self.lines))
-            heading.size = sum(sizes[heading.line:heading.until])
+                row += plain(" │ ", grid)
+            row += _clip(glyphs(block.cells[column], ink) if column < len(block.cells) else [], width)
+        self.emit(row, block.line)
 
 
 def layout(lines: List[str], width: int, removed: FrozenSet[int] = frozenset(),
-           bands: Optional[Dict[int, Tuple[str, str]]] = None) -> Document:
+           bands: Optional[Dict[int, Tuple[str, str]]] = None, top: Optional[int] = None) -> Document:
     """`lines` of markdown as rows `width` cells wide. `removed` are the lines a diff shows
     that the document no longer has: drawn, but no part of its structure. `bands` puts a
-    titled strip before a line: its index → (title, the detail after it)."""
-    return _Layout(lines, width, removed, bands or {}).run()
+    titled strip before a line: its index → (title, the detail after it). `top` names the
+    heading level that divides the document, for a caller that knows it."""
+    read = MarkdownBlocks.parse([normalize(line) for line in lines], bands, removed, top)
+    return _Layout(read, width).run()
 
 
 def draw_row(screen: TUIScreen, x: int, y: int, width: int, row: Row,

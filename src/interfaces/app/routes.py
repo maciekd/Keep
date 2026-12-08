@@ -5,6 +5,9 @@ a reply names the text it answers (`quote`). `/app/reaction` is a thumb put on a
 Keep's, or taken back. `/app/device` is where a phone says how its notifications reach it
 (`docs/plans/APP_PUSH_PLAN.md`). `/app/dashboard` is the boxes of the app's Dashboard tab as they
 stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on screen.
+`GET /app/memory` is the cards of its Memory tab and `GET /app/memory/<box>/<row>` one row's text
+(`assistant/MemoryView.py`, `docs/plans/APP_MEMORY_PLAN.md`): the owner's alone, so both name the
+device and a device that is another user's is refused.
 `POST /app/chat` is the app's new-chat button, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
 
@@ -16,14 +19,16 @@ stream and is the owner's in everything. There is no password: whoever reaches t
 address can be anybody, as for `/stream`."""
 import asyncio
 import json
-from typing import Callable
+from typing import Callable, Optional
 
 from quart import Blueprint, Response, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from assistant.MemoryView import MemoryView
 from common.logging import info, trace
 from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, ChatRefused, PicturesRefused, ReactionRefused
 from interfaces.app.Devices import DeviceRefused
+from interfaces.app.Users import FIRST_OWNER
 from interfaces.chat.ChatTypes import DECISION_APPROVE, DECISION_DENY
 from interfaces.Interface import on_shutdown
 
@@ -41,10 +46,24 @@ def _encode(line: dict) -> bytes:
     return json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
-def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict]) -> Blueprint:
-    """`dashboard` hands back the Dashboard tab's boxes, JSON-ready (`assistant.Dashboard.snapshot`)."""
+def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
+                    memory: Optional[MemoryView] = None) -> Blueprint:
+    """`dashboard` hands back the Dashboard tab's boxes, JSON-ready (`assistant.Dashboard.snapshot`);
+    `memory` is what the Memory tab reads through — the process's own view when none is given."""
     bp = Blueprint("app_chat", __name__, url_prefix="/app")
     dashboard_shape = []    # the rows each box had when last asked: logged when it changes
+    memory_shape = []
+
+    def memory_refusal(device: str):
+        """The answer to a device that may not read the memory, None for one that may. The memory
+        is the owner's alone; a request that names no device is the owner's, as everywhere else.
+        This is routing, as the users are: there are no accounts to hold anybody to."""
+        who = transport.users.of(device)
+        if who == FIRST_OWNER:
+            return None
+        info(f"App memory: refused for {transport.users.name_of(who)} — the memory is the owner's to read")
+        return ({"error": f"Keep's memory is {transport.users.name_of(FIRST_OWNER)}'s to read."}, 403,
+                {"Cache-Control": "no-store"})
 
     @bp.route('/events')
     async def events():
@@ -217,12 +236,34 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict]) -> B
             trace(f"App dashboard: serving {', '.join(shape)} rows")
         return boxes, 200, {"Cache-Control": "no-store"}
 
+    @bp.route('/memory')
+    async def memory_cards():
+        if (refusal := memory_refusal(request.args.get('device', ''))) is not None:
+            return refusal
+        # The cards read the memory's files and take the vault's lock: off the event loop.
+        cards = await asyncio.to_thread((memory or MemoryView.shared()).snapshot)
+        shape = [f"{len(card['rows'])} {name}" for name, card in cards.items() if card and name != "notice"]
+        if shape != memory_shape:
+            memory_shape[:] = shape
+            trace(f"App memory: serving {', '.join(shape)} rows")
+        return cards, 200, {"Cache-Control": "no-store"}
+
+    @bp.route('/memory/<box>/<row>')
+    async def memory_document(box: str, row: str):
+        if (refusal := memory_refusal(request.args.get('device', ''))) is not None:
+            return refusal
+        found = await asyncio.to_thread((memory or MemoryView.shared()).document, box, row)
+        if found is None:
+            return {"error": "no such entry"}, 404
+        trace(f"App memory: serving the {box} entry {row} as {len(found['blocks'])} block(s)")
+        return found, 200, {"Cache-Control": "no-store"}
+
     return bp
 
 
-def register(app, transport: AppTransport, dashboard: Callable[[], dict]) -> None:
-    app.register_blueprint(build_blueprint(transport, dashboard))
+def register(app, transport: AppTransport, dashboard: Callable[[], dict], memory: Optional[MemoryView] = None) -> None:
+    app.register_blueprint(build_blueprint(transport, dashboard, memory))
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/chat, /app/chats).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/chat, /app/chats).")

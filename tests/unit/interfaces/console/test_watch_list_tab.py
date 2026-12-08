@@ -1,87 +1,19 @@
-"""WatchListTab: every open item gets a state — what it needs and when its next check falls —
-and the board lists them most urgent first."""
-from datetime import datetime, timedelta
+"""WatchListTab: the open items as `assistant/MemoryView` assesses them, on a board that lists
+them most urgent first."""
+from datetime import timedelta
 
 import pytest
 
 from assistant import WatchList
+from assistant.MemoryView import DUE_SOON_DAYS, ON_TRACK, OVERDUE, assess
 from common.vault.Redactor import Redactor
 from common.vault.Vault import Vault
 from interfaces.console import Theme
 from interfaces.console.framework.TUIScreen import TUIScreen
-from interfaces.console.tabs import WatchListTab as tab_module
 from interfaces.console.tabs.TabView import SUB_CONTENT_TOP
+from interfaces.console.tabs.WatchListTab import WatchListTab
 from interfaces.console.widgets import Board
-from interfaces.console.tabs.WatchListTab import (CHECK_DUE, DUE_SOON_DAYS, ON_TRACK, OPEN, OVERDUE, PAST_DUE, POLLED,
-                                                  STALE, WAITING, WatchListTab, assess, span)
-
-NOW = datetime(2026, 3, 10, 12, 0)
-
-
-def item(name="parcel", every="", checked: timedelta = None, due_in: int = None, updated_days_ago=0, note="order 4711"):
-    day = lambda offset: (NOW + timedelta(days=offset)).date().isoformat()
-    return WatchList.Item(name, note, "" if due_in is None else day(due_in), day(-30), day(-updated_days_ago),
-                          every, (NOW - checked).strftime("%Y-%m-%d %H:%M") if checked is not None else "")
-
-
-@pytest.mark.unit
-class TestAssess:
-    @pytest.mark.parametrize("entry,kind", [
-        (item(every="6h", checked=timedelta(hours=2)), ON_TRACK),
-        (item(every="6h", checked=timedelta(hours=7)), CHECK_DUE),
-        (item(every="6h", checked=timedelta(hours=10)), OVERDUE),
-        (item(every="6h"), CHECK_DUE),
-        (item(every="6h", checked=timedelta(hours=1), due_in=-1), PAST_DUE),
-        (item(every="weekly", checked=timedelta(days=1), updated_days_ago=WatchList.STALE_AFTER_DAYS), ON_TRACK),
-        (item(updated_days_ago=WatchList.STALE_AFTER_DAYS), STALE),
-        (item(every="when it rains", checked=timedelta(hours=1)), POLLED),
-        (item(due_in=5), WAITING),
-        (item(due_in=0, checked=timedelta(hours=1)), WAITING),
-        (item(due_in=0), PAST_DUE),
-        (item(), OPEN),
-    ])
-    def test_an_item_gets_the_state_its_cadence_and_dates_put_it_in(self, entry, kind):
-        assert assess(entry, NOW).kind is kind
-
-    def test_a_due_time_reached_without_a_look_is_past_due_the_same_day(self):
-        reached = WatchList.Item("water-meter", "read it", (NOW - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M"),
-                                 "2026-03-01", "2026-03-01", "", (NOW - timedelta(hours=5)).strftime("%Y-%m-%d %H:%M"))
-        assert assess(reached, NOW).kind is PAST_DUE and "2h" in assess(reached, NOW).reason
-        looked = WatchList.Item("water-meter", "read it", reached.due, "2026-03-01", "2026-03-01", "",
-                                (NOW - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"))
-        assert assess(looked, NOW).kind is WAITING
-
-    def test_the_next_check_is_one_cadence_after_the_last(self):
-        entry = assess(item(every="6h", checked=timedelta(hours=2)), NOW)
-        assert entry.next_check == NOW + timedelta(hours=4)
-        assert entry.fraction == pytest.approx(1 / 3)
-
-    def test_an_item_without_a_cadence_has_no_next_check(self):
-        entry = assess(item(due_in=5, checked=timedelta(hours=2)), NOW)
-        assert entry.next_check is None and entry.fraction is None and entry.due_days == 5
-
-    def test_the_most_urgent_sorts_first(self):
-        entries = [assess(i, NOW) for i in (
-            item("on-track-later", every="1d", checked=timedelta(hours=1)),
-            item("waiting", due_in=3),
-            item("on-track-sooner", every="1d", checked=timedelta(hours=20)),
-            item("late", every="6h", checked=timedelta(hours=20)),
-            item("past", due_in=-2),
-        )]
-        assert [e.item.name for e in sorted(entries, key=lambda e: e.urgency)] == \
-            ["past", "late", "on-track-sooner", "on-track-later", "waiting"]
-
-
-@pytest.mark.unit
-class TestSpan:
-    @pytest.mark.parametrize("delta,text", [
-        (timedelta(seconds=20), "<1m"), (timedelta(minutes=42), "42m"), (timedelta(hours=3), "3h"),
-        (timedelta(hours=3, minutes=50), "3h 50m"), (timedelta(days=2, hours=4), "2d 4h"),
-        (timedelta(days=12, hours=5), "12d"), (-timedelta(minutes=5), "5m"),
-    ])
-    def test_a_span_reads_in_its_two_largest_units(self, delta, text):
-        assert span(delta) == text
-
+from tests.unit.assistant.memory_fakes import NOW, item
 
 WIDTH, HEIGHT = 120, 40
 

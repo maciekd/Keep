@@ -2,13 +2,14 @@ import re
 import difflib
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from .ScrollableTabView import draw_scrollbar
 from .TabView import SUB_CONTENT_TOP, TabView
-from assistant import FirstRun
+from assistant import FirstRun, MemoryView as View
+from assistant.MemoryView import (FIRST_CURATION_LABEL, FIRST_CURATION_NOTICE, Fact, MemoryView, Reading, Stats,
+                                  amount, counted, measure, sections_fact, size_fact)
 from common.logging import trace
 from common.vault.Redactor import Redactor
-from common.vault.Vault import Vault
 from interfaces.console import Theme
 from interfaces.console.widgets import Board, Markdown, Tile
 from interfaces.console.widgets.Board import SummaryTile
@@ -20,16 +21,43 @@ from interfaces.console.framework.TextWidth import display_width, fit
 from interfaces.console.Theme import COLOR_YELLOW, COLOR_YELLOW_DIM
 from interfaces.console.widgets.SecretMarks import mark_masks
 
-FIRST_CURATION_LABEL = "Heads up"
-FIRST_CURATION_NOTICE = ("Keep is building its memory for the first time. What you read here is a "
-                         "work in progress and may look wrong until that finishes.")
+# The colour of each state `assistant/MemoryView` words a figure with.
+STATE_COLORS = {
+    View.PLAIN: Theme.COLOR_TEXT, View.QUIET: Theme.COLOR_LABEL, View.NONE: Theme.COLOR_DIM,
+    View.CHECK_OK: Theme.COLOR_GREEN, View.CHECK_DUE_NOW: Theme.COLOR_YELLOW, View.CHECK_LATE: Theme.COLOR_RED,
+    View.DUE_AHEAD: Theme.COLOR_LABEL, View.DUE_SOON: Theme.COLOR_YELLOW, View.DUE_PASSED: Theme.COLOR_RED,
+    View.PAST_DUE.state: Theme.COLOR_RED, View.OVERDUE.state: Theme.COLOR_RED, View.CHECK_DUE.state: Theme.COLOR_YELLOW,
+    View.STALE.state: Theme.COLOR_ORANGE, View.ON_TRACK.state: Theme.COLOR_GREEN, View.POLLED.state: Theme.COLOR_TEAL,
+    View.WAITING.state: Theme.COLOR_BLUE, View.OPEN.state: Theme.COLOR_DIM,
+    # Fresher is brighter: today green, this week in text, this month a label, older dim.
+    View.USED_TODAY: Theme.COLOR_GREEN, View.USED_WEEK: Theme.COLOR_TEXT, View.USED_MONTH: Theme.COLOR_LABEL,
+    View.USED_IDLE: Theme.COLOR_DIM, View.USED_NEVER: Theme.COLOR_FAINT,
+}
+# The colour of a summary tile whose fact stands as it should, by the fact's key; a fact that
+# wants attention is yellow (orange where the yellow is taken), a late one red, an idle one dim.
+TILE_COLORS = {"size": Theme.COLOR_CYAN, "sections": Theme.COLOR_PURPLE, "curation": Theme.COLOR_GREEN,
+               "used": Theme.COLOR_CYAN, "unused": Theme.COLOR_GREEN, "next_check": Theme.COLOR_GREEN,
+               "last_check": Theme.COLOR_CYAN, "watching": Theme.COLOR_BRIGHT}
+ATTENTION_COLORS = {"unused": Theme.COLOR_ORANGE}
 
-class Stats(NamedTuple):
-    """What the text on show amounts to (a diff's removed lines left out)."""
-    chars: int = 0
-    words: int = 0
-    lines: int = 0
-    entries: int = 0     # bullets and numbered items
+
+def tile(fact: Fact) -> SummaryTile:
+    """A fact of the memory as a summary tile: its words as they are, its colours from its state."""
+    if fact.state == View.IDLE:
+        color = Theme.COLOR_DIM
+    elif fact.state == View.LATE:
+        color = Theme.COLOR_RED
+    elif fact.state == View.ATTENTION:
+        color = ATTENTION_COLORS.get(fact.key, Theme.COLOR_YELLOW)
+    else:
+        color = TILE_COLORS[fact.key]
+    segments = []
+    for k, detail in enumerate(fact.details):
+        if detail.state:
+            segments.append((detail.text, STATE_COLORS[detail.state]))
+        else:
+            segments.append((detail.text, Theme.COLOR_LABEL if k == 0 and fact.state != View.IDLE else Theme.COLOR_DIM))
+    return fact.label, fact.value, color, segments
 
 
 def tint_added(color: Color) -> Color:
@@ -41,23 +69,10 @@ def tint_removed(_: Color) -> Color:
     return COLOR_REMOVED
 
 
-def amount(chars: int) -> str:
-    return str(chars) if chars < 1000 else f"{chars / 1000:.1f}k"
-
-
-def size_tile(chars: int, words: int, lines: int) -> SummaryTile:
-    """How much text there is — the first tile of every Memory tab."""
-    return ("Size", f"{chars / 1024:.1f} KB", Theme.COLOR_CYAN,
-            [(counted(words, "word"), Theme.COLOR_LABEL), (counted(lines, "line"), Theme.COLOR_DIM)])
-
-
-def counted(count: int, noun: str, plural: str = "") -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {plural or noun + 's'}"
-
-
 class MemoryTab(TabView):
     """Base of the Memory group's document sub-tabs (`BankTab`, `ProceduresTab`, `MemosTab`): one part of the
-    long-term memory, `_live_text` being the part, read as a document in the Dashboard's tiles.
+    long-term memory, `_reading` being the part as `assistant/MemoryView` read it — masked, measured
+    and worded there, for this tab and the app's alike — shown as a document in the Dashboard's tiles.
     Summary tiles on top (how much there is, how it is divided, and what the tab adds), an
     outline of the sections on the left from 110 columns — each with a meter of its share, its
     parts with a gray one on the same scale, a tab's own `COLUMN` after it under column titles,
@@ -68,15 +83,15 @@ class MemoryTab(TabView):
     each curation made of it): added and removed lines in the diff's colours, the outline
     counting the changes per section, the view opening on the first change.
     Every vaulted value is masked the way the Vault tab lists it (`•••• 1234`, `a•••@example.com`)
-    as the text is loaded — before it is laid out or diffed — so the tab never shows one in the
+    as the text is read — before it is laid out or diffed — so the tab never shows one in the
     clear; the Vault tab reveals on request. Outside a diff the masks are marked in bold orange.
     While the first-run pipeline curates the first bank (`FirstRun.curation_progress`) a two-row
     orange heads-up band sits above the tiles: what they show is a work in progress, not a verdict."""
 
     HAS_HISTORY = False
     TITLE = "Memory"
-    NOTES_BAND = "New notes"
     SECTIONS_LABEL = "Sections"
+    TOP_LEVEL: Optional[int] = None      # the heading level that divides the text, where the tab knows it
 
     BODY_MIN_H = Tile.CARD_CHROME + 6    # the document's height below which the summary tiles give way
     OUTLINE_MIN_SCREEN = 110             # screen columns from which the outline sits beside the text
@@ -94,7 +109,9 @@ class MemoryTab(TabView):
     CHANGE_LEAD = 3                      # rows of context above the first change a snapshot opens on
 
     def __init__(self, redactor: Optional[Redactor] = None):
-        self._redactor = redactor  # over the Vault singleton, resolved on first draw
+        self._redactor = redactor  # None: the process's view, over the Vault singleton, resolved on first draw
+        self._view: Optional[MemoryView] = None
+        self._shown: Optional[Reading] = None  # the live reading on show
         self.memory_lines: List[str] = []
         self._line_types: List[str] = []  # 'normal', 'added', 'removed' - parallel to memory_lines
         self._inline_highlights: List[Optional[List[Tuple[int, int]]]] = []  # char spans to highlight
@@ -129,11 +146,15 @@ class MemoryTab(TabView):
         return len(self._line_types) > 0 and any(t != 'normal' for t in self._line_types)
 
     @property
+    def view(self) -> MemoryView:
+        """The memory as this tab reads it: the process's own, or one over the redactor a test handed in."""
+        if self._view is None:
+            self._view = MemoryView(self._redactor) if self._redactor is not None else MemoryView.shared()
+        return self._view
+
+    @property
     def redactor(self) -> Redactor:
-        if self._redactor is None:
-            self._redactor = Redactor(Vault.get_instance())
-            trace(f"Memory tab: secret marking resolved, {len(self._redactor.vault)} vault secret(s)")
-        return self._redactor
+        return self.view.redactor
 
     @staticmethod
     def now() -> datetime:
@@ -227,10 +248,7 @@ class MemoryTab(TabView):
         self._inline_highlights = highlights or []
         self._bands = bands or {}
         self._version += 1
-        kept = [line for i, line in enumerate(lines) if self._line_type(i) != 'removed']
-        self._stats = Stats(chars=sum(len(line) for line in kept), words=sum(len(line.split()) for line in kept),
-                            lines=len(kept),
-                            entries=sum(1 for line in kept if Markdown.BULLET.match(line) or Markdown.NUMBERED.match(line)))
+        self._stats = measure([line for i, line in enumerate(lines) if self._line_type(i) != 'removed'])
 
     def _line_type(self, line: int) -> str:
         return self._line_types[line] if 0 <= line < len(self._line_types) else 'normal'
@@ -245,7 +263,7 @@ class MemoryTab(TabView):
         if width not in self._layouts:
             removed = frozenset(i for i, kind in enumerate(self._line_types) if kind == 'removed')
             lines = [line.rstrip('\n\r') for line in self.memory_lines]
-            self._layouts[width] = Markdown.layout(lines, width, removed, self._bands)
+            self._layouts[width] = Markdown.layout(lines, width, removed, self._bands, self.TOP_LEVEL)
         return self._layouts[width]
 
     def _settle(self, doc: Markdown.Document):
@@ -263,7 +281,7 @@ class MemoryTab(TabView):
     # --- Summary tiles ---
 
     def _summary_tiles(self, doc: Markdown.Document) -> List[SummaryTile]:
-        tiles = [size_tile(self._stats.chars, self._stats.words, self._stats.lines), self._sections_tile(doc)]
+        tiles = [tile(size_fact(self._stats)), tile(sections_fact(doc.headings, self._stats.entries, self.SECTIONS_LABEL))]
         if self._history_index is not None:
             return tiles + [self._snapshot_tile(), self._changes_tile()]
         return tiles + self._live_tiles()
@@ -271,15 +289,6 @@ class MemoryTab(TabView):
     def _live_tiles(self) -> List[SummaryTile]:
         """The tiles a tab puts after the two every tab has, while it shows the live text."""
         return []
-
-    def _sections_tile(self, doc: Markdown.Document) -> SummaryTile:
-        sections = sum(1 for heading in doc.headings if heading.depth == 0 and heading.level)
-        if not sections:
-            return self.SECTIONS_LABEL, "–", Theme.COLOR_DIM, [("no headings", Theme.COLOR_DIM)]
-        headings = sum(1 for heading in doc.headings if heading.level)
-        return (self.SECTIONS_LABEL, str(sections), Theme.COLOR_PURPLE,
-                [(counted(headings, "heading"), Theme.COLOR_LABEL),
-                 (counted(self._stats.entries, "entry", "entries"), Theme.COLOR_DIM)])
 
     def _last_snapshot(self) -> Optional[datetime]:
         """When the newest snapshot on record was written, from its file name."""
@@ -445,6 +454,7 @@ class MemoryTab(TabView):
                     self._history_index -= 1
 
         self.last_memory_hash = 0  # Force reload
+        self._shown = None
         self._top = 0
         self._seek_change = self._history_index is not None
 
@@ -490,33 +500,22 @@ class MemoryTab(TabView):
         self._read_live_memory()
 
     def _read_live_memory(self):
-        """Read memory lines from the tab's part of the memory"""
+        """The tab's part of the memory as the view reads it now; the view hands out the same
+        reading until the text or the vault changes."""
         try:
-            memory_text = self._live_text()
-            memory_hash = self._content_hash(memory_text)
-            if memory_hash != self.last_memory_hash:
-                offset = self._notes_offset(memory_text)
-                text, notes = (memory_text[:offset], memory_text[offset:]) if offset is not None else (memory_text, "")
-                lines = self.redactor.mask(text).splitlines(keepends=True)
-                bands = {}
-                self._notes = len(re.split(r"\n\s*\n", notes.strip())) if notes.strip() else 0
-                if self._notes:
-                    bands[len(lines)] = (self.NOTES_BAND, f"{counted(self._notes, 'note')} since the last curation")
-                    lines += self.redactor.mask(notes).splitlines(keepends=True)
-                self._set_lines(lines, bands=bands)
-                self.last_memory_hash = memory_hash
-                trace(f"{self.name} tab: {len(lines)} line(s) loaded, {self._notes} note(s) after the curated part")
+            reading = self._reading()
         except Exception as e:
+            self._shown = None
             self._set_lines([f"Error reading memory: {str(e)}"])
+            return
+        if reading is not self._shown:
+            self._shown, self._notes = reading, reading.notes
+            self._set_lines(reading.lines, bands=reading.bands)
+            trace(f"{self.name} tab: {len(reading.lines)} line(s) on show, {reading.notes} note(s) after the curated part")
 
-    def _live_text(self) -> str:
-        """The tab's part of the memory as it is now, unmasked."""
+    def _reading(self) -> Reading:
+        """The tab's part of the memory as it is now."""
         raise NotImplementedError
-
-    def _notes_offset(self, text: str) -> Optional[int]:
-        """Where in `text` the notes taken since it was last curated start; None when the
-        tab's part has no such tail. What follows is shown under a band of its own."""
-        return None
 
     def _read_snapshot_memory(self):
         """Read memory from a historical snapshot with diff annotations"""
@@ -529,6 +528,7 @@ class MemoryTab(TabView):
         files = self._snapshot_files.get(date_str, [])
         if not files:
             self._viewing_date_label = date_str
+            self._shown = None
             self._set_lines(["No snapshot data found"])
             return
 
@@ -561,9 +561,11 @@ class MemoryTab(TabView):
                     self._set_lines(lines, ['normal'] * len(lines), [None] * len(lines))
 
                 self.last_memory_hash = memory_hash
+                self._shown = None
                 trace(f"{self.name} tab: snapshot {snapshot_path.name} loaded, "
                       f"+{self._line_types.count('added')} -{self._line_types.count('removed')} line(s)")
         except Exception as e:
+            self._shown = None
             self._set_lines([f"Error reading snapshot: {str(e)}"])
 
     def _content_hash(self, text: str) -> int:

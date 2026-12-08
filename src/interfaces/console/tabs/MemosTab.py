@@ -8,6 +8,3 @@ class MemosTab(ProceduresTab):
     TITLE = "Memos"
     SECTIONS_LABEL = "Memos"
     DOCS = Memos
-
-    def _body(self, body: str) -> str:
-        return body

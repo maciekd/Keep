@@ -1,141 +1,33 @@
-import dataclasses
-from datetime import datetime, timedelta
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
 
-from .MemoryTab import MemoryTab, size_tile
+from .MemoryTab import STATE_COLORS, MemoryTab, tile
 from .ScrollableTabView import draw_scrollbar
 from .TabView import SUB_CONTENT_TOP, TabView
 from assistant import FirstRun, WatchList
-from common.logging import trace
+from assistant.MemoryView import (QUIET, Entry, MemoryView, due_words, item_facts, last_check_words, next_check_words,
+                                  watch_facts)
 from common.vault.Redactor import Redactor
-from common.vault.Vault import Vault
 from interfaces.console import Theme
 from interfaces.console.framework.TUIScreen import TUIScreen, Color
 from interfaces.console.framework.TextWidth import display_width
 from interfaces.console.widgets import Board, Markdown, Tile
-from interfaces.console.widgets.Board import Fact, Meter, SummaryTile, Table
+from interfaces.console.widgets.Board import Fact, Meter, Table
 from interfaces.console.widgets.SecretMarks import mark_masks
 
-# A check this many cadences after the last one is no longer merely due: it was missed.
-LATE_FACTOR = 1.5
-# A due date this near is drawn as a warning.
-DUE_SOON_DAYS = 2
+
+def kind_color(entry: Entry) -> Color:
+    return STATE_COLORS[entry.kind.state]
 
 
-class Kind(NamedTuple):
-    """What an item needs, most urgent first by `rank`."""
-    label: str
-    color: Color
-    rank: int
-    symbol: str = "●"
-
-
-PAST_DUE = Kind("past due", Theme.COLOR_RED, 0)
-OVERDUE = Kind("overdue", Theme.COLOR_RED, 1)
-CHECK_DUE = Kind("check due", Theme.COLOR_YELLOW, 2)
-STALE = Kind("stale", Theme.COLOR_ORANGE, 3)
-ON_TRACK = Kind("on track", Theme.COLOR_GREEN, 4)
-POLLED = Kind("polled", Theme.COLOR_TEAL, 5)        # has a cadence the tab cannot read
-WAITING = Kind("waiting", Theme.COLOR_BLUE, 6, "○")  # no cadence: it only waits for its due date
-OPEN = Kind("open", Theme.COLOR_DIM, 7, "○")         # neither a cadence nor a due date
-
-
-class Entry(NamedTuple):
-    """One item as the tab shows it at a given moment."""
-    item: WatchList.Item
-    kind: Kind
-    reason: str
-    checked: Optional[datetime]
-    next_check: Optional[datetime]   # None without a readable cadence, and for an item never checked
-    fraction: Optional[float]        # the share of the cadence gone since the last check; None when not polled
-    due_days: Optional[int]          # days until the due date, negative once it has passed
-
-    @property
-    def check_color(self) -> Color:
-        if self.fraction is None:
-            return Theme.COLOR_DIM
-        if self.fraction >= LATE_FACTOR:
-            return Theme.COLOR_RED
-        return Theme.COLOR_YELLOW if self.fraction >= 1 else Theme.COLOR_GREEN
-
-    @property
-    def urgency(self) -> tuple:
-        if self.kind in (PAST_DUE, WAITING):
-            order = self.due_days
-        else:
-            order = self.next_check.timestamp() if self.next_check else 0
-        return self.kind.rank, order, self.item.name
-
-
-def span(delta: timedelta) -> str:
-    """A length of time in the two units that matter: "42m", "3h 50m", "2d 4h", "12d"."""
-    minutes = int(abs(delta).total_seconds() // 60)
-    if minutes < 1:
-        return "<1m"
-    if minutes < 60:
-        return f"{minutes}m"
-    hours, minutes = divmod(minutes, 60)
-    if hours < 24:
-        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
-    days, hours = divmod(hours, 24)
-    return f"{days}d {hours}h" if days < 7 and hours else f"{days}d"
-
-
-def days(count: int) -> str:
-    return "1 day" if count == 1 else f"{count} days"
-
-
-def when(moment: datetime, now: datetime) -> str:
-    """A moment as a reader places it: "today 18:30", "tomorrow 07:00", "Sat Nov 8 12:20"."""
-    offset = (moment.date() - now.date()).days
-    day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(offset) or moment.strftime("%a %b %-d")
-    return f"{day} {moment:%H:%M}"
-
-
-def day_distance(offset: int) -> str:
-    """A day `offset` days from today: "today", "in 3 days", "2 days ago"."""
-    if offset == 0:
-        return "today"
-    return f"in {days(offset)}" if offset > 0 else f"{days(-offset)} ago"
-
-
-def assess(item: WatchList.Item, now: datetime) -> Entry:
-    """Where `item` stands at `now`: what it needs, why, and when its next check falls."""
-    every = WatchList.interval(item.every)
-    checked = WatchList.stamp(item.checked)
-    due = WatchList.stamp(item.due)
-    due_days = (due.date() - now.date()).days if due else None
-    next_check = checked + every if every and checked else None
-    fraction = None
-    if every:
-        fraction = (now - checked) / every if checked else 1.0
-    stale = WatchList.staleness(item, now.date())
-
-    if (reached := WatchList.fell_due(item, now)) is not None:
-        kind, reason = PAST_DUE, f"due time reached {span(now - reached)} ago, not looked at since"
-    elif due_days is not None and due_days < 0:
-        kind, reason = PAST_DUE, f"due date passed {days(-due_days)} ago"
-    elif every and checked is None:
-        kind, reason = CHECK_DUE, "never checked"
-    elif every and fraction >= LATE_FACTOR:
-        kind, reason = OVERDUE, f"check is {span(now - next_check)} late"
-    elif every and fraction >= 1:
-        kind, reason = CHECK_DUE, "check due now"
-    elif stale:
-        kind, reason = STALE, stale.removeprefix("STALE: ")
-    elif every:
-        kind, reason = ON_TRACK, f"next check in {span(next_check - now)}"
-    elif item.every:
-        kind, reason = POLLED, f"cadence \"{item.every}\" not understood"
-    elif due_days is not None:
-        kind, reason = WAITING, f"waits for its due date, {day_distance(due_days)}"
-    else:
-        kind, reason = OPEN, "no cadence, no due date"
-    return Entry(item, kind, reason, checked, next_check, fraction, due_days)
+def check_color(entry: Entry) -> Color:
+    """Where the item's cadence is: green on schedule, yellow a check due, red one missed."""
+    return STATE_COLORS[entry.check_state]
 
 
 class WatchListTab(TabView):
-    """The open watch items as a board in the Dashboard's tiles: four summary tiles (the size of
+    """The open watch items as `assistant/MemoryView` reads and words them — for this tab and
+    the app's alike — as a board in the Dashboard's tiles: four summary tiles (the size of
     the notes, the next check, the last one, how many are watched), a table sorted most urgent
     first — a state dot, a meter filling towards the next check, the last check, the cadence
     and the due date — and the selected item in full beside it (under it on a narrow screen),
@@ -156,10 +48,10 @@ class WatchListTab(TabView):
     DROP_ORDER = ("every", "last", "status", "due")
 
     def __init__(self, redactor: Optional[Redactor] = None):
-        self._redactor = redactor  # over the Vault singleton, resolved on first draw
+        self._redactor = redactor  # None: the process's view, over the Vault singleton, resolved on first draw
+        self._view: Optional[MemoryView] = None
         self._cards: List[Tile.Card] = []
         self._items: List[WatchList.Item] = []
-        self._loaded_version = None
         self._notes: Dict[Tuple[str, int], Markdown.Document] = {}   # (item, width) -> its note laid out
         self._order: List[str] = []
         self._selected: Optional[str] = None
@@ -172,10 +64,14 @@ class WatchListTab(TabView):
         return "Watch list"
 
     @property
+    def view(self) -> MemoryView:
+        if self._view is None:
+            self._view = MemoryView(self._redactor) if self._redactor is not None else MemoryView.shared()
+        return self._view
+
+    @property
     def redactor(self) -> Redactor:
-        if self._redactor is None:
-            self._redactor = Redactor(Vault.get_instance())
-        return self._redactor
+        return self.view.redactor
 
     @staticmethod
     def now() -> datetime:
@@ -194,22 +90,13 @@ class WatchListTab(TabView):
             return True
         return False
 
-    def _load(self) -> List[WatchList.Item]:
-        """The open items with every vaulted value masked, re-read when a file or the vault changes."""
-        version = (WatchList.version(), self.redactor.vault.version)
-        if version != self._loaded_version:
-            mask = self.redactor.mask
-            self._items = [dataclasses.replace(item, name=mask(item.name), note=mask(item.note))
-                           for item in WatchList.items()]
-            self._notes = {}
-            self._loaded_version = version
-            trace(f"Watch list tab: {len(self._items)} open item(s) loaded")
-        return self._items
-
     def draw(self, screen: TUIScreen, frame: int):
         self._cards = []
         now = self.now()
-        entries = sorted((assess(item, now) for item in self._load()), key=lambda entry: entry.urgency)
+        items = self.view.watch()
+        if items is not self._items:    # the view hands out the same items until a file or the vault changes
+            self._items, self._notes = items, {}
+        entries = self.view.entries(now)
         self._order = [entry.item.name for entry in entries]
 
         y = SUB_CONTENT_TOP
@@ -217,9 +104,7 @@ class WatchListTab(TabView):
             MemoryTab._draw_first_curation_notice(screen, y)
             y += MemoryTab.NOTICE_ROWS + 1
         available = screen.width - Board.LEFT - Board.RIGHT_MARGIN
-        Board.draw_summary(screen, self._cards, y, available,
-                           [self._size_tile(entries), self._next_check_tile(entries, now),
-                            self._last_check_tile(entries, now), self._watching_tile(entries)])
+        Board.draw_summary(screen, self._cards, y, available, [tile(fact) for fact in watch_facts(entries, now)])
         y += Board.SUMMARY_H + 1
 
         height = screen.height - 1 - y      # the last row is the key hints'
@@ -242,48 +127,6 @@ class WatchListTab(TabView):
                                   compact=True)
         Tile.tint_cards(screen, self._cards)
         Board.draw_hints(screen, "↑↓ select  PgUp/PgDn scroll the note")
-
-    # --- Summary tiles ---
-
-    @staticmethod
-    def _size_tile(entries: List[Entry]) -> SummaryTile:
-        """The notes of the open items, measured as the other Memory tabs measure their text."""
-        notes = [entry.item.note for entry in entries]
-        return size_tile(sum(len(note) for note in notes), sum(len(note.split()) for note in notes),
-                         sum(len(note.splitlines()) for note in notes))
-
-    @staticmethod
-    def _next_check_tile(entries: List[Entry], now: datetime) -> SummaryTile:
-        polled = [entry for entry in entries if entry.fraction is not None]
-        if not polled:
-            return "Next check", "–", Theme.COLOR_DIM, [("nothing is polled", Theme.COLOR_DIM)]
-        soonest = min(polled, key=lambda entry: entry.next_check or datetime.min)
-        name = (soonest.item.name, Theme.COLOR_LABEL)
-        if soonest.next_check is None:
-            return "Next check", "now", soonest.check_color, [name, ("never checked", Theme.COLOR_DIM)]
-        at = (when(soonest.next_check, now), Theme.COLOR_DIM)
-        if soonest.next_check <= now:
-            return "Next check", f"{span(now - soonest.next_check)} late", soonest.check_color, [name, at]
-        return "Next check", f"in {span(soonest.next_check - now)}", Theme.COLOR_GREEN, [name, at]
-
-    @staticmethod
-    def _last_check_tile(entries: List[Entry], now: datetime) -> SummaryTile:
-        checked = [entry for entry in entries if entry.checked]
-        if not checked:
-            return "Last check", "–", Theme.COLOR_DIM, [("nothing checked yet", Theme.COLOR_DIM)]
-        latest = max(checked, key=lambda entry: entry.checked)
-        return ("Last check", f"{span(now - latest.checked)} ago", Theme.COLOR_CYAN,
-                [(latest.item.name, Theme.COLOR_LABEL), (when(latest.checked, now), Theme.COLOR_DIM)])
-
-    @staticmethod
-    def _watching_tile(entries: List[Entry]) -> SummaryTile:
-        polled = sum(1 for entry in entries if entry.item.every)
-        dated = sum(1 for entry in entries if not entry.item.every and entry.due_days is not None)
-        groups = ((polled, "polled", Theme.COLOR_GREEN), (dated, "waiting for a date", Theme.COLOR_BLUE),
-                  (len(entries) - polled - dated, "open", Theme.COLOR_LABEL))
-        segments = [(f"{count} {label}", color) for count, label, color in groups if count]
-        return ("Watching", "1 item" if len(entries) == 1 else f"{len(entries)} items", Theme.COLOR_BRIGHT,
-                segments or [(WatchList.EMPTY, Theme.COLOR_DIM)])
 
     # --- The table ---
 
@@ -319,20 +162,15 @@ class WatchListTab(TabView):
             cells: List[Board.Cell] = [(entry.item.name, Theme.COLOR_BRIGHT if chosen else Theme.COLOR_TEXT, chosen)]
             for key, _, _ in columns:
                 cells.append(self._next_check_cell(entry, now, meter_w) if key == "next" else self._cell(key, entry, now))
-            rows.append((entry.kind.color, cells))
+            rows.append((kind_color(entry), cells))
         table = Table("Watch list", [("Item", name_w)] + [(title, column_w) for _, title, column_w in columns],
                       rows, WatchList.EMPTY, "1 item" if count == 1 else f"{count} items")
         self._top = Board.draw_table(screen, self._cards, x, y, width, height, table, self._top, selected)
 
     @staticmethod
     def _next_check_text(entry: Entry, now: datetime) -> Tuple[str, Color]:
-        if entry.fraction is None:
-            return ("?", Theme.COLOR_DIM) if entry.item.every else ("–", Theme.COLOR_FAINT)
-        if entry.next_check is None:
-            return "now", entry.check_color
-        if entry.next_check <= now:
-            return f"{span(now - entry.next_check)} late", entry.check_color
-        return f"in {span(entry.next_check - now)}", Theme.COLOR_TEXT
+        text, state = next_check_words(entry, now)
+        return (text, STATE_COLORS[state]) if text else ("–", Theme.COLOR_FAINT)
 
     @classmethod
     def _next_check_cell(cls, entry: Entry, now: datetime, meter_w: int) -> Board.Cell:
@@ -340,61 +178,31 @@ class WatchListTab(TabView):
         text, color = cls._next_check_text(entry, now)
         if entry.fraction is None:
             return text, color
-        return Meter(entry.fraction, entry.check_color, meter_w, text, color, entry.fraction >= 1)
+        return Meter(entry.fraction, check_color(entry), meter_w, text, color, entry.fraction >= 1)
 
     @staticmethod
-    def _due_color(entry: Entry) -> Color:
-        if entry.due_days is None:
-            return Theme.COLOR_LABEL
-        if entry.due_days < 0:
-            return Theme.COLOR_RED
-        return Theme.COLOR_YELLOW if entry.due_days <= DUE_SOON_DAYS else Theme.COLOR_LABEL
-
-    @classmethod
-    def _cell(cls, key: str, entry: Entry, now: datetime) -> Tuple[str, Color]:
-        item = entry.item
+    def _cell(key: str, entry: Entry, now: datetime) -> Tuple[str, Color]:
         if key == "status":
-            return entry.kind.label, entry.kind.color
+            return entry.kind.label, kind_color(entry)
         if key == "last":
-            return (f"{span(now - entry.checked)} ago", Theme.COLOR_LABEL) if entry.checked else ("never", Theme.COLOR_DIM)
-        if key == "every":
-            return (item.every, Theme.COLOR_LABEL) if item.every else ("–", Theme.COLOR_FAINT)
-        if not item.due:
-            return "–", Theme.COLOR_FAINT
-        if entry.due_days is None:
-            return item.due, Theme.COLOR_LABEL
-        offset = entry.due_days
-        distance = {0: "today", 1: "tomorrow"}.get(offset) or (f"in {offset}d" if offset > 0 else f"{-offset}d ago")
-        if ":" in item.due and (moment := WatchList.due_moment(item)) is not None:
-            if offset == 0:
-                distance = f"in {span(moment - now)}" if moment > now else f"{span(now - moment)} ago"
-            return f"{moment:%b %-d %H:%M} · {distance}", cls._due_color(entry)
-        return f"{WatchList.stamp(item.due):%b %-d} · {distance}", cls._due_color(entry)
+            text, state = last_check_words(entry, now)
+        elif key == "every":
+            text, state = entry.item.every, QUIET
+        else:
+            text, state = due_words(entry, now)
+        return (text, STATE_COLORS[state]) if text else ("–", Theme.COLOR_FAINT)
 
     # --- The selected item ---
 
-    def _facts(self, entry: Entry, now: datetime) -> List[Fact]:
+    @staticmethod
+    def _facts(entry: Entry, now: datetime) -> List[Fact]:
         """The rows of the selected item; the check meter sits under its "Next check" row."""
-        item = entry.item
-        text, color = self._next_check_text(entry, now)
-        if entry.next_check:
-            text += f" · {when(entry.next_check, now)}"
-        elif entry.fraction is None and not item.every:
-            text, color = "not polled", Theme.COLOR_DIM
-        facts = [Fact("Status", entry.reason, entry.kind.color), Fact("Next check", text, color)]
-        if entry.fraction is not None:
-            facts.append(Fact("", "", entry.check_color, meter=entry.fraction))
-        facts.append(Fact("Last check", f"{span(now - entry.checked)} ago · {item.checked}", Theme.COLOR_TEXT)
-                     if entry.checked else Fact("Last check", "never", Theme.COLOR_DIM))
-        facts.append(Fact("Cadence", item.every, Theme.COLOR_TEXT) if item.every else Fact("Cadence", "–", Theme.COLOR_FAINT))
-        if entry.due_days is not None:
-            facts.append(Fact("Due", f"{item.due} · {day_distance(entry.due_days)}", self._due_color(entry)))
-        else:
-            facts.append(Fact("Due", item.due, Theme.COLOR_TEXT) if item.due else Fact("Due", "–", Theme.COLOR_FAINT))
-        for label, value in (("Updated", item.updated), ("Created", item.created)):
-            moment = WatchList.stamp(value)
-            distance = f" · {day_distance((moment.date() - now.date()).days)}" if moment else ""
-            facts.append(Fact(label, f"{value}{distance}", Theme.COLOR_LABEL))
+        facts = []
+        for known in item_facts(entry, now):
+            facts.append(Fact(known.label, known.value, STATE_COLORS[known.state]) if known.value
+                         else Fact(known.label, "–", Theme.COLOR_FAINT))
+            if known.progress is not None:
+                facts.append(Fact("", "", check_color(entry), meter=known.progress))
         return facts
 
     def _note(self, item: WatchList.Item, width: int) -> Markdown.Document:
@@ -409,7 +217,7 @@ class WatchListTab(TabView):
         """The selected item: its facts, then its note; `compact` keeps only the first fact, why it has its state."""
         if height < Tile.CARD_CHROME + 1:
             return
-        Tile.draw_card(screen, self._cards, x, y, width, height, entry.item.name, entry.kind.label, entry.kind.color)
+        Tile.draw_card(screen, self._cards, x, y, width, height, entry.item.name, entry.kind.label, kind_color(entry))
         inner_w = width - 4
         facts = self._facts(entry, now)[:1 if compact else None]
         row = Board.draw_facts(screen, x, y, width, height, facts) + 1
