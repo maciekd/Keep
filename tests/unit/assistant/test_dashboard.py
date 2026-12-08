@@ -1,0 +1,193 @@
+"""assistant.Dashboard: what the dashboards' boxes say — the console's tab and the app's draw
+them, each in its own colours."""
+import json
+
+import pytest
+
+from assistant import Dashboard
+from assistant.integration.Integration import IntegrationState
+
+from .dashboard_fakes import install, needs_mac, prompt_manager, status
+
+NOW = 1_800_000_000.0
+
+
+@pytest.mark.unit
+class TestFeedRow:
+    def test_live_is_a_full_bar_with_the_count_and_the_feeds_noun(self):
+        row = Dashboard.feed_row("iMessage", status(items="messages"))
+        assert (row.state, row.paused, row.progress, row.text) == ("live", False, 1.0, "23 436 messages")
+        assert Dashboard.feed_row("Indigo", status(stored=512, items="events")).text == "512 events", \
+            "an uncountable feed shows its rows"
+
+    def test_a_catch_up_whose_counts_meet_shows_the_count_once(self):
+        assert Dashboard.feed_row("Photos", status("catching_up", stored=10, total=10, remaining=0)).text == "10 items"
+
+    def test_catching_up_with_a_count_shows_done_over_total_split_by_thousands(self):
+        row = Dashboard.feed_row("iCloud Photos", status("catching_up", progress=0.34, stored=1234, total=23356, remaining=22122))
+        assert (row.state, row.name, row.progress, row.text) == ("catching_up", "Photos", 0.34, "1 234 / 23 356 items")
+        assert (row.count, row.detail) == ("1 234", "/ 23 356 items"), "the count stands alone: the screens line it up"
+
+    def test_catching_up_with_an_eta_appends_it_in_one_rounded_unit(self):
+        def text(eta):
+            return Dashboard.feed_row("Photos", status("catching_up", stored=1234, total=22313, remaining=21079, eta_seconds=eta)).text
+        assert text(13 * 3600) == "1 234 / 22 313 items ETA: 13h"
+        assert text(13 * 60 + 20) == "1 234 / 22 313 items ETA: 13m"
+        assert text(45) == "1 234 / 22 313 items ETA: 45s"
+        assert text(3 * 86400) == "1 234 / 22 313 items ETA: 3d"
+        assert text(47 * 3600) == "1 234 / 22 313 items ETA: 47h", "days only from two days up"
+        assert text(None) == "1 234 / 22 313 items"
+
+    def test_catching_up_without_a_count_is_indeterminate_and_shows_its_rows(self):
+        row = Dashboard.feed_row("Indigo", status("catching_up", stored=1345))
+        assert (row.progress, row.text) == (None, "1 345 items")
+
+    def test_paused_says_only_that_and_keeps_how_far_it_came(self):
+        row = Dashboard.feed_row("Indigo", status("catching_up", progress=0.5, stored=5, total=10, remaining=5, paused=True))
+        assert (row.paused, row.text, row.count, row.progress) == (True, "paused", "", 0.5)
+
+    def test_stopped_and_failed_are_empty_bars_saying_only_that(self):
+        row = Dashboard.feed_row("Telegram", status("stopped", last_error="no session file"))
+        assert (row.state, row.progress, row.text) == ("stopped", 0.0, "stopped")
+        failed = Dashboard.feed_row("Telegram", status("failed", paused=True))
+        assert (failed.paused, failed.text) == (False, "failed"), "a dead feed is never shown as paused"
+
+    def test_starting_is_an_empty_bar(self):
+        row = Dashboard.feed_row("iMessage", status("starting"))
+        assert (row.state, row.progress, row.text) == ("starting", 0.0, "starting")
+
+
+@pytest.mark.unit
+class TestFeeds:
+    def test_a_row_per_running_feed_in_the_order_they_were_started(self, monkeypatch):
+        install(monkeypatch, feeds={"Telegram": status(), "iCloud Photos": status("catching_up"), "iMessage": status("starting")})
+        assert [row.name for row in Dashboard.feeds().rows] == ["Telegram", "Photos", "iMessage"]
+
+    def test_the_total_sums_every_feeds_rows_whatever_their_nouns(self, monkeypatch):
+        install(monkeypatch, feeds={"a": status(stored=1000, items="messages"), "b": status("catching_up", stored=500)})
+        assert Dashboard.feeds().total == "1 500"
+
+    def test_a_feed_with_no_count_yet_adds_nothing_and_a_thousand_is_split(self, monkeypatch):
+        # A stopped feed that never stored a row reports stored=None: it counts as nothing,
+        # and exactly 1000 is the first count the thousands split touches.
+        install(monkeypatch, feeds={"a": status(stored=1000), "b": status("stopped", stored=None)})
+        box = Dashboard.feeds()
+        assert box.rows[1].text == "stopped" and box.total == "1 000"
+
+    def test_a_paused_feeds_rows_still_count_in_the_total(self, monkeypatch):
+        install(monkeypatch, feeds={"a": status(stored=1000), "b": status("catching_up", stored=500, total=900,
+                                                                        remaining=400, progress=0.5, paused=True)})
+        box = Dashboard.feeds()
+        assert box.rows[1].text == "paused" and box.total == "1 500"
+
+    def test_a_feed_that_went_between_the_listing_and_its_status_is_left_out(self, monkeypatch):
+        install(monkeypatch, feeds={"a": status(stored=7), "gone": None})
+        box = Dashboard.feeds()
+        assert [row.name for row in box.rows] == ["a"] and box.total == "7"
+
+    def test_no_feeds_is_an_empty_box(self, monkeypatch):
+        install(monkeypatch)
+        assert Dashboard.feeds().rows == []
+
+
+@pytest.mark.unit
+class TestIntegrations:
+    """Every integration is a row: the enabled ones first, the disabled ones after them."""
+
+    def test_enabled_come_first_and_each_group_is_sorted_by_name(self, monkeypatch):
+        install(monkeypatch, integrations=[("Ring", "disabled"), ("iMessage", "ok"), ("Arlo", "disabled"), ("Gmail", "error")])
+        assert [row.name for row in Dashboard.integrations().rows] == ["Gmail", "iMessage", "Arlo", "Ring"]
+
+    def test_the_order_by_name_ignores_case(self, monkeypatch):
+        install(monkeypatch, integrations=[("iCloud", "ok"), ("Tesla", "ok"), ("arlo", "ok")])
+        assert [row.name for row in Dashboard.integrations().rows] == ["arlo", "iCloud", "Tesla"]
+
+    def test_disabled_integrations_are_not_dropped(self, monkeypatch):
+        install(monkeypatch, integrations=[("Arlo", "disabled")])
+        assert [row.name for row in Dashboard.integrations().rows] == ["Arlo"]
+
+    def test_the_counts_are_the_working_ones_of_the_enabled_ones(self, monkeypatch):
+        install(monkeypatch, integrations=[("Arlo", "disabled"), ("Gmail", "error"), ("iMessage", "ok"), ("Ring", "needs_2fa"),
+                                           ("Tesla", "ok"), ("Volvo", "unknown")])
+        box = Dashboard.integrations()
+        assert (box.ok, box.enabled) == (2, 5)
+
+    def test_an_enabled_one_that_is_not_working_asks_for_attention(self, monkeypatch):
+        states = [state for state in IntegrationState]
+        install(monkeypatch, integrations=[(f"I{i}", state.value) for i, state in enumerate(states)])
+        attention = {row.state for row in Dashboard.integrations().rows if row.attention}
+        assert attention == {"warning", "error", "not_configured", "needs_2fa", "rate_limited"}, \
+            "not one that works, is still starting or is off"
+
+    def test_every_state_reads_as_words_of_its_own(self, monkeypatch):
+        install(monkeypatch, integrations=[(f"I{i}", state.value) for i, state in enumerate(IntegrationState)])
+        words = [row.status for row in Dashboard.integrations().rows]
+        assert all(words) and len(set(words)) == len(words)
+
+    def test_one_that_needs_macos_says_so_instead_of_disabled(self, monkeypatch):
+        install(monkeypatch, integrations=[("Ring", "disabled"), needs_mac()])
+        oven, ring = Dashboard.integrations().rows
+        assert (oven.name, oven.state, oven.attention) == ("Oven", "disabled", False)
+        assert oven.status != ring.status and "macOS" in oven.status
+
+
+@pytest.mark.unit
+class TestPrompt:
+    STATS = [("home_devices", 2048, NOW - 12), ("calendar", 0, NOW - 90), ("history", 1024, NOW - 3600), ("static", 4096, 0.0)]
+
+    def rows(self, stats=None, **manager):
+        return Dashboard.prompt(prompt_manager(stats or self.STATS, **manager), now=NOW).rows
+
+    def test_a_row_per_section_in_the_managers_order_named_as_words(self):
+        assert [row.name for row in self.rows()] == ["Home devices", "Calendar", "History", "Static"]
+
+    def test_a_row_says_its_size_in_kilobytes_and_its_share_of_the_largest(self):
+        home, calendar, history, static = self.rows()
+        assert (home.bytes, home.size, home.share) == (2048, "2.0 KB", 0.5)
+        assert (calendar.size, calendar.share) == ("0.0 KB", 0.0)
+        assert (history.share, static.share) == (0.25, 1.0)
+
+    def test_sections_that_are_all_empty_have_no_share_and_do_not_divide_by_zero(self):
+        assert [row.share for row in self.rows([("calendar", 0, 0.0), ("static", 0, 0.0)])] == [0.0, 0.0]
+
+    def test_the_age_is_seconds_under_a_minute_then_whole_minutes(self):
+        ages = [row.age for row in self.rows([("a", 1, NOW - 12), ("b", 1, NOW - 59.9), ("c", 1, NOW - 60), ("d", 1, NOW - 3599)])]
+        assert ages == ["12s", "59s", "1m", "59m"]
+
+    def test_a_section_that_never_changed_or_changed_just_now_has_no_age(self):
+        assert [row.age for row in self.rows([("static", 1, 0.0), ("home", 1, NOW - 0.4)])] == ["", ""]
+
+    def test_recent_is_a_change_within_the_last_half_minute(self):
+        recent = [row.recent for row in self.rows([("a", 1, NOW - 1), ("b", 1, NOW - 29), ("c", 1, NOW - 30),
+                                                   ("d", 1, NOW - 0.4), ("e", 1, 0.0)])]
+        assert recent == [True, True, False, False, False], "not one that changed this very second, nor one that never did"
+
+    def test_the_total_is_the_prompt_and_the_history_in_bytes(self):
+        box = Dashboard.prompt(prompt_manager(self.STATS, prompt="å" * 1024), now=NOW)      # two bytes each
+        assert box.total == "3.0 KB" and not box.over_budget
+
+    def test_over_budget_is_a_total_past_the_budget(self):
+        budget = Dashboard.PROMPT_BUDGET_BYTES
+        at = Dashboard.prompt(prompt_manager([("history", 1024, 0.0)], prompt="x" * (budget - 1024)), now=NOW)
+        over = Dashboard.prompt(prompt_manager([("history", 1024, 0.0)], prompt="x" * (budget - 1023)), now=NOW)
+        assert (at.over_budget, over.over_budget) == (False, True)
+
+    def test_before_the_first_prompt_is_built_the_rows_stand_without_a_total(self):
+        box = Dashboard.prompt(prompt_manager(self.STATS, prompt=""), now=NOW)
+        assert len(box.rows) == 4 and (box.total, box.over_budget) == ("", False)
+
+    @pytest.mark.parametrize("manager", [None, prompt_manager([])])
+    def test_no_manager_or_no_sections_is_an_empty_box(self, manager):
+        box = Dashboard.prompt(manager, now=NOW)
+        assert (box.rows, box.total, box.over_budget) == ([], "", False)
+
+
+@pytest.mark.unit
+class TestSnapshot:
+    def test_the_three_boxes_as_json_say_what_the_boxes_say(self, monkeypatch):
+        install(monkeypatch, feeds={"iMessage": status(items="messages")}, integrations=[("Tesla", "ok"), ("Ring", "disabled")])
+        boxes = json.loads(json.dumps(Dashboard.snapshot(prompt_manager([("history", 1024, 0.0)]))))
+        assert [row["name"] for row in boxes["feeds"]["rows"]] == ["iMessage"]
+        assert [row["name"] for row in boxes["integrations"]["rows"]] == ["Tesla", "Ring"]
+        assert [row["name"] for row in boxes["prompt"]["rows"]] == ["History"]
+        assert (boxes["integrations"]["ok"], boxes["integrations"]["enabled"]) == (1, 1)

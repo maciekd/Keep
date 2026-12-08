@@ -40,6 +40,7 @@ if str(ROOT / "src") not in sys.path:
 
 from quart import Quart, request  # noqa: E402
 
+from assistant import Dashboard  # noqa: E402
 from assistant.commands.CommandEcho import describe_completion  # noqa: E402
 from common.logging import info, note, trace  # noqa: E402
 from interfaces.app import routes  # noqa: E402
@@ -290,7 +291,7 @@ class ScriptedTransport(AppTransport):
 def build_app(transport: ScriptedTransport) -> Quart:
     """The chat routes of the real server, and of the rest what the app asks a server for."""
     app = Quart(__name__)
-    routes.register(app, transport)
+    routes.register(app, transport, lambda: Dashboard.snapshot(None))
 
     @app.route("/health")
     async def health():

@@ -2,7 +2,7 @@ import collections
 import math
 import os
 import time
-from typing import TYPE_CHECKING, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .TabView import TabView, CONTENT_TOP
 from interfaces.console import Theme
@@ -11,7 +11,7 @@ from interfaces.console.framework.TextWidth import clip, display_width, fit
 from interfaces.console.widgets import Board, ChartImage, Tile
 from interfaces.console.widgets.Board import MeterRow
 from interfaces.console.widgets.ChartImage import Bar, ChartPicture, Rule, Segment
-from interfaces.console.widgets.FeedStrip import SHORT_NAMES, SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING, format_eta
+from interfaces.console.widgets.FeedStrip import SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING
 from common import MemorySizes, Platform
 from common.logging import info
 from common.GpuMonitor import GpuMonitor
@@ -22,32 +22,12 @@ from common.TempMonitor import TempMonitor
 from common.TTFTMonitor import TTFTMonitor
 from common.STTConfidenceMonitor import STTConfidenceMonitor
 from assistant.integration.Integration import IntegrationState
-from assistant.integration.FeedRunner import Feeds, FeedState
-from assistant.integration.IntegrationMonitor import IntegrationMonitor
+from assistant import Dashboard
+from assistant.integration.FeedRunner import FeedState
 from assistant.llm.PrefillTracker import PrefillTracker
 
 if TYPE_CHECKING:
     from interfaces.console.TUIFloxyConsole import TUIFloxyConsole
-
-
-class FeedRow(NamedTuple):
-    """One line of the Feeds panel, worked out from a FeedRunner status dict."""
-    symbol: str
-    name: str
-    fg: Color
-    bg: Color
-    progress: Optional[float]   # 0..1 bar fill; None = catching up without a count (sweeping notch)
-    count: str                  # the feed's rows, "23 436"; empty when the row shows only its state
-    detail: str                 # what follows the count, "/ 23 356 photos ETA: 13h" or "photos"; else the state
-
-    @property
-    def text(self) -> str:
-        return f"{self.count} {self.detail}" if self.count else self.detail
-
-
-def format_count(n: int) -> str:
-    """Thousands split by a space: "23 436"."""
-    return f"{n:,}".replace(",", " ")
 
 
 class DashboardTab(TabView):
@@ -77,7 +57,10 @@ class DashboardTab(TabView):
     def __init__(self, console: 'TUIFloxyConsole'):
         self.console = console
         self._frame = 0
-        self._statuses: List[dict] = []
+        # The boxes the app's dashboard shows too (`assistant/Dashboard.py`), read once a frame.
+        self._feeds = Dashboard.FeedsBox([], "0")
+        self._integrations = Dashboard.IntegrationsBox([], 0, 0)
+        self._prompt = Dashboard.PromptBox([], "", False)
         self._cards: List[Tuple[int, int, int, int]] = []
         self._chart_pictures: Dict[str, ChartPicture] = {}
 
@@ -147,8 +130,9 @@ class DashboardTab(TabView):
     def draw(self, screen: TUIScreen, frame: int):
         self._frame = frame
         self._cards = []
-        # Once per frame: a status row asks each integration for its live login hint.
-        self._statuses = self._integration_rows(IntegrationMonitor.get_instance().get_all_statuses())
+        self._feeds = Dashboard.feeds()
+        self._integrations = Dashboard.integrations()
+        self._prompt = Dashboard.prompt(self.console.prompt_manager)
         self._sample_cpu()
         y = self._draw_header(screen, Board.LEFT, CONTENT_TOP) + 1
 
@@ -249,7 +233,7 @@ class DashboardTab(TabView):
     def _summary_height(self) -> int:
         """Height of the summary tiles: one row per running feed (plus the total) and per local mic,
         never fewer than the utilization meters, plus the tile's own rows — the chart rows below shrink to fit it."""
-        feeds = len(self._feed_statuses())
+        feeds = len(self._feeds.rows)
         mics = len(self._mic_noise_floors()) if self._mac else 0
         rows = max(self.SUMMARY_ROWS, feeds + 1 if feeds else 0, mics)
         return rows + Tile.CARD_CHROME
@@ -361,8 +345,7 @@ class DashboardTab(TabView):
         right-aligned in one column so their digits line up; a state word starts where they do."""
         Tile.draw_card(screen, self._cards, x, y, panel_w, panel_h, "Feeds")
 
-        statuses = self._feed_statuses()
-        rows = [self._feed_row(name, status) for name, status in statuses]
+        rows = self._feeds.rows
         if not rows:
             screen.set_color(Theme.COLOR_DIM)
             screen.write_at(x + 2, y + Tile.CARD_TOP, "no feeds running")
@@ -370,7 +353,7 @@ class DashboardTab(TabView):
             return
 
         rows = rows[:max(0, panel_h - Tile.CARD_CHROME - 1)]
-        total_count = format_count(self._feeds_total(statuses))
+        total_count = self._feeds.total
         count_w = max([len(row.count) for row in rows] + [len(total_count)])
         texts = [self._aligned_text(row.count, row.detail, count_w) for row in rows]
         total_text = self._aligned_text(total_count, "items", count_w)
@@ -386,17 +369,18 @@ class DashboardTab(TabView):
 
         for i, (row, text) in enumerate(zip(rows, texts)):
             row_y = y + Tile.CARD_TOP + i
+            symbol, fg, bg = self._feed_look(row)
             screen.set_color(Theme.COLOR_LABEL)
             screen.write_at(x + 2, row_y, f"{row.name:<{label_w}}")
-            screen.set_color(row.fg)
-            screen.write_at(symbol_x, row_y, row.symbol)
+            screen.set_color(fg)
+            screen.write_at(symbol_x, row_y, symbol)
             if row.progress is None:
-                Tile.draw_meter(screen, bar_x, row_y, bar_len, 0.0, row.fg, track=row.bg,
-                                 marker=self._sweep_position(), marker_color=row.fg)
+                Tile.draw_meter(screen, bar_x, row_y, bar_len, 0.0, fg, track=bg,
+                                 marker=self._sweep_position(), marker_color=fg)
             else:
-                Tile.draw_meter(screen, bar_x, row_y, bar_len, row.progress, row.fg, track=row.bg)
+                Tile.draw_meter(screen, bar_x, row_y, bar_len, row.progress, fg, track=bg)
             if text_w > 0:
-                screen.set_color(row.fg)
+                screen.set_color(fg)
                 screen.bold()
                 screen.write_at(text_x, row_y, fit(text, text_w))
                 screen.reset_color()
@@ -413,54 +397,25 @@ class DashboardTab(TabView):
     def _aligned_text(count: str, detail: str, count_w: int) -> str:
         return f"{count:>{count_w}} {detail}" if count else detail
 
-    @staticmethod
-    def _feeds_total(statuses: List[Tuple[str, dict]]) -> int:
-        return sum(status.get("stored") or 0 for _, status in statuses)
-
     def _sweep_position(self) -> float:
         """0..1..0 triangle wave over FEED_SWEEP_FRAMES frames."""
         t = (self._frame % self.FEED_SWEEP_FRAMES) / self.FEED_SWEEP_FRAMES
         return 2 * t if t < 0.5 else 2 - 2 * t
 
-    @staticmethod
-    def _feed_statuses() -> List[Tuple[str, dict]]:
-        feeds = Feeds.get_instance()
-        statuses = []
-        for name in feeds.names():
-            status = feeds.status(name)
-            if status is not None:
-                statuses.append((name, status))
-        return statuses
-
     @classmethod
-    def _feed_row(cls, name: str, status: dict) -> FeedRow:
-        state = status["state"]
-        items = status.get("items", "items")
-        progress: Optional[float] = 0.0
-        count = ""
-        if state == FeedState.LIVE.value:
+    def _feed_look(cls, row: Dashboard.FeedRow) -> Tuple[str, Color, Color]:
+        """A feed row's symbol, its colour and the colour of its bar's track."""
+        if row.state == FeedState.LIVE.value:
             symbol, fg, bg = SYMBOL_RUNNING, Theme.COLOR_GREEN, Theme.COLOR_GREEN_DIM
-            progress = 1.0
-            count, detail = format_count(status["stored"]), items
-        elif state == FeedState.CATCHING_UP.value:
+        elif row.state == FeedState.CATCHING_UP.value:
             symbol, fg, bg = cls.SYMBOL_CATCHING_UP, Theme.COLOR_YELLOW, Theme.COLOR_YELLOW_DIM
-            progress = status.get("progress")
-            stored, total = status["stored"], status.get("total")
-            count = format_count(stored)
-            detail = items if total in (None, stored) else f"/ {format_count(total)} {items}"
-            if status.get("eta_seconds") is not None:
-                detail += f" ETA: {format_eta(status['eta_seconds'])}"
-        elif state in (FeedState.STOPPED.value, FeedState.FAILED.value):
+        elif row.state in Dashboard.FEED_ENDED:
             symbol, fg, bg = SYMBOL_FAILED, Theme.COLOR_RED, Theme.COLOR_RED_DIM
-            detail = state
         else:
             symbol, fg, bg = SYMBOL_RUNNING, Theme.COLOR_DIM, Theme.COLOR_GRID
-            detail = state
-        if status.get("paused") and symbol != SYMBOL_FAILED:
-            symbol = SYMBOL_PAUSED
-            fg = Theme.mix(Theme.COLOR_PANEL_BG, fg, 0.5)
-            count, detail = "", "paused"
-        return FeedRow(symbol, SHORT_NAMES.get(name, name), fg, bg, progress, count, detail)
+        if row.paused:
+            symbol, fg = SYMBOL_PAUSED, Theme.mix(Theme.COLOR_PANEL_BG, fg, 0.5)
+        return symbol, fg, bg
 
     USAGE_AVERAGE_SAMPLES = 10  # ten seconds of the one-second readings
 
@@ -893,14 +848,6 @@ class DashboardTab(TabView):
     TIMING_ROWS = 6           # the six stages; their total is in the title strip
 
     INTEGRATION_COLUMN_MIN = 18
-    PROMPT_BUDGET_KB = 100.0
-
-    @classmethod
-    def _integration_rows(cls, statuses: List[dict]) -> List[dict]:
-        """Every integration as a row of the grid: the enabled ones sorted by name, then the
-        disabled ones sorted by name, so the dim rows cluster at the end."""
-        disabled = IntegrationState.DISABLED.value
-        return sorted(statuses, key=lambda s: (s["state"] == disabled, s["name"]))
 
     @classmethod
     def _integration_grid(cls, count: int, inner_w: int, max_rows: Optional[int] = None) -> Tuple[int, int]:
@@ -916,10 +863,8 @@ class DashboardTab(TabView):
     def _status_panel_height(self, screen: TUIScreen) -> int:
         """Height of the status tiles: the tallest body plus the tile's own rows, so the chart rows above can shrink to fit it."""
         inner_w = self._columns(screen, 4)[0][1] - 4
-        integrations = self._integration_grid(len(self._statuses), inner_w)[1]
-        pm = self.console.prompt_manager
-        prompt_sections = len(pm.get_section_stats()) if pm else 0
-        return max(integrations, self.TIMING_ROWS, len(self._resource_rows()), prompt_sections) + Tile.CARD_CHROME
+        integrations = self._integration_grid(len(self._integrations.rows), inner_w)[1]
+        return max(integrations, self.TIMING_ROWS, len(self._resource_rows()), len(self._prompt.rows)) + Tile.CARD_CHROME
 
     def _draw_status_panel(self, screen: TUIScreen, y: int, height: int):
         (ix, iw), (tx, tw), (rx, rw), (px, pw) = self._columns(screen, 4)
@@ -931,25 +876,23 @@ class DashboardTab(TabView):
 
     def _draw_integrations(self, screen: TUIScreen, x: int, y: int, width: int, height: int):
         inner_w = width - 4
-        statuses = self._statuses
-        enabled = [s for s in statuses if s["state"] != IntegrationState.DISABLED.value]
-        ok = sum(1 for status in enabled if status["state"] == IntegrationState.OK.value)
-        Tile.draw_card(screen, self._cards, x, y, width, height, "Integrations", f"{ok}/{len(enabled)} ok" if enabled else "",
-                        Theme.COLOR_GREEN if ok == len(enabled) else Theme.COLOR_YELLOW)
+        box = self._integrations
+        Tile.draw_card(screen, self._cards, x, y, width, height, "Integrations", f"{box.ok}/{box.enabled} ok" if box.enabled else "",
+                        Theme.COLOR_GREEN if box.ok == box.enabled else Theme.COLOR_YELLOW)
 
         # A tile too short for the whole list shows the first columns * rows of it: the enabled
         # ones come first in the list, so the disabled ones are clipped before any enabled one.
-        columns, rows = self._integration_grid(len(statuses), inner_w, max_rows=height - Tile.CARD_CHROME)
+        columns, rows = self._integration_grid(len(box.rows), inner_w, max_rows=height - Tile.CARD_CHROME)
         column_w = inner_w // columns
-        for i, status in enumerate(statuses[:columns * rows]):
+        for i, row in enumerate(box.rows[:columns * rows]):
             cx = x + 2 + (i // rows) * column_w
             cy = y + Tile.CARD_TOP + i % rows
-            healthy = status["state"] == IntegrationState.OK.value
-            state_color = self.STATUS_STATE_COLORS.get(status["state"], Theme.COLOR_DIM)
+            healthy = row.state == IntegrationState.OK.value
+            state_color = self.STATUS_STATE_COLORS.get(row.state, Theme.COLOR_DIM)
             screen.set_color(state_color)
             screen.write_at(cx, cy, "●")
             screen.set_color(Theme.COLOR_LABEL if healthy else state_color)
-            screen.write_at(cx + 2, cy, fit(status["name"], column_w - 3))
+            screen.write_at(cx + 2, cy, fit(row.name, column_w - 3))
         screen.reset_color()
 
     def _draw_timing(self, screen: TUIScreen, x: int, y: int, width: int, height: int):
@@ -1033,45 +976,26 @@ class DashboardTab(TabView):
         return rows
 
     @staticmethod
-    def _fit_prompt_stats(stats: list, room: int) -> list:
+    def _fit_prompt_rows(rows: List[Dashboard.PromptRow], room: int) -> List[Dashboard.PromptRow]:
         """The sections a tile with `room` rows shows, in their order: all of them when they
         fit, else the smallest go first — the ones reading 0.0 KB before any other."""
-        if len(stats) <= room:
-            return stats
-        kept = sorted(range(len(stats)), key=lambda i: -stats[i][1])[:max(0, room)]
-        return [stats[i] for i in sorted(kept)]
+        if len(rows) <= room:
+            return rows
+        kept = sorted(range(len(rows)), key=lambda i: -rows[i].bytes)[:max(0, room)]
+        return [rows[i] for i in sorted(kept)]
 
     def _draw_prompt_sections(self, screen: TUIScreen, x: int, y: int, width: int, height: int):
-        pm = self.console.prompt_manager
-        stats = pm.get_section_stats() if pm else []
-        if not stats:
+        box = self._prompt
+        if not box.rows:
             Tile.draw_card(screen, self._cards, x, y, width, height, "Prompt")
             return
 
-        stats = self._fit_prompt_stats(stats, height - Tile.CARD_CHROME)
-        max_size = max((size for _, size, _ in stats), default=0) or 1
         quiet = Theme.mix(Theme.COLOR_PANEL_BG, Theme.COLOR_PURPLE, 0.6)
-        now = time.time()
-
-        rows = []
-        for section_name, size_bytes, last_update_time in stats:
-            time_ago = now - last_update_time if last_update_time > 0 else 0
-            time_str = f"{int(time_ago)}s" if time_ago < 60 else f"{int(time_ago / 60)}m"
-            # Sections that just changed light up for 30s so a refresh is visible.
-            recent = 0 < int(time_ago) < 30
-            rows.append(MeterRow(section_name.replace('_', ' ').capitalize(), f"{size_bytes / 1024.0:>5.1f} KB",
-                                 size_bytes / max_size, Theme.COLOR_PURPLE if recent else quiet,
-                                 note="" if int(time_ago) == 0 else time_str))
-
-        total = ""
-        over = False
-        if pm.prompt:
-            history_bytes = next((size for name, size, _ in stats if name == 'history'), 0)
-            total_kb = (len(pm.prompt.encode('utf-8')) + history_bytes) / 1024.0
-            over = total_kb > self.PROMPT_BUDGET_KB
-            total = f"{total_kb:.1f} KB"
-
-        Tile.draw_card(screen, self._cards, x, y, width, height, "Prompt", total, Theme.COLOR_RED if over else Theme.COLOR_PURPLE)
+        # Sections that just changed light up so a refresh is visible.
+        rows = [MeterRow(row.name, f"{row.size:>8}", row.share, Theme.COLOR_PURPLE if row.recent else quiet, note=row.age)
+                for row in self._fit_prompt_rows(box.rows, height - Tile.CARD_CHROME)]
+        Tile.draw_card(screen, self._cards, x, y, width, height, "Prompt", box.total,
+                        Theme.COLOR_RED if box.over_budget else Theme.COLOR_PURPLE)
         Board.draw_meter_rows(screen, x, y, width, height, rows)
 
     # --- Anthropic Cost Chart ---

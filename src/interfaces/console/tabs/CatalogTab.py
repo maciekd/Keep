@@ -3,6 +3,7 @@ import time
 from datetime import timedelta
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
+from assistant import Dashboard
 from assistant.integration.Accounts import render_accounts_status, STATE_OK
 from assistant.integration.Feed import Feed
 from assistant.integration.Integration import Integration, IntegrationState
@@ -33,18 +34,21 @@ class Status(NamedTuple):
     attention: bool = False
 
 
-STATUS = {
-    IntegrationState.OK: Status("enabled", Theme.COLOR_GREEN),
-    IntegrationState.UNKNOWN: Status("starting", Theme.COLOR_CYAN),
-    IntegrationState.WARNING: Status("check failed", Theme.COLOR_YELLOW, True),
-    IntegrationState.ERROR: Status("error", Theme.COLOR_RED, True),
-    IntegrationState.NOT_CONFIGURED: Status("not configured", Theme.COLOR_YELLOW, True),
-    IntegrationState.NEEDS_2FA: Status("needs 2FA", Theme.COLOR_PURPLE, True),
-    IntegrationState.RATE_LIMITED: Status("rate limited", Theme.COLOR_ORANGE, True),
-    IntegrationState.DISABLED: Status("disabled", Theme.COLOR_DIM),
+COLORS = {
+    IntegrationState.OK: Theme.COLOR_GREEN,
+    IntegrationState.UNKNOWN: Theme.COLOR_CYAN,
+    IntegrationState.WARNING: Theme.COLOR_YELLOW,
+    IntegrationState.ERROR: Theme.COLOR_RED,
+    IntegrationState.NOT_CONFIGURED: Theme.COLOR_YELLOW,
+    IntegrationState.NEEDS_2FA: Theme.COLOR_PURPLE,
+    IntegrationState.RATE_LIMITED: Theme.COLOR_ORANGE,
+    IntegrationState.DISABLED: Theme.COLOR_DIM,
 }
+# The words are the dashboards' too (`assistant/Dashboard.py`); the colours are the console's.
+STATUS = {state: Status(Dashboard.STATE_WORDS[state], color, state in Dashboard.ATTENTION_STATES)
+          for state, color in COLORS.items()}
 # An integration that needs macOS, on a server that is not a Mac: disabled, and not to be turned on.
-NEEDS_MAC = Status("needs macOS", Theme.COLOR_DIM)
+NEEDS_MAC = Status(Dashboard.NEEDS_MAC, Theme.COLOR_DIM)
 
 
 class Entry(NamedTuple):

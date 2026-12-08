@@ -1,5 +1,5 @@
 """The phone app's chat: an `AppTransport` on the process-wide ChatHub and the `/app` routes
-the apps speak, on the HTTP interface's Quart app. Enabled by `interfaces.app.enabled` (on by
+the apps speak — the chat's and the Dashboard tab's boxes — on the HTTP interface's Quart app. Enabled by `interfaces.app.enabled` (on by
 default): it only adds routes, and nothing reaches them from another machine without
 `interfaces.lan_access`."""
 from common.logging import info
@@ -17,7 +17,7 @@ class AppInterface(Interface):
         self.hub = None
 
     def start(self, assistant, app) -> None:
-        from assistant import Backups
+        from assistant import Backups, Dashboard
         from assistant.Notifier import set_notifier
         from interfaces.app import routes
         from interfaces.app.AppTransport import AppTransport
@@ -33,7 +33,7 @@ class AppInterface(Interface):
         set_notifier(self.hub)
         self.transport.start(self.hub)
         Backups.on_wipe(self.transport.wiped)
-        routes.register(app, self.transport)
+        routes.register(app, self.transport, lambda: Dashboard.snapshot(assistant.prompt_manager))
         info("App interface started (chat transport on the hub, routes under /app).")
 
     def stop(self) -> None:

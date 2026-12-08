@@ -10,13 +10,13 @@ redraws every frame and each feed's status takes its runner's lock."""
 import time
 from typing import List, NamedTuple, Optional
 
+from assistant.Dashboard import FEED_SHORT_NAMES as SHORT_NAMES, format_eta
 from interfaces.console import Theme
 from interfaces.console.framework.TUIScreen import Color
 from interfaces.console.framework.TextWidth import display_width
 
 HEADER = "Feeds  "
 SEPARATOR = " · "
-SHORT_NAMES = {"iCloud Photos": "Photos"}
 
 BAR_BLOCKS = " ▁▂▃▄▅▆▇█"    # the catch-up bar's fill in eighths, bottom up; index 0 is the empty box
 SYMBOL_RUNNING = "●"
@@ -36,17 +36,6 @@ def dimmed(color: Color, factor: float = SYMBOL_DIMMING) -> Color:
 def bar_block(fraction: float) -> str:
     """The lower block that fills `fraction` of a cell, rounded down to eighths so only 1.0 is full."""
     return BAR_BLOCKS[int(max(0.0, min(1.0, fraction)) * (len(BAR_BLOCKS) - 1))]
-
-
-def format_eta(seconds: float) -> str:
-    """One rounded unit: "45s", "13m", "13h", "3d"."""
-    if seconds < 60:
-        return f"{seconds:.0f}s"
-    if seconds < 3600:
-        return f"{seconds / 60:.0f}m"
-    if seconds < 2 * 86400:
-        return f"{seconds / 3600:.0f}h"
-    return f"{seconds / 86400:.0f}d"
 
 
 class FeedChip(NamedTuple):

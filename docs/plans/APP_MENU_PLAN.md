@@ -125,25 +125,68 @@ None of this can be settled without seeing it:
   picture tray, a table in a reply.
 - **Keyboard focus on the Mac and the iPad**: Tab must not land in the pane that is off screen.
 
-## Step 2 — side by side on the Mac
+## Step 2 — side by side on the Mac and the iPad
+
+Built 2026-12-08. Seen on an 11-inch iPad simulator in portrait: the menu a column on Settings,
+the chat beside it. Not yet seen on a Mac, nor a window resized across the line.
 
 In a wide window the menu is a column to the left of the chat, both visible, as in Telegram on
-the Mac. `Panes` is where that is decided, by its own width and not by the device:
+the Mac. `Panes` decides it by its own width and not by the device (`Panes.sideBySideFrom`,
+740 pt — the column and a chat of some 340 pt), so an iPad, the mini included, has the row in both orientations and the strip in a narrow split, and a Mac
+window pulled small has the strip:
 
-- Wide enough (a threshold near 700 pt): a row — the menu at a fixed width, the chat in the
-  rest. No strip, no drag, no menu button, no way-back button.
-- Narrower (a Mac window pulled small, a phone): the strip of step 1.
-- The settings' first-run rule and the reconnect rule become "the settings tab was left", since
-  a menu that is always there never closes.
+- Wide: the menu a column of an iPhone's width (`Panes.menuWidth`, 402 pt) with a hairline on
+  its right, the chat in the rest. One width: a column the user resized was tried and dropped.
+  No strip drag, no menu button, no way-back button.
+- The menu's own tab bar is icons alone, halfway between its tabs' own width and the composer's across the column, as tall as the chat's composer (50 pt), of its glass and at its height
+  from the bottom (`ChatScreen.composerLift`), so the two stand level side by side.
+- The two ways are one layout whose values change (`Pane`), so crossing the line never builds the
+  chat anew. Either way the chat is on screen after a crossing.
+- `AppModel.sideBySide` holds it; `openMenu(tab)` then only picks the tab — the first run lands on
+  Settings beside the chat — and `closeMenu` does nothing.
+- The settings' checks and the chat's reconnect follow `AppModel.settingsShown` (the menu visible
+  and on Settings) instead of the menu's closing, which side by side never comes. Since the
+  settings may stay on screen while a message is written, a send reconnects first when the server
+  or the name is no longer what the stream was opened with.
 
-Open for step 2:
+## Step 3 — the Dashboard's boxes
 
-- Whether the iPad gets the row as well in landscape — the width rule would give it.
+Built 2026-12-08. The app builds for the simulator and the three boxes were seen as a rendered
+picture over sample rows. Not yet seen: the tab in the app against a running server.
+
+The Dashboard tab shows three boxes of the console's Dashboard: **Feeds**, **Integrations** and
+**Prompt**. The console had no interface to take them from — each tab read the system's
+singletons and drew cells in one step — so the part that is not drawing moved out first:
+
+- `src/assistant/Dashboard.py` builds each box as plain values: the rows, their order, their
+  words ("1 234 / 23 356 photos ETA: 13h", "needs 2FA", "12.3 KB") and their counts. No colour,
+  symbol or width: a screen chooses those from a row's `state`.
+- The console's Dashboard tab draws its three tiles from those boxes, and the Catalog tab takes
+  its status words from the same table, so the app and the console cannot say different things.
+- `GET /app/dashboard` returns `Dashboard.snapshot()`:
+
+  | Box | Fields | Row |
+  |---|---|---|
+  | `feeds` | `rows`, `total` | `name`, `state` (a `FeedState`), `paused`, `progress` (0–1, null while catching up without a count), `count`, `detail` |
+  | `integrations` | `rows` (enabled first, by name), `ok`, `enabled` | `name`, `state` (an `IntegrationState`), `status`, `attention` |
+  | `prompt` | `rows`, `total`, `over_budget` | `name`, `bytes`, `size`, `share` (of the largest row), `age`, `recent` |
+
+  The fields are a contract with the apps. There is no push: the app asks every two seconds
+  while the tab is on screen (the menu visible, the tab selected, the app active) and not
+  otherwise. The route is as open as the chat's — whoever reaches the address may read it.
+- In the app (`Dashboard.swift`): `DashboardModel` asks and decodes, `DashboardTab` lays the
+  boxes out as cards in one column. A server that does not answer leaves the last boxes up
+  under a line saying so; one from before the route (404) is told to be updated.
+
+A box added later goes the same way: into `Dashboard.py` first, the console's tile onto it,
+then a field of the snapshot. The Dashboard's charts are the hard ones — their samplers belong
+to the console's tab and run only while it shows.
 
 ## Later, not planned here
 
-- What the Chat tab lists, and what the Dashboard shows — the first thing of this plan that needs
-  a route on the server.
+- What the Chat tab lists.
+- The Dashboard's other boxes: the last request's timing, the resources, the charts.
+- Whether the Dashboard is the owner's alone, as a debug command is.
 - A sign on the way-back button that something arrived in the chat while the menu was up.
 - A notification tapped while the menu is up bringing the chat forward (the app handles no tap
   today: it comes up as it was left).

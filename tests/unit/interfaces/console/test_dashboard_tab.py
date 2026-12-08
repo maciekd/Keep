@@ -1,5 +1,6 @@
 """DashboardTab._draw_columns: the one chart core every dashboard chart goes through."""
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,36 +95,27 @@ class TestDrawColumns:
 
 from unittest.mock import patch
 
+from assistant import Dashboard
 from interfaces.console.widgets.FeedStrip import SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING
+from tests.unit.assistant.dashboard_fakes import StubFeeds, install, status
 
 PANEL_X, PANEL_Y, PANEL_W, PANEL_H = 1, 1, 64, 4 + Tile.CARD_CHROME   # room for four feeds
 
 
-def status(state="live", **extra) -> dict:
-    base = {"state": state, "paused": False, "items": "items", "stored": 23436, "remaining": None,
-            "total": None, "progress": None, "eta_seconds": None, "last_error": None}
-    base.update(extra)
-    return base
-
-
-class StubFeeds:
-    def __init__(self, feeds: dict):
-        self.feeds = feeds
-
-    def names(self):
-        return list(self.feeds)
-
-    def status(self, name):
-        return self.feeds.get(name)
+def feeds_box(feeds: dict) -> Dashboard.FeedsBox:
+    """The Feeds box of a system running these feeds (name -> status), as draw() reads it once a frame."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(Dashboard.Feeds, "get_instance", classmethod(lambda cls: StubFeeds(feeds)))
+        return Dashboard.feeds()
 
 
 def draw_feeds(feeds: dict, frame: int = 0, width: int = PANEL_W):
     tab = make_tab()
     tab._frame = frame
+    tab._feeds = feeds_box(feeds)
     screen = TUIScreen(width + 4, 8)
     screen.clear_buffer()
-    with patch("interfaces.console.tabs.DashboardTab.Feeds.get_instance", return_value=StubFeeds(feeds)):
-        tab._draw_feeds_panel(screen, PANEL_X, PANEL_Y, width, PANEL_H)
+    tab._draw_feeds_panel(screen, PANEL_X, PANEL_Y, width, PANEL_H)
     return screen
 
 
@@ -136,53 +128,38 @@ def row_text(screen, row: int) -> str:
     return "".join(c.char for c in panel_row(screen, row)).rstrip()
 
 
+def look(name: str, feed_status: dict):
+    """(symbol, colour, track colour) of a feed's row."""
+    return DashboardTab._feed_look(Dashboard.feed_row(name, feed_status))
+
+
 @pytest.mark.unit
-class TestFeedRow:
-    def test_live_is_a_full_green_bar_with_the_count_and_the_feeds_noun(self):
-        row = DashboardTab._feed_row("iMessage", status(items="messages"))
-        assert (row.symbol, row.progress, row.text) == (SYMBOL_RUNNING, 1.0, "23 436 messages")
-        assert row.fg == Theme.COLOR_GREEN
-        assert DashboardTab._feed_row("Indigo", status(stored=512, items="events")).text == "512 events", \
-            "an uncountable feed shows its rows"
+class TestFeedLook:
+    """A feed row's symbol and colours; what it says is `assistant.Dashboard`'s (test_dashboard.py)."""
 
-    def test_a_catch_up_whose_counts_meet_shows_the_count_once(self):
-        assert DashboardTab._feed_row("Photos", status("catching_up", stored=10, total=10, remaining=0)).text == "10 items"
+    def test_live_is_a_green_dot(self):
+        symbol, fg, bg = look("iMessage", status(items="messages"))
+        assert (symbol, fg, bg) == (SYMBOL_RUNNING, Theme.COLOR_GREEN, Theme.COLOR_GREEN_DIM)
 
-    def test_catching_up_with_a_count_shows_done_over_total_split_by_thousands(self):
-        row = DashboardTab._feed_row("iCloud Photos", status("catching_up", progress=0.34, stored=1234, total=23356, remaining=22122))
-        assert (row.symbol, row.name, row.progress, row.text) == (DashboardTab.SYMBOL_CATCHING_UP, "Photos", 0.34, "1 234 / 23 356 items")
-        assert row.fg == Theme.COLOR_YELLOW
+    def test_catching_up_is_a_yellow_half_dot(self):
+        symbol, fg, bg = look("iCloud Photos", status("catching_up", progress=0.34, stored=1234, total=23356, remaining=22122))
+        assert (symbol, fg, bg) == (DashboardTab.SYMBOL_CATCHING_UP, Theme.COLOR_YELLOW, Theme.COLOR_YELLOW_DIM)
 
-    def test_catching_up_with_an_eta_appends_it_in_one_rounded_unit(self):
-        def text(eta):
-            return DashboardTab._feed_row("Photos", status("catching_up", stored=1234, total=22313, remaining=21079, eta_seconds=eta)).text
-        assert text(13 * 3600) == "1 234 / 22 313 items ETA: 13h"
-        assert text(13 * 60 + 20) == "1 234 / 22 313 items ETA: 13m"
-        assert text(45) == "1 234 / 22 313 items ETA: 45s"
-        assert text(3 * 86400) == "1 234 / 22 313 items ETA: 3d"
-        assert text(47 * 3600) == "1 234 / 22 313 items ETA: 47h", "days only from two days up"
-        assert text(None) == "1 234 / 22 313 items"
+    def test_paused_hollows_the_dot_and_fades_the_colour(self):
+        symbol, fg, _ = look("Indigo", status("catching_up", progress=0.5, stored=5, total=10, remaining=5, paused=True))
+        assert symbol == SYMBOL_PAUSED and fg != Theme.COLOR_YELLOW
+        symbol, fg, _ = look("iMessage", status(paused=True))
+        assert symbol == SYMBOL_PAUSED and fg != Theme.COLOR_GREEN
 
-    def test_catching_up_without_a_count_is_indeterminate_and_shows_its_rows(self):
-        row = DashboardTab._feed_row("Indigo", status("catching_up", stored=1345))
-        assert (row.progress, row.text) == (None, "1 345 items")
+    def test_stopped_and_failed_are_red_crosses(self):
+        symbol, fg, bg = look("Telegram", status("stopped", last_error="no session file"))
+        assert (symbol, fg, bg) == (SYMBOL_FAILED, Theme.COLOR_RED, Theme.COLOR_RED_DIM)
+        symbol, fg, _ = look("Telegram", status("failed", paused=True))
+        assert (symbol, fg) == (SYMBOL_FAILED, Theme.COLOR_RED), "a dead feed is never shown as paused"
 
-    def test_paused_hollows_the_dot_fades_the_colour_and_says_only_that(self):
-        row = DashboardTab._feed_row("Indigo", status("catching_up", progress=0.5, stored=5, total=10, remaining=5, paused=True))
-        assert (row.symbol, row.text, row.progress) == (SYMBOL_PAUSED, "paused", 0.5)
-        assert row.fg != Theme.COLOR_YELLOW
-
-    def test_stopped_and_failed_are_red_empty_bars_saying_only_that(self):
-        row = DashboardTab._feed_row("Telegram", status("stopped", last_error="no session file"))
-        assert (row.symbol, row.progress, row.text) == (SYMBOL_FAILED, 0.0, "stopped")
-        assert row.fg == Theme.COLOR_RED
-        failed = DashboardTab._feed_row("Telegram", status("failed", paused=True))
-        assert (failed.symbol, failed.text) == (SYMBOL_FAILED, "failed"), "a dead feed is never shown as paused"
-
-    def test_starting_is_a_grey_empty_bar(self):
-        row = DashboardTab._feed_row("iMessage", status("starting"))
-        assert (row.symbol, row.progress, row.text) == (SYMBOL_RUNNING, 0.0, "starting")
-        assert row.fg == Theme.COLOR_DIM
+    def test_starting_is_a_grey_dot(self):
+        symbol, fg, _ = look("iMessage", status("starting"))
+        assert (symbol, fg) == (SYMBOL_RUNNING, Theme.COLOR_DIM)
 
 
 BLOCKS, NOTCH = Tile.METER_BLOCKS, Tile.METER_MARKER
@@ -282,7 +259,7 @@ class TestSummaryHeight:
     @staticmethod
     def height(feeds: int, mics: int = 0) -> int:
         tab = make_tab()
-        tab._feed_statuses = lambda: [(f"f{i}", status()) for i in range(feeds)]
+        tab._feeds = feeds_box({f"f{i}": status() for i in range(feeds)})
         tab._mic_noise_floors = lambda: [(f"mic{i}", None, None, None) for i in range(mics)]
         return tab._summary_height() - Tile.CARD_CHROME
 
@@ -396,13 +373,19 @@ class TestDrawMeterRows:
         assert "Database" in text and "Open FDs" not in text
 
 
+def prompt_rows(stats) -> list:
+    """Prompt rows of these (key, bytes) sections, as the box holds them."""
+    return Dashboard.prompt(SimpleNamespace(get_section_stats=lambda: [(key, size, 0.0) for key, size in stats],
+                                            prompt=""), now=0.0).rows
+
+
 @pytest.mark.unit
-class TestFitPromptStats:
-    STATS = [("rules", 900, 0.0), ("calendar", 0, 0.0), ("memory", 4000, 0.0), ("music", 0, 0.0), ("history", 120, 0.0)]
+class TestFitPromptRows:
+    STATS = [("rules", 900), ("calendar", 0), ("memory", 4000), ("music", 0), ("history", 120)]
 
     @staticmethod
-    def names(room):
-        return [name for name, _, _ in DashboardTab._fit_prompt_stats(TestFitPromptStats.STATS, room)]
+    def names(room, stats=STATS):
+        return [row.name.lower() for row in DashboardTab._fit_prompt_rows(prompt_rows(stats), room)]
 
     def test_everything_shows_when_it_fits_empty_sections_included(self):
         assert self.names(5) == ["rules", "calendar", "memory", "music", "history"]
@@ -415,11 +398,51 @@ class TestFitPromptStats:
         assert self.names(1) == ["memory"]
 
     def test_a_large_section_at_the_end_of_the_list_outlives_small_ones_before_it(self):
-        stats = [("phones", 20, 0.0), ("weather", 1400, 0.0), ("static", 12000, 0.0)]
-        assert [name for name, _, _ in DashboardTab._fit_prompt_stats(stats, 2)] == ["weather", "static"]
+        assert self.names(2, [("phones", 20), ("weather", 1400), ("static", 12000)]) == ["weather", "static"]
 
     def test_no_room_is_no_rows(self):
         assert self.names(0) == []
+
+
+@pytest.mark.unit
+class TestDrawPromptSections:
+    WIDTH = 60
+    NOW = 1_800_000_000.0
+
+    def draw(self, stats, prompt="x", rows=4):
+        tab = make_tab()
+        tab._prompt = Dashboard.prompt(SimpleNamespace(get_section_stats=lambda: stats, prompt=prompt), now=self.NOW)
+        screen = TUIScreen(self.WIDTH + 2, rows + Tile.CARD_CHROME + 2)
+        tab._draw_prompt_sections(screen, 1, 1, self.WIDTH, rows + Tile.CARD_CHROME)
+        return screen, ["".join(c.char for c in line).rstrip() for line in screen.next_frame]
+
+    def test_a_row_per_section_with_its_size_and_how_long_ago_it_changed_under_the_total(self):
+        _, lines = self.draw([("home", 2048, self.NOW - 90), ("history", 1024, 0.0)], prompt="x" * 1024)
+        assert "Prompt" in lines[0] and "2.0 KB" in lines[0], "the prompt and the history, in the title strip"
+        home, history = (next(line for line in lines if name in line) for name in ("Home", "History"))
+        assert "2.0 KB" in home and home.endswith("1m")
+        assert "1.0 KB" in history and history.index("1.0 KB") == home.index("2.0 KB"), "one size column"
+
+    def test_a_section_that_just_changed_lights_up(self):
+        screen, lines = self.draw([("home", 1024, self.NOW - 5), ("memory", 1024, self.NOW - 600)])
+        size = {name: screen.next_frame[i][line.index("1.0 KB")].style.fg
+                for i, line in enumerate(lines) for name in ("Home", "Memory") if name in line}
+        assert size["Home"] == Theme.COLOR_PURPLE != size["Memory"]
+
+    def test_a_total_over_the_budget_is_red(self):
+        def total_color(prompt):
+            screen, lines = self.draw([("history", 1024, 0.0)], prompt=prompt)
+            return screen.next_frame[0][lines[0].index("KB")].style.fg
+        assert total_color("x" * Dashboard.PROMPT_BUDGET_BYTES) == Theme.COLOR_RED != total_color("x")
+
+    def test_a_tile_shorter_than_the_list_keeps_the_largest_sections(self):
+        _, lines = self.draw([("rules", 900, 0.0), ("calendar", 0, 0.0), ("memory", 4000, 0.0)], rows=2)
+        text = "\n".join(lines)
+        assert "Rules" in text and "Memory" in text and "Calendar" not in text
+
+    def test_no_sections_is_an_empty_tile(self):
+        _, lines = self.draw([])
+        assert "Prompt" in lines[0] and not any("KB" in line for line in lines)
 
 
 @pytest.mark.unit
@@ -461,38 +484,48 @@ class TestIntegrationGrid:
 
 
 @pytest.mark.unit
-class TestIntegrationRows:
-    """Every integration is a row of the grid: the enabled ones first, the disabled ones after them."""
+class TestDrawIntegrations:
+    """Every integration is a cell of the grid, in the box's order: the enabled ones first
+    (`assistant.Dashboard.integrations`, test_dashboard.py), so a short tile clips the disabled ones."""
 
     @staticmethod
-    def status(name, state="ok"):
-        return {"name": name, "state": state}
-
-    def test_enabled_come_first_and_each_group_is_sorted_by_name(self):
-        rows = DashboardTab._integration_rows([
-            self.status("Ring", "disabled"), self.status("iMessage"), self.status("Arlo", "disabled"),
-            self.status("Gmail", "error"),
-        ])
-        assert [s["name"] for s in rows] == ["Gmail", "iMessage", "Arlo", "Ring"]
-
-    def test_disabled_integrations_are_not_dropped(self):
-        rows = DashboardTab._integration_rows([self.status("Arlo", "disabled")])
-        assert [s["name"] for s in rows] == ["Arlo"]
-
-    def test_a_tile_too_short_for_the_list_clips_disabled_integrations_before_any_enabled_one(self, monkeypatch):
-        from assistant.integration import IntegrationMonitor as monitor_module
-        statuses = [self.status(f"On{i}") for i in range(5)] + [self.status(f"Off{i}", "disabled") for i in range(4)]
-        monitor = type("Monitor", (), {"get_all_statuses": staticmethod(lambda: statuses)})()
-        monkeypatch.setattr(monitor_module.IntegrationMonitor, "get_instance", classmethod(lambda cls: monitor))
-        width = 2 * DashboardTab.INTEGRATION_COLUMN_MIN + 4      # two columns
-        height = Tile.CARD_CHROME + 3                           # six cells for nine integrations
+    def draw(monkeypatch, integrations, width, height):
+        install(monkeypatch, integrations=integrations)
         screen = TUIScreen(width + 2, height + 2)
         tab = make_tab()
-        tab._statuses = tab._integration_rows(monitor.get_all_statuses())   # what draw() does once per frame
+        tab._integrations = Dashboard.integrations()    # what draw() does once per frame
         tab._draw_integrations(screen, 1, 1, width, height)
-        text = "\n".join("".join(cell.char for cell in row) for row in screen.next_frame)
+        return screen, ["".join(cell.char for cell in row) for row in screen.next_frame]
+
+    def test_a_tile_too_short_for_the_list_clips_disabled_integrations_before_any_enabled_one(self, monkeypatch):
+        integrations = [(f"Off{i}", "disabled") for i in range(4)] + [(f"On{i}", "ok") for i in range(5)]
+        width = 2 * DashboardTab.INTEGRATION_COLUMN_MIN + 4      # two columns
+        height = Tile.CARD_CHROME + 3                           # six cells for nine integrations
+        _, lines = self.draw(monkeypatch, integrations, width, height)
+        text = "\n".join(lines)
         assert all(f"On{i}" in text for i in range(5)), "every enabled integration is shown"
         assert "Off0" in text and "Off1" not in text, "the disabled ones fill the cells left and are clipped first"
+
+    def test_the_title_strip_counts_the_working_of_the_enabled_and_turns_yellow_when_one_is_not(self, monkeypatch):
+        width, height = 2 * DashboardTab.INTEGRATION_COLUMN_MIN + 4, Tile.CARD_CHROME + 3
+
+        def count(integrations):
+            screen, lines = self.draw(monkeypatch, integrations, width, height)
+            return lines[0].split()[1], screen.next_frame[0][lines[0].index("/")].style.fg
+        assert count([("Tesla", "ok"), ("Gmail", "ok"), ("Ring", "disabled")]) == ("2/2", Theme.COLOR_GREEN)
+        assert count([("Tesla", "ok"), ("Gmail", "error"), ("Ring", "disabled")]) == ("1/2", Theme.COLOR_YELLOW)
+
+    def test_a_dot_wears_its_states_colour_and_a_working_ones_name_stays_quiet(self, monkeypatch):
+        screen, lines = self.draw(monkeypatch, [("Gmail", "error"), ("Tesla", "ok")],
+                                  DashboardTab.INTEGRATION_COLUMN_MIN + 4, Tile.CARD_CHROME + 2)
+
+        def colors(name):
+            y = next(i for i, line in enumerate(lines) if name in line)
+            x = lines[y].index(name)
+            return screen.next_frame[y][x - 2].style.fg, screen.next_frame[y][x].style.fg
+        assert colors("Gmail") == (Theme.COLOR_RED, Theme.COLOR_RED)
+        dot, name = colors("Tesla")
+        assert name == Theme.COLOR_LABEL and dot not in (Theme.COLOR_RED, Theme.COLOR_LABEL)
 
 
 @pytest.mark.unit

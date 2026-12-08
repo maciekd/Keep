@@ -3,7 +3,8 @@ object per line, and plain POSTs for what the app does — so each has a status 
 can show. A message with pictures is the one POST that is a form and not JSON; one written as
 a reply names the text it answers (`quote`). `/app/reaction` is a thumb put on a message of
 Keep's, or taken back. `/app/device` is where a phone says how its notifications reach it
-(`docs/plans/APP_PUSH_PLAN.md`).
+(`docs/plans/APP_PUSH_PLAN.md`). `/app/dashboard` is the boxes of the app's Dashboard tab as they
+stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on screen.
 
 Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
 stream says who is listening — `device`, the app's own id of the device, and `user`, the
@@ -13,6 +14,7 @@ stream and is the owner's in everything. There is no password: whoever reaches t
 address can be anybody, as for `/stream`."""
 import asyncio
 import json
+from typing import Callable
 
 from quart import Blueprint, Response, request
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -37,8 +39,10 @@ def _encode(line: dict) -> bytes:
     return json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
-def build_blueprint(transport: AppTransport) -> Blueprint:
+def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict]) -> Blueprint:
+    """`dashboard` hands back the Dashboard tab's boxes, JSON-ready (`assistant.Dashboard.snapshot`)."""
     bp = Blueprint("app_chat", __name__, url_prefix="/app")
+    dashboard_shape = []    # the rows each box had when last asked: logged when it changes
 
     @bp.route('/events')
     async def events():
@@ -172,12 +176,22 @@ def build_blueprint(transport: AppTransport) -> Blueprint:
         await response.make_conditional(request, accept_ranges=True, complete_length=len(data))
         return response
 
+    @bp.route('/dashboard')
+    async def dashboard_boxes():
+        # The boxes take the feeds' and the monitor's locks and size the prompt: off the event loop.
+        boxes = await asyncio.to_thread(dashboard)
+        shape = [f"{len(box['rows'])} {name}" for name, box in boxes.items()]
+        if shape != dashboard_shape:
+            dashboard_shape[:] = shape
+            trace(f"App dashboard: serving {', '.join(shape)} rows")
+        return boxes, 200, {"Cache-Control": "no-store"}
+
     return bp
 
 
-def register(app, transport: AppTransport) -> None:
-    app.register_blueprint(build_blueprint(transport))
+def register(app, transport: AppTransport, dashboard: Callable[[], dict]) -> None:
+    app.register_blueprint(build_blueprint(transport, dashboard))
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard).")

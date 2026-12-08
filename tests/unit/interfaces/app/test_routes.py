@@ -11,14 +11,20 @@ import pytest
 from PIL import Image
 from quart import Quart
 
-from assistant import Destinations
+from assistant import Dashboard, Destinations
 from assistant.AssistantEvents import Done, RoundEnd, Token
 from interfaces.app import routes
 from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
+from tests.unit.assistant.dashboard_fakes import install, needs_mac, prompt_manager, status
 from tests.unit.interfaces.chat.fakes import FakeAssistant, wait_until
 from tests.unit.waiting import FAILURE_BOUND
+
+
+def no_boxes():
+    """The Dashboard tab's boxes of a server whose dashboard these tests do not ask for."""
+    return {}
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +51,7 @@ def hub(transport):
 @pytest.fixture
 def app(transport, hub):
     app = Quart(__name__)
-    routes.register(app, transport)
+    routes.register(app, transport, no_boxes)
     return app
 
 
@@ -236,7 +242,7 @@ class TestSend:
     def test_registering_never_lowers_a_limit_another_route_set(self, transport, hub):
         app = Quart(__name__)
         app.config["MAX_CONTENT_LENGTH"] = 10 * routes.MAX_REQUEST_BYTES
-        routes.register(app, transport)
+        routes.register(app, transport, no_boxes)
         assert app.config["MAX_CONTENT_LENGTH"] == 10 * routes.MAX_REQUEST_BYTES
 
     def test_a_form_over_the_limit_is_refused_as_json_and_is_no_turn(self, app, transport):
@@ -628,3 +634,68 @@ class TestAListPerUser:
         _, his_stream = transport.transcript.subscribe(0, "", lambda: None)
         transport.end_listeners()
         assert her_stream.ended and his_stream.ended
+
+
+class TestDashboard:
+    """`GET /app/dashboard`: the boxes of the app's Dashboard tab as they stand (`assistant.Dashboard`)."""
+
+    @staticmethod
+    def ask(transport, dashboard):
+        app = Quart(__name__)
+        routes.register(app, transport, dashboard)
+
+        async def run():
+            response = await app.test_client().get("/app/dashboard")
+            return response.status_code, await response.get_json(), response.headers, threading.get_ident()
+        return asyncio.run(run())
+
+    def test_the_boxes_are_asked_for_at_every_request_and_never_kept_by_the_phone(self, transport, hub):
+        asked = []
+
+        def dashboard():
+            asked.append(threading.get_ident())
+            return {"feeds": {"rows": [], "total": str(len(asked))}}
+
+        status_code, first, headers, _ = self.ask(transport, dashboard)
+        assert (status_code, first["feeds"]["total"]) == (200, "1")
+        assert self.ask(transport, dashboard)[1]["feeds"]["total"] == "2", "the boxes as they stand now, not as they stood"
+        assert "no-store" in headers["Cache-Control"]
+
+    def test_the_boxes_are_worked_out_off_the_event_loop(self, transport, hub):
+        asked = []
+        _, _, _, loop_thread = self.ask(transport, lambda: asked.append(threading.get_ident()) or {})
+        assert asked and asked[0] != loop_thread, "sizing the prompt and taking the feeds' locks never holds up a stream"
+
+    def test_the_fields_of_the_three_boxes_are_a_contract_with_the_apps(self, transport, hub, monkeypatch):
+        now = 1_800_000_000.0
+        monkeypatch.setattr(Dashboard, "time", SimpleNamespace(time=lambda: now))    # the module's clock alone
+        install(monkeypatch,
+                feeds={"iMessage": status(items="messages"),
+                       "iCloud Photos": status("catching_up", progress=0.25, stored=1234, total=4936, remaining=3702,
+                                               eta_seconds=13 * 3600, items="photos"),
+                       "Indigo": status("catching_up", stored=7, paused=True)},
+                integrations=[("Tesla", "ok"), ("Gmail", "needs_2fa"), ("Ring", "disabled"), needs_mac()])
+        manager = prompt_manager([("home", 2048, now - 12), ("history", 1024, now - 180), ("static", 4096, 0.0)],
+                                 prompt="x" * 7168)
+
+        status_code, boxes, _, _ = self.ask(transport, lambda: Dashboard.snapshot(manager))
+
+        assert status_code == 200 and set(boxes) == {"feeds", "integrations", "prompt"}
+        assert boxes["feeds"] == {"total": "24 677", "rows": [
+            {"name": "iMessage", "state": "live", "paused": False, "progress": 1.0, "count": "23 436", "detail": "messages"},
+            {"name": "Photos", "state": "catching_up", "paused": False, "progress": 0.25, "count": "1 234",
+             "detail": "/ 4 936 photos ETA: 13h"},
+            {"name": "Indigo", "state": "catching_up", "paused": True, "progress": None, "count": "", "detail": "paused"},
+        ]}
+        integrations = boxes["integrations"]
+        assert (integrations["ok"], integrations["enabled"]) == (1, 2)
+        assert [(row["name"], row["state"], row["attention"]) for row in integrations["rows"]] == [
+            ("Gmail", "needs_2fa", True), ("Tesla", "ok", False), ("Oven", "disabled", False), ("Ring", "disabled", False)]
+        assert all(set(row) == {"name", "state", "status", "attention"} and row["status"] for row in integrations["rows"])
+        prompt = boxes["prompt"]
+        assert (prompt["total"], prompt["over_budget"]) == ("8.0 KB", False)
+        assert prompt["rows"] == [
+            {"name": "Home", "bytes": 2048, "size": "2.0 KB", "share": 0.5, "age": "12s", "recent": True},
+            {"name": "History", "bytes": 1024, "size": "1.0 KB", "share": 0.25, "age": "3m", "recent": False},
+            {"name": "Static", "bytes": 4096, "size": "4.0 KB", "share": 1.0, "age": "", "recent": False},
+        ]

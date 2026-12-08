@@ -193,7 +193,6 @@ CLASSES = {
     'src/interfaces/console/framework/LinkProbe.py::LinkStatus': 'The display latency a tab may show, and whether the link is saturated.',
     'src/interfaces/console/framework/LinkProbe.py::LinkProbe': 'One client’s probes and the latency read from their round trips.',
     'src/interfaces/console/framework/TUIScreen.py::Style': 'A cell’s attributes, including an optional clickable hyperlink.',
-    'src/interfaces/console/tabs/DashboardTab.py::DashboardTab': 'The Dashboard tab: charts of system and LLM health over time, with a status panel.',
     'src/interfaces/console/StartupIntro.py::Logo': 'The settled 3D object as terminal cells, kept where the flight’s last frame put it.',
     'src/interfaces/console/StartupIntro.py::Title': 'The title typing out beside the logo, with the CRT cursor sweeping along.',
     'src/interfaces/console/StartupIntro.py::StartupIntro': 'Draws the flight, then the logo and title, and owns the screen until the intro ends.',
