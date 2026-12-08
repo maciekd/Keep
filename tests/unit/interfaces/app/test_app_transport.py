@@ -9,6 +9,7 @@ from PIL import Image
 
 from assistant.AssistantEvents import Done, RoundEnd, Thinking, ThinkingDone, Token
 from interfaces.app import AppTransport as app_transport
+from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
 from interfaces.app.AppTransport import (CONVERSATION, MAX_PICTURES, QUOTE_CHARS, AppDraft, AppTransport,
                                          PicturesRefused, ReactionRefused, conversation_of)
@@ -562,14 +563,18 @@ class TestCommandResults:
         assert command["images"] == []
         assert kept(transcript, command["result"])[0] == b"A look."
 
-    def test_a_dropped_command_takes_its_result_and_its_pictures_along(self, hub, transport, transcript, monkeypatch):
+    def test_a_command_the_log_let_go_of_keeps_its_result_and_its_pictures(self, hub, transport, transcript, monkeypatch):
+        """Its chat is archived and names them for good (`docs/plans/APP_CHATS_PLAN.md`, "Kept forever")."""
         command = run_command(hub, "done after 3s", [{"type": "text", "text": "The driveway."}, image_block(png(40, 30))])
         text, picture = command["result"], command["images"][0]["url"]
-        assert kept(transcript, text) and kept(transcript, picture)
+        (its_chat,) = transcript.chats.before()[0]
         monkeypatch.setattr(transcript_module, "CAP_ITEMS", 1)
+        monkeypatch.setattr(chats_module, "SETTLE_SECONDS", 0)
+        transport.new_chat()
         transport.send_text(CONVERSATION, "A notice")
         assert transcript.item(command["id"]) is None
-        assert kept(transcript, text) is None and kept(transcript, picture) is None
+        assert kept(transcript, text) and kept(transcript, picture)
+        assert [item["id"] for item in transport.chat("", its_chat["id"])["items"]] == [command["id"]]
 
     def test_the_result_fields_of_a_command_item_a_contract_with_the_apps(self, hub, transcript):
         command = run_command(hub, "done after 3s", [{"type": "text", "text": "The driveway."}, image_block(png(40, 30))])

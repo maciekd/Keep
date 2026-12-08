@@ -200,7 +200,7 @@ to the console's tab and run only while it shows.
 
 ## Later, not planned here
 
-- What the Chat tab lists.
+- What the Chat tab lists: `APP_CHATS_PLAN.md`.
 - The Dashboard's other boxes: the last request's timing, the resources, the charts.
 - Whether the Dashboard is the owner's alone, as a debug command is.
 - A sign on the way-back button that something arrived in the chat while the menu was up.

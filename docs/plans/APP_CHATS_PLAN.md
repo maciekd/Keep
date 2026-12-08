@@ -1,0 +1,232 @@
+# The app's chats
+
+Status: built 2026-12-08, all three steps. Seen: the app in an iPad simulator against the real
+`/app` routes over a made-up list — the tab's days and rows, the chat in progress alone in the
+chat pane, an archived chat fetched and shown with its title and the way back, the screen empty
+after the button (pressed on the server's side: the simulator takes no touches from a script).
+The idle pass ran once on the real `smart` tier over a made-up list: it cut at the change of
+subject and joined a follow-up written five hours later to its chat. Not yet seen: a tap on a
+row or on the button, a phone, a Mac, and any of it against a running Keep.
+
+## Why
+
+The app's chat is one list that never ends, and the menu's Chat tab is an empty page
+(`APP_MENU_PLAN.md`, "What the Chat tab lists"). People do not start conversations with Keep —
+they keep typing into the one they have. So the server cuts that one list into chats by itself:
+by the time that passed between two sittings and by what was talked about, each with a title. The tab
+lists them, and a button starts one by hand.
+
+This is the app subsystem's alone (`interfaces/app/`). The dialog history, the memory and what
+the model is sent do not change: a chat is how one user's list is cut up for reading, and
+nothing the assistant knows of. A new chat does not clear what Keep remembers of the last one,
+and what was said by voice or in Telegram is in no chat.
+
+## What the user sees
+
+- **The chat screen shows one chat**: the current one, the last of the list. Scrolling up ends
+  at its first message. When the server starts a chat — the user writes after a long pause,
+  Keep sends something into a quiet list — the screen is that chat's from then on, and the one
+  before it is in the Chat tab.
+- **A new-chat button**, top right of the chat's bar: an empty screen, and the chat that was on
+  it is the first row of the tab.
+- **The Chat tab lists the chats**, newest first under day headings, each a title and a time. A
+  tap puts that chat in the chat pane, with its title in the bar and a way back to the current
+  one. Side by side (a Mac, an iPad) the list stands beside the chat and marks the one shown.
+- **An earlier chat is for reading.** What is sent from its page lands in the current chat, and
+  the screen goes there with it.
+- **A title** is the first line of the chat's first message until the server has read the chat,
+  and a few words about its subject after. A chat with nothing in it is "New chat".
+
+## What a chat is
+
+A chat is a stretch of one user's transcript: the items whose `order` is at least the chat's
+`start` and under the next chat's. The transcript stays one ordered log (`Transcript.py`), no
+item is moved or rewritten, and the order is the order things happened in. A cut is a new
+`start`; two chats merged is one `start` taken away.
+
+A chat may start only at a **block start**: a `user` item, or an item Keep puts in the list
+while no reply is being written there (a `post_message`, a finding of the check, a photo sent
+unasked). A cut therefore never falls between a message and its reply. The transport says which
+items those are (`_Turns.replying`), and `Chats` keeps their orders for the stretch that can
+still be recut.
+
+Each user of the app has chats of their own, as each has a transcript of their own.
+
+## When a chat starts
+
+**By the clock, in code.** A chat is quiet `QUIET_SECONDS` (4 hours) after the user's last
+message or thumb in it. The first block start after that opens the next chat, whoever it is
+from. A chat the user has not written in is never quiet: however long they are away, what Keep
+sends collects in one chat, and their answer to it stands under what it answers.
+
+**By the button.** `POST /app/chat` puts a `start` at the end of the log. The chat is empty
+until something arrives. Pressed again while it is empty, it is the same chat. While a reply is
+being written the button is refused (409), since the rest of that reply would land in the new
+chat.
+
+**By what was said** — the idle pass, below.
+
+## The idle pass
+
+The one step that asks an LLM. `IDLE_SECONDS` (30 minutes) after a user's last message, with no
+reply being written in their list, `ChatSplitter` reads what they wrote since its last run and
+answers three things: where a subject ends and another begins, whether the stretch opens with
+the previous chat's subject, and a title for each chat.
+
+- **What it reads**: the blocks of the stretch, numbered, each the user's text or Keep's unasked
+  message and the reply as plain text, cut short, with their times and a mark on the ones the
+  button started a chat at. No command, no result, no thinking. Before them, the last blocks
+  of the previous chat when that is still open to a merge. `MAX_BLOCKS` (60) at most: of a
+  longer stretch, the last.
+- **What it answers**: JSON, the chats of the stretch in order — the number of each one's first
+  block and its title — and whether the first continues the previous chat.
+- **What the code takes from it**: cuts at block starts of the stretch only, a title as one plain
+  line of `TITLE_CHARS` (60) at most. A cut the button made stays, and an answer without it is
+  refused whole — the cuts and the first-line titles then stand, and so they do when the model
+  gives no answer or a chat started while it read. The stretch is then read by a later run.
+- **What it never touches**: anything before its last run but the one chat in front of the
+  stretch, and no chat that is archived. A chat it has titled keeps its cuts for good.
+- **When it runs**: only for a stretch with a message of the user's in it. An away user's list,
+  filling with what Keep sends, costs nothing.
+- **On**: the `smart` tier — the model the chat itself runs on, so there is no tier or config key
+  of its own and it follows whatever the install chats with, a local backend included. A direct
+  call with a short prompt of its own, as `CacheAuditor` makes one on its tier — not a request of
+  the assistant's, so it waits for nobody and nobody waits for it.
+
+Without the pass — no key, a backend that is down — the feature is whole: chats start by the
+clock and the button and are titled by their first line.
+
+The pass goes by the user's silence and not by whether an app is listening: a Mac's app holds
+its stream for as long as its window is open and is never away. A phone's is in the background
+long before the thirty minutes are over and finds the chats cut when it returns. On a screen
+that stayed open, a cut takes what is above it off the screen and into the tab, and a merge
+puts the previous chat back above.
+
+## Kept forever
+
+Today the log holds 500 items and seven days, and what it drops is gone with its pictures.
+Chats are kept for good:
+
+- **A chat is archived** once it is closed (not the last one) and nothing of it is unfinished,
+  and either the pass has been over the chat after it — its one chance to join the two — or
+  `SETTLE_SECONDS` (24 hours) have passed since its last item. Its items are then written once
+  to a file of its own and never change again: no cut, no title, no item. In order: a chat
+  waits for the ones before it.
+- **The log is trimmed a whole chat at a time, and only of archived chats.** So the log always
+  begins at a chat's start, nothing is dropped that no archive holds, and the cap (500 items,
+  seven days) is what is aimed at, not a limit: the chat in progress is always whole.
+- **The pictures, videos and command results stay**: a trim no longer deletes the files its
+  items name. They go only with a user who leaves (`Transcript.drop`) and with `//wipe`.
+
+`cache/app_chats/<owner|user id>/index.json` is a user's chats — each one's `id`, `start`, `at`,
+`last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`) and whether it is
+archived, with the block starts of the stretch not yet archived, how far the pass has read and
+the highest `order` seen — and `<chat id>.json` an archived chat's items. `Backups.py` lists
+the folder for `//wipe` and the backup. The orders never start over: a transcript whose file
+was lost goes on counting from the index's highest.
+
+**The first start** on a log from before chats cuts it by the clock rule, replayed over the
+items' times, and leaves the titles to the first pass.
+
+## The wire
+
+Added to `APP_CHAT_PLAN.md`'s; nothing of it changes. A chat on the wire:
+
+| Field | |
+|---|---|
+| `id` | never reused; the earlier of two merged chats keeps its own |
+| `title` | `""` for a chat with nothing in it — the app words that |
+| `start` | the `order` of its first item; for a chat with nothing in it, one no item has yet — it becomes its first item's when that arrives |
+| `at`, `last` | when it started, when its latest item appeared |
+
+**On the event stream**, one more line, outside the sequence numbers as `working` is:
+
+| Line | Meaning |
+|---|---|
+| `{"chats": [{…}, …]}` | the chats of the log as it stands, oldest first — after the `log` line, and again whenever one starts, is cut, merged or titled, and when the log lets go of one. It replaces what the app held |
+
+An item belongs to the last chat whose `start` is not above its `order`, and the chat screen
+shows the items of the last chat. An app from before chats reads the line as nothing and shows
+the whole log, as today. A server from before chats never sends it: the app shows the whole log,
+and the button and the tab's list once it has had one.
+
+| Route | |
+|---|---|
+| `POST /app/chat` | `device`. Starts a chat at the end of that device's user's list: 200 with `{"chat": {…}}`; 409 while a reply is being written |
+| `GET /app/chats?device=…&before=<start>&limit=<n>` | `{"chats": […], "more": bool}`: the chats that start before `before`, newest first, and whether there are older ones — the tab's older pages (50 a page, 200 at most). The app asks from the oldest chat the stream gave it, so everything it is handed is archived and may be kept for good |
+| `GET /app/chat/<id>?device=…` | `{"chat": {…}, "items": […]}`: the chat and its items, in order — from its file when archived, from the log before. 404 for an id that is none of that user's |
+
+A thumb needs its item in the log (`/app/reaction` answers 410 otherwise, as today), so the app
+offers it only in the current chat, not on an earlier chat's page. A reply to a message carries
+the text it answers and needs no item: it works from any chat and lands in the current one.
+
+## The steps
+
+Each leaves a working app and server.
+
+### Step 1 — the server: chats by the clock and the button
+
+| File | Change |
+|---|---|
+| `interfaces/app/Chats.py` (new) | one user's chats: the starts, the clock rule, the block starts, the index and the archive files, the first start's replay. No Quart, no hub, the clock handed in — as `Transcript` |
+| `interfaces/app/Transcript.py` | trims whole archived chats and no media; the `chats` line (`set_chats`, sent as `working` is); the items of a range of orders; tells its `Chats` of an item that is new |
+| `interfaces/app/AppTransport.py` | a `Chats` per list; says which new item is a block start and when the user wrote; `new_chat(device)`; archives what is due when an item arrives and at start; a leaving user's chats go with their list |
+| `interfaces/app/routes.py` | the three routes |
+| `assistant/Backups.py` | `cache/app_chats` |
+| `assistant/Telemetry.py` | `app_chat` — how each one began |
+
+### Step 2 — the app
+
+In the app's repository (`Keep-Apple`, `Floxy AI/Classes/`).
+
+| File | Change |
+|---|---|
+| `ChatItem.swift` | `ChatLine.chats`, the `Chat` row |
+| `ChatModel.swift` | holds the log's chats, kept on disk with the items; the current chat's items for the screen; trims to the oldest chat of the log instead of 500; `newChat()` |
+| `ChatConnection.swift` | the three requests |
+| `ChatScreen.swift` | the current chat's items in place of the whole list; the button, off while a reply is on; an earlier chat in the pane — from the model while the log has it, fetched otherwise — with its title and the way back |
+| `ChatsTab.swift` (new, out of `MenuScreen.swift`) | the list: the stream's chats, the older pages as the list is scrolled down, kept on disk; a tap shows the chat and, on a phone, closes the menu. The items of an archived chat are fetched when it is opened and held until the app goes |
+| `AppModel.swift` | which chat the chat pane shows |
+
+### Step 3 — the idle pass
+
+| File | Change |
+|---|---|
+| `interfaces/app/ChatSplitter.py` (new) | the blocks as text, the call, the answer checked and handed to `Chats` |
+| `interfaces/app/AppTransport.py` | a timer per list, set again by every message of its user's, and at start for a list with a stretch waiting |
+| `assistant/Telemetry.py` | `app_chats_pass` — its outcome, the blocks read, the chats made |
+
+### Tests
+
+`Chats` over a clock of the test's; the timer's body run by the test, never waited for; the pass
+over a scripted LLM, with the answers the code must refuse (a cut off a block start, a button's
+cut left out, a title of many lines); a log from before chats; the wire fields pinned as a
+contract with the apps.
+
+When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT_PLAN.md`.
+
+## To look at with the build in hand
+
+- **Sending from an earlier chat's page.** It lands in the current chat and the screen follows.
+  If the jump surprises, that page has no composer.
+- **Four hours and thirty minutes.** Both are constants.
+- **Messages that leave the screen** on a Mac whose window stayed open over the pass.
+- **The swap of the screen** when the clock starts a chat at a message just sent: the message
+  stands under the earlier chat for a moment, then alone.
+- **What Keep says between a message and the start of its reply** — the answer to a debug
+  command, a line said before the turn begins — counts as a block start, so the pass may cut
+  there.
+- **The pass on a local backend**: a second prompt on a server with one slot costs the chat's
+  next reply its cached prefix.
+
+## Later, not planned here
+
+- The answer one came back to. Writing after a long pause opens a new chat, and what Keep said
+  before the pause is then a tap away in the tab instead of above the message. Decided
+  2026-12-08 to build it so and solve it after: the end of the previous chat shown dimmed above
+  a new one, or a pull past the top that brings it in.
+- Renaming and deleting a chat by hand; searching them.
+- What the pictures, videos and command results of years take on disk, and what of an old chat
+  may go first.
+- An away user's one chat growing without end: it is never archived while it is the last.
+- The index as one file: a row per chat, written whole at every change.

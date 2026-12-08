@@ -9,9 +9,16 @@ is the transport's business. The working line is not an item: it is sent to whoe
 and never logged. A listener's stream opens with `{"log": …}`, then what it missed, then
 `{"live": true}`.
 
-The log is capped (`CAP_ITEMS`, `MAX_AGE_SECONDS`) and kept in `<directory>/app_chat.json`,
-the photos, the videos and the commands' results beside it. `log` names this file's lifetime: an app whose cursor was
-counted in another log, or is older than the log reaches, is told to start over.
+The log is kept in `<directory>/app_chat.json`, the photos, the videos and the commands'
+results beside it. `log` names this file's lifetime: an app whose cursor was counted in
+another log, or is older than the log reaches, is told to start over.
+
+The list is cut into chats (`Chats`, `docs/plans/APP_CHATS_PLAN.md`): `chats` says which item
+starts one, and a listener is sent them as a `{"chats": […]}` line after the `log` line and at
+every change — outside the sequence numbers, as the working line is. A chat that is closed is
+archived to a file of its own (`archive_chats`), and only then may the log let go of its items:
+it is trimmed a whole archived chat at a time, so the cap (`CAP_ITEMS`, `MAX_AGE_SECONDS`) is
+what it aims at and the chat in progress is always whole. The files the items name stay.
 
 Each user of the app has a log of their own (`docs/plans/APP_USERS_PLAN.md`): the first
 owner's is the file above, another user's `<directory>/app_chat_users/<id>.json`
@@ -29,6 +36,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from common.logging import error, info, trace
+from interfaces.app import Chats as chats_module
+from interfaces.app.Chats import Chats
 
 CAP_ITEMS = 500
 MAX_AGE_SECONDS = 7 * 24 * 3600
@@ -74,8 +83,8 @@ class Subscription:
 
 
 class Transcript:
-    """The item log of the app chat: upsert, remove, replay from a cursor, listeners, a cap
-    and a file."""
+    """The item log of the app chat: upsert, remove, replay from a cursor, listeners, the
+    chats it is cut into, a cap and a file."""
 
     def __init__(self, directory: Path, autosave: bool = True, clock: Callable[[], float] = time.time,
                  file: Optional[Path] = None):
@@ -97,8 +106,17 @@ class Transcript:
         self._ended = False
         self._wiped = False         # `//wipe` took the files: nothing is written for the rest of this run
         self._dropped = False       # the user this log was of has left: nothing is written any more
+        self.chats = Chats(self._directory / chats_module.FOLDER / (chats_module.OWNER_FOLDER if file is None
+                                                                    else self._path.stem),
+                           clock, self._lock, self._name.replace("transcript", "chats"))
+        self.chats.changed = self._chats_changed
+        # What a new item means for the chats; the transport's, which knows a message from a reply.
+        self.on_new: Callable[[dict], None] = lambda item: self.chats.added(item["order"], item["at"])
         self.log = new_id()
         self._load()
+        # The orders never start over, whatever became of the log's file: a chat's start is one.
+        self._seq = max(self._seq, self.chats.top)
+        self.chats.reconcile([entry["item"]["order"] for entry in self._entries.values()])
 
     def for_user(self, user_id: str) -> "Transcript":
         """The log of another user of the same chat, kept beside this one and sharing its media."""
@@ -121,6 +139,7 @@ class Transcript:
             self._removed.pop(item_id, None)
             line = {"seq": self._seq, "item": item}
             if known is None:
+                self.on_new(item)
                 self._trim()
             self._publish(("item", item_id), line)
             self._changed()
@@ -160,20 +179,72 @@ class Transcript:
         with self._lock:
             return [dict(entry["item"]) for entry in self._entries.values()]
 
+    def between(self, start: int, end: Optional[int] = None) -> list[dict]:
+        """The items whose order is at least *start* and under *end* (None: to the last), in order."""
+        with self._lock:
+            return [dict(entry["item"]) for entry in self._entries.values()
+                    if entry["item"]["order"] >= start and (end is None or entry["item"]["order"] < end)]
+
     def _trim(self) -> None:
+        """Drops the oldest chats while the log is over its cap or they are older than it
+        keeps — whole, and only archived ones: nothing goes that no archive holds."""
         horizon = self._clock() - MAX_AGE_SECONDS
         dropped = 0
         while self._entries:
-            oldest_id = next(iter(self._entries))
-            oldest = self._entries[oldest_id]
-            if len(self._entries) <= CAP_ITEMS and oldest["item"]["at"] >= horizon:
+            over = len(self._entries) > CAP_ITEMS
+            oldest = next(iter(self._entries.values()))["item"]
+            if not over and oldest["at"] >= horizon:
                 break
-            del self._entries[oldest_id]
-            self._floor = max(self._floor, oldest["seq"])
-            self._forget_media(oldest["item"])
-            dropped += 1
+            span = self.chats.archived_span(oldest["order"])
+            if span is None or (not over and span[1] >= horizon):
+                break
+            for item_id in [i for i, entry in self._entries.items() if entry["item"]["order"] < span[0]]:
+                self._floor = max(self._floor, self._entries.pop(item_id)["seq"])
+                dropped += 1
         if dropped:
-            info(f"{self._name}: {dropped} old item(s) dropped, {len(self._entries)} kept")
+            info(f"{self._name}: {dropped} item(s) of archived chats dropped, {len(self._entries)} kept")
+            self._publish(("chats",), self._chats_line())
+
+    # --- the chats ----------------------------------------------------------------------------
+
+    def archive_chats(self, finished: Callable[[dict], bool]) -> int:
+        """Archives every chat that is due (`Chats.due`) and whose items are all *finished*,
+        oldest first, and trims the log of what it may now let go. Returns how many."""
+        with self._lock:
+            archived = 0
+            for chat_id, start, end in self.chats.due():
+                items = self.between(start, end)
+                unfinished = sum(not finished(item) for item in items)
+                if unfinished:
+                    trace(f"{self._name}: chat {chat_id[:8]} is due and has {unfinished} unfinished item(s), it waits")
+                    break
+                if not self.chats.archive(chat_id, items):
+                    break
+                archived += 1
+            if archived:
+                self._trim()
+            return archived
+
+    def chat(self, chat_id: str) -> Optional[dict]:
+        """A chat and its items, in order: from its file when it is archived, from the log
+        before. None for an id that is no chat's."""
+        with self._lock:
+            found = self.chats.find(chat_id)
+            if found is None:
+                return None
+            chat, start, end, archived = found
+            items = self.chats.archived_items(chat_id) if archived else None
+            return {"chat": chat, "items": items if items is not None else self.between(start, end)}
+
+    def _chats_line(self) -> dict:
+        # Caller holds _lock.
+        oldest = next(iter(self._entries.values()))["item"]["order"] if self._entries else None
+        return {"chats": self.chats.listed(oldest)}
+
+    def _chats_changed(self) -> None:
+        with self._lock:
+            self._publish(("chats",), self._chats_line())
+            self._changed()
 
     # --- the working line -------------------------------------------------------------------
 
@@ -193,11 +264,11 @@ class Transcript:
             subscription = Subscription(wake)
             subscription.ended = self._ended
             self._subscriptions.append(subscription)
-            lines = [{"log": self.log}] + self._replay(after, log)
+            lines = [{"log": self.log}, self._chats_line()] + self._replay(after, log)
             if self._working is not None:
                 lines.append({"working": self._working})
             lines.append({"live": True})    # what follows happens while the listener watches
-            info(f"{self._name}: a listener joined at {after} ({len(lines) - 2} line(s) to catch up, "
+            info(f"{self._name}: a listener joined at {after} ({len(lines) - 3} line(s) to catch up, "
                  f"{len(self._subscriptions)} listening)")
             return lines, subscription
 
@@ -303,6 +374,7 @@ class Transcript:
                 trace(f"{self._name}: a save due after the closing one, nothing has changed since")
                 return
             self._closed = closed
+            self.chats.flush()
             state = {"log": self.log, "closed": closed, "seq": self._seq, "floor": self._floor,
                      "removed": self._removed, "entries": list(self._entries.values())}
             try:
@@ -323,17 +395,17 @@ class Transcript:
         info(f"{self._name}: wiped, nothing of it is kept on disk until the next start")
 
     def drop(self) -> None:
-        """The user this log is of has left: its file and the files its items name are deleted
-        — never the media folder, which every user's log shares — and its listeners' streams
-        end. What is still written here (a reply that was on its way) is kept nowhere."""
+        """The user this log is of has left: its file, its chats and the files their items
+        name are deleted — never the media folder, which every user's log shares — and its
+        listeners' streams end. What is still written here (a reply that was on its way) is kept nowhere."""
         with self._lock:
             self._dropped = True
             if self._save_timer is not None:
                 self._save_timer.cancel()
                 self._save_timer = None
             items = len(self._entries)
-            for entry in self._entries.values():
-                self._forget_media(entry["item"])
+            for item in [entry["item"] for entry in self._entries.values()] + self.chats.drop():
+                self._forget_media(item)
             self._entries, self._removed = {}, {}
             self._path.unlink(missing_ok=True)
             self._path.with_suffix(".tmp").unlink(missing_ok=True)
@@ -347,6 +419,7 @@ class Transcript:
         self._path.unlink(missing_ok=True)
         self._path.with_suffix(".tmp").unlink(missing_ok=True)
         shutil.rmtree(self._media, ignore_errors=True)
+        self.chats.wiped()
         trace(f"{self._name}: wiped, nothing saved")
 
     def _load(self) -> None:

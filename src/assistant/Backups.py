@@ -51,12 +51,13 @@ STATE = [
     (CACHE_DIR / "audio_restarts.json", "audio recovery state"),
     (CACHE_DIR / "last_autonomous_check.json", "when the last periodic check ran"),
     # The names are interfaces/app's (Devices.FILE_NAME, Users.FILE_NAME, Transcript.FILE_NAME, USERS_FOLDER and
-    # MEDIA_FOLDER), which the assistant does not import; tests/unit/interfaces/app/test_app_wipe.py holds them together.
+    # MEDIA_FOLDER, Chats.FOLDER), which the assistant does not import; tests/unit/interfaces/app/test_app_wipe.py holds them together.
     (CACHE_DIR / "app_devices.json", "the phones the app's notifications go to (push tokens and keys)"),
     (CACHE_DIR / "app_users.json", "the app's users and which device is whose"),
     (CACHE_DIR / "app_chat.json", "the app's chat transcript"),
     (CACHE_DIR / "app_chat_users", "the app's chat transcripts of the users beside the owner"),
     (CACHE_DIR / "app_chat_media", "the pictures, videos and command results of the app's chat"),
+    (CACHE_DIR / "app_chats", "the chats each user's transcript is cut into, and the finished ones kept for good"),
 ]
 # Held by a backup beside STATE; `//wipe` leaves them alone.
 BACKUP_ONLY = [VOICE_ID_DIR, CACHE_DIR / "oauth"]

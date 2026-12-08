@@ -13,6 +13,8 @@ from quart import Quart
 
 from assistant import Dashboard, Destinations
 from assistant.AssistantEvents import Done, RoundEnd, Token
+from interfaces.app import Chats as chats_module
+from interfaces.app import Transcript as transcript_module
 from interfaces.app import routes
 from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
 from interfaces.app.Transcript import Transcript
@@ -58,6 +60,13 @@ def app(transport, hub):
 def post(app, path, body):
     async def run():
         response = await app.test_client().post(path, json=body)
+        return response.status_code, await response.get_json()
+    return asyncio.run(run())
+
+
+def get(app, path):
+    async def run():
+        response = await app.test_client().get(path)
         return response.status_code, await response.get_json()
     return asyncio.run(run())
 
@@ -111,7 +120,7 @@ class TestEvents:
         transport.send_text(CONVERSATION, "The laundry is done.")
         lines = read_events(app, "/app/events", lambda line: "item" in line)
         assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
-        assert lines[1]["item"]["html"] == "The laundry is done."
+        assert [line["item"]["html"] for line in lines if "item" in line] == ["The laundry is done."]
 
     def test_what_happens_while_listening_arrives_on_the_open_stream(self, app, transport):
         lines = read_events(app, "/app/events", lambda line: "item" in line,
@@ -172,8 +181,25 @@ class TestEvents:
     def test_the_line_fields_are_a_contract_with_the_apps(self, app, transport):
         transport.transcript.upsert("bubble-1", "user", text="hi", images=[])
         lines = read_events(app, "/app/events", lambda line: "item" in line)
-        assert set(lines[1]) == {"seq", "item"}
-        assert set(lines[1]["item"]) == {"id", "kind", "at", "order", "text", "images"}
+        assert [sorted(line) for line in lines[:3]] == [["log", "user"], ["chats"], ["item", "seq"]]
+        assert set(lines[2]["item"]) == {"id", "kind", "at", "order", "text", "images"}
+
+    def test_the_chats_line_and_a_chats_fields_are_a_contract_with_the_apps(self, app, transport):
+        """`docs/plans/APP_CHATS_PLAN.md`, "The wire": the chats of the log, oldest first, after the `log` line."""
+        transport.transcript.upsert("bubble-1", "user", text="is the car charged?", images=[])
+        transport.new_chat()
+        lines = read_events(app, "/app/events", lambda line: "live" in line)
+        first, second = lines[1]["chats"]
+        assert set(first) == set(second) == {"id", "title", "start", "at", "last"}
+        assert first["start"] == transport.transcript.item("bubble-1")["order"] < second["start"]
+        assert first["title"] == "is the car charged?" and second["title"] == ""
+
+    def test_a_chat_that_starts_while_listening_arrives_on_the_open_stream(self, app, transport):
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        started = []
+        lines = read_events(app, "/app/events", lambda line: "live" in line and started or len(line.get("chats", [])) == 2,
+                            act=lambda: started.append(transport.new_chat()))
+        assert [chat["id"] for chat in lines[-1]["chats"]][-1] == started[0]["id"]
 
 
 class TestSend:
@@ -522,7 +548,7 @@ class TestAListPerUser:
         transport.send_text(CONVERSATION, "For the owner.")
         lines = read_events(app, "/app/events?user=Charlotte", lambda line: "item" in line)
         assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
-        assert lines[1]["item"]["html"] == "For the owner."
+        assert [line["item"]["html"] for line in lines if "item" in line] == ["For the owner."]
 
     @pytest.mark.parametrize("query", ["user=Charlotte", "device=x&user=Charlotte", "device=&user=Charlotte"])
     def test_a_name_on_a_stream_without_a_usable_device_makes_nobody(self, app, transport, query):
@@ -539,7 +565,7 @@ class TestAListPerUser:
         lines = read_events(app, self.stream_as("Charlotte", cursor=cursor), lambda line: "live" in line)
         _, hers = self.charlottes(transport)
         assert lines[0]["log"] == hers.log
-        assert lines[1] == {"reset": True}
+        assert {"reset": True} in lines[1:3]
         assert not [line for line in lines if line.get("item", {}).get("html") in ("one", "two")]
 
     def test_back_under_the_owners_name_the_device_is_shown_the_owners_list_again(self, app, transport):
@@ -634,6 +660,109 @@ class TestAListPerUser:
         _, his_stream = transport.transcript.subscribe(0, "", lambda: None)
         transport.end_listeners()
         assert her_stream.ended and his_stream.ended
+
+
+class TestChats:
+    """The new-chat button and the chats the event stream no longer names
+    (`docs/plans/APP_CHATS_PLAN.md`, "The wire")."""
+
+    def said(self, transport, item_id, text, conversation=CONVERSATION):
+        """A message of the user's in a list, with no turn behind it."""
+        transport.transcript_of(conversation).upsert(item_id, "user", text=text, images=[])
+
+    @pytest.fixture
+    def hers(self, app, transport):
+        """Charlotte's conversation, her iPad linked to her."""
+        read_events(app, f"/app/events?device={IPAD}&user=Charlotte", lambda line: "live" in line)
+        return conversation_of(transport.users.resolve("Charlotte"))
+
+    def test_the_button_starts_a_chat_and_answers_with_it_a_contract_with_the_apps(self, app, transport):
+        self.said(transport, "bubble-1", "Is the car charged?")
+        status, answer = post(app, "/app/chat", {})
+        assert status == 200 and set(answer) == {"chat"}
+        assert set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert answer["chat"]["start"] > transport.transcript.item("bubble-1")["order"]
+        self.said(transport, "bubble-2", "What is for dinner?")
+        assert [item["id"] for item in transport.chat("", answer["chat"]["id"])["items"]] == ["bubble-2"]
+
+    def test_while_a_reply_is_being_written_the_button_is_refused_as_a_conflict_a_contract_with_the_apps(self, app, transport):
+        self.said(transport, "bubble-1", "Is the car charged?")
+        transport.reply_started(CONVERSATION)
+        status, answer = post(app, "/app/chat", {})
+        assert status == 409 and answer["error"]
+        assert len(transport.transcript.chats.before()[0]) == 1
+        transport.reply_finished(CONVERSATION)
+        assert post(app, "/app/chat", {})[0] == 200
+
+    def test_the_button_names_its_device_and_starts_the_chat_in_that_users_list(self, app, transport, hers):
+        self.said(transport, "bubble-1", "Is the car charged?")
+        status, answer = post(app, "/app/chat", {"device": IPAD})
+        assert status == 200
+        assert [chat["id"] for chat in transport.transcript_of(hers).chats.before()[0]][0] == answer["chat"]["id"]
+        assert len(transport.transcript.chats.before()[0]) == 1
+
+    def three_chats(self, app, transport) -> list[str]:
+        """Three chats in the owner's list, oldest first: their ids."""
+        self.said(transport, "bubble-1", "Is the car charged?")
+        post(app, "/app/chat", {})
+        self.said(transport, "bubble-2", "What is for dinner?")
+        post(app, "/app/chat", {})
+        self.said(transport, "bubble-3", "When is the dentist?")
+        return [chat["id"] for chat in transport.transcript.chats.before()[0]][::-1]
+
+    def test_the_chats_are_listed_newest_first_a_contract_with_the_apps(self, app, transport):
+        ids = self.three_chats(app, transport)
+        status, answer = get(app, "/app/chats")
+        assert status == 200 and set(answer) == {"chats", "more"}
+        assert [chat["id"] for chat in answer["chats"]] == ids[::-1] and answer["more"] is False
+        assert all(set(chat) == {"id", "title", "start", "at", "last"} for chat in answer["chats"])
+        assert [chat["title"] for chat in answer["chats"]] == ["When is the dentist?", "What is for dinner?", "Is the car charged?"]
+
+    def test_before_and_limit_page_through_them_a_contract_with_the_apps(self, app, transport):
+        ids = self.three_chats(app, transport)
+        _, newest = get(app, "/app/chats?limit=1")
+        assert [chat["id"] for chat in newest["chats"]] == [ids[2]] and newest["more"] is True
+        _, older = get(app, f"/app/chats?before={newest['chats'][0]['start']}&limit=5")
+        assert [chat["id"] for chat in older["chats"]] == [ids[1], ids[0]] and older["more"] is False
+
+    @pytest.mark.parametrize("query", ["before=yesterday", "limit=many", "before=3&limit=1.5"])
+    def test_a_before_or_a_limit_that_is_no_number_is_refused(self, app, query):
+        status, answer = get(app, f"/app/chats?{query}")
+        assert status == 400 and answer["error"]
+
+    def test_the_list_is_the_one_of_the_device_that_asks(self, app, transport, hers):
+        self.three_chats(app, transport)
+        _, answer = get(app, f"/app/chats?device={IPAD}")
+        assert [chat["id"] for chat in answer["chats"]] == [chat["id"] for chat in transport.transcript_of(hers).chats.before()[0]]
+        assert len(answer["chats"]) == 1
+
+    def test_a_chat_is_served_with_its_items_in_order_a_contract_with_the_apps(self, app, transport):
+        ids = self.three_chats(app, transport)
+        transport.send_text(CONVERSATION, "The washing machine is done.")
+        status, answer = get(app, f"/app/chat/{ids[2]}")
+        assert status == 200 and set(answer) == {"chat", "items"}
+        assert answer["chat"]["id"] == ids[2] and set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert [item["kind"] for item in answer["items"]] == ["user", "notice"]
+        assert answer["items"][0] == transport.transcript.item("bubble-3")
+
+    def test_a_chat_the_log_no_longer_holds_is_served_from_its_archive(self, app, transport, monkeypatch):
+        monkeypatch.setattr(chats_module, "SETTLE_SECONDS", 0)
+        monkeypatch.setattr(transcript_module, "CAP_ITEMS", 1)
+        ids = self.three_chats(app, transport)
+        assert [item["id"] for item in transport.transcript.items()] == ["bubble-3"]
+        status, answer = get(app, f"/app/chat/{ids[0]}")
+        assert status == 200
+        assert [(item["id"], item["text"]) for item in answer["items"]] == [("bubble-1", "Is the car charged?")]
+
+    @pytest.mark.parametrize("chat_id", ["0" * 32, "index", "..%2Findex"])
+    def test_an_id_that_is_no_chats_is_not_found(self, app, transport, chat_id):
+        self.three_chats(app, transport)
+        assert get(app, f"/app/chat/{chat_id}")[0] == 404
+
+    def test_a_chat_of_another_users_list_is_not_found(self, app, transport, hers):
+        ids = self.three_chats(app, transport)
+        assert get(app, f"/app/chat/{ids[0]}?device={IPAD}")[0] == 404
+        assert get(app, f"/app/chat/{ids[0]}")[0] == 200
 
 
 class TestDashboard:

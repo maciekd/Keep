@@ -8,7 +8,8 @@ from quart import Quart
 from assistant import Backups, Destinations, Notifier
 from common.Paths import CACHE_DIR
 from interfaces.app import AppInterface as module
-from interfaces.app import Devices as devices_module, Transcript as transcript_module, Users as users_module
+from interfaces.app import (Chats as chats_module, Devices as devices_module, Transcript as transcript_module,
+                            Users as users_module)
 from interfaces.app.AppInterface import AppInterface
 from interfaces.chat.ChatHub import ChatHub
 from tests.unit.interfaces.app.household import IPAD, PIXEL
@@ -47,23 +48,26 @@ def test_the_app_chats_files_are_wipe_targets_under_the_names_the_app_interface_
     """Contract between `Backups.STATE` and `interfaces/app`, which the assistant cannot import."""
     state = [path for path, _ in Backups.STATE]
     for name in (devices_module.FILE_NAME, users_module.FILE_NAME, transcript_module.FILE_NAME,
-                 transcript_module.USERS_FOLDER, transcript_module.MEDIA_FOLDER):
+                 transcript_module.USERS_FOLDER, transcript_module.MEDIA_FOLDER, chats_module.FOLDER):
         assert CACHE_DIR / name in state
 
 
 def test_the_fixture_leaves_every_file_a_wipe_has_to_take(started, tmp_path):
-    assert files(tmp_path) == {devices_module.FILE_NAME, transcript_module.FILE_NAME, transcript_module.MEDIA_FOLDER}
+    assert files(tmp_path) == {devices_module.FILE_NAME, transcript_module.FILE_NAME, transcript_module.MEDIA_FOLDER,
+                               chats_module.FOLDER}
+    assert (tmp_path / chats_module.FOLDER / chats_module.OWNER_FOLDER / chats_module.INDEX_NAME).is_file()
 
 
 def test_after_a_wipe_the_stop_writes_nothing_of_the_old_user_back(started, tmp_path):
     Backups.wiped()
-    assert files(tmp_path) == set()
-    # what still happens before the stop: the wipe's own reply, a picture, a phone looking in
+    assert files_under(tmp_path) == set()
+    # what still happens before the stop: the wipe's own reply, a new chat, a picture, a phone looking in
     started.transport.transcript.upsert("reply-1", "assistant", text="Wiped 12 item(s)", final=True)
+    started.transport.new_chat()
     started.transport.transcript.add_media(b"png bytes", "png")
     started.transport.devices.register(IPHONE, TOKEN, "sandbox", KEY, "Marcus's iPhone")
     started.stop()
-    assert files(tmp_path) == set()
+    assert files_under(tmp_path) == set()
 
 
 @pytest.fixture
@@ -84,7 +88,8 @@ def files_under(tmp_path) -> set[str]:
 
 def test_a_second_user_leaves_two_more_things_a_wipe_has_to_take(started, with_charlotte, tmp_path):
     assert files(tmp_path) == {devices_module.FILE_NAME, users_module.FILE_NAME, transcript_module.FILE_NAME,
-                               transcript_module.USERS_FOLDER, transcript_module.MEDIA_FOLDER}
+                               transcript_module.USERS_FOLDER, transcript_module.MEDIA_FOLDER, chats_module.FOLDER}
+    assert len(list((tmp_path / chats_module.FOLDER).glob(f"*/{chats_module.INDEX_NAME}"))) == 2, "a folder of chats each"
 
 
 def test_after_a_wipe_nothing_of_any_user_is_written_back(started, with_charlotte, tmp_path):

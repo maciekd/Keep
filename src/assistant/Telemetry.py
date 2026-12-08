@@ -305,6 +305,21 @@ class Telemetry:
             return
         self._enqueue("app_push", {"kind": kind, "outcome": outcome})
 
+    def app_chat(self, origin: str):
+        """A chat began in a user's list of the app (`interfaces/app/Chats.py`): how — the
+        list's first, by the clock, by the app's button, by the idle pass. No title, no user."""
+        if not self._on():
+            return
+        self._enqueue("app_chat", {"origin": origin})
+
+    def app_chats_pass(self, outcome: str, blocks: int, chats: int):
+        """The idle pass over a user's chats in the app (`interfaces/app/ChatSplitter.py`):
+        how it went — cut, refused (an answer the code does not take), stale, failed, off (no
+        key for the model) —, how many blocks it read and how many chats it began."""
+        if not self._on():
+            return
+        self._enqueue("app_chats_pass", {"outcome": outcome, "blocks": blocks, "chats": chats})
+
     def reactivation_return(self, inactive_hours: float, nudges_sent: int, last_step: Optional[int],
                             hours_since_nudge: Optional[float], source: Optional[str]):
         """The owner's first turn after a silence of a day or more: how long it was, how many

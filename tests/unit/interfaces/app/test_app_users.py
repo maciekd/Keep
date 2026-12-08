@@ -9,6 +9,7 @@ import pytest
 
 from assistant import Destinations
 from assistant.AssistantEvents import Done, RoundEnd, Token
+from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
 from interfaces.app import Users as users_module
 from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
@@ -524,6 +525,29 @@ class TestWhoStaysAndWhoLeaves:
         assert [user.id for user in transport.users.all()] == [frances.id]
         again = Member(transport, PIXEL, "frances")
         assert [item["id"] for item in again.of("user")] == ["bubble-1"]
+        hub.stop()
+
+    def test_a_user_whose_messages_are_all_in_archived_chats_stays_though_no_device_is_theirs(
+            self, first_run, tmp_path, monkeypatch):
+        """What they wrote long ago is no longer in the log, only in the chats' files
+        (`docs/plans/APP_CHATS_PLAN.md`): that is still somebody who wrote."""
+        monkeypatch.setattr(chats_module, "SETTLE_SECONDS", 0)
+        monkeypatch.setattr(transcript_module, "CAP_ITEMS", 1)
+        hub, transport = first_run
+        hub.assistant = answering("ok")
+        frances = Member(transport, PIXEL, "Frances")
+        transport.submit("bubble-1", "hello", device=PIXEL)
+        assert wait_until(lambda: hub.assistant.requests and idle(hub, transport, frances))
+        transport.new_chat(PIXEL)
+        transport.send_text(frances.conversation, "The washing machine is done.")
+        assert frances.kinds() == ["notice"], "the log let go of the chat she wrote in"
+        Member(transport, PIXEL, "")                # the phone goes back to the owner's list
+        transport.stop()
+        hub, transport = self.restarted(tmp_path)
+        assert [user.id for user in transport.users.all()] == [frances.id]
+        hers = transport.transcript_of(frances.conversation)
+        oldest = hers.chats.before()[0][-1]
+        assert "bubble-1" in [item["id"] for item in hers.chat(oldest["id"])["items"]]
         hub.stop()
 
     def test_a_user_who_only_reads_stays_while_a_device_is_theirs(self, first_run, tmp_path):

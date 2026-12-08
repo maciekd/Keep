@@ -1,11 +1,14 @@
-"""The app chat's item log: sequence numbers, replay from a cursor, the cap, listeners, the file."""
+"""The app chat's item log: sequence numbers, replay from a cursor, the chats it is cut into and
+the cap that follows them, listeners, the file."""
 import json
 import threading
 from types import SimpleNamespace
 
 import pytest
 
+from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
+from interfaces.app.Chats import QUIET_SECONDS, SETTLE_SECONDS, Arrival
 from interfaces.app.Transcript import Subscription, Transcript
 
 
@@ -30,7 +33,25 @@ def transcript(tmp_path, clock):
 def replay(transcript, after=0, log=None):
     lines, subscription = transcript.subscribe(after, transcript.log if log is None else log, lambda: None)
     transcript.unsubscribe(subscription)
-    return lines[1:-1]    # without the line naming the log and the one that ends the catching up
+    # Without the line naming the log, the chats after it and the line that ends the catching up.
+    return lines[2:-1]
+
+
+def a_message_may_start_a_chat(transcript):
+    """What the transport tells the chats of a new item, in short: a chat may start at a
+    message of the user's, and that message is their word."""
+    def told(item):
+        user = item["kind"] == "user"
+        transcript.chats.added(item["order"], item["at"], Arrival(block=user, wrote=user, words=item.get("text", "")))
+    transcript.on_new = told
+
+
+def finished(item) -> bool:
+    return True
+
+
+def chat_ids(transcript) -> list[str]:
+    return [chat["id"] for chat in transcript.chats.before()[0]][::-1]
 
 
 def ids(lines):
@@ -110,12 +131,17 @@ class TestReplay:
         transcript.upsert("a", "user", text="hi")
         assert replay(transcript, after=99)[0] == {"reset": True}
 
-    def test_a_cursor_older_than_the_log_reaches_starts_over(self, transcript, monkeypatch):
+    def test_a_cursor_older_than_the_log_reaches_starts_over(self, transcript, clock, monkeypatch):
         monkeypatch.setattr(transcript_module, "CAP_ITEMS", 3)
+        a_message_may_start_a_chat(transcript)
         transcript.upsert("a", "user", text="1")
         cursor = replay(transcript)[-1]["seq"]
-        for name in "bcde":
+        transcript.upsert("b", "assistant", html="One.", final=True)
+        clock.now += QUIET_SECONDS
+        for name in "cde":
             transcript.upsert(name, "user", text=name)
+        clock.now += SETTLE_SECONDS
+        assert transcript.archive_chats(finished) == 1     # the chat of "a" and "b": the log lets go of it
         lines = replay(transcript, after=cursor)
         assert lines[0] == {"reset": True}
         assert ids(lines[1:]) == ["c", "d", "e"]
@@ -147,45 +173,185 @@ class TestReplay:
         assert replay(transcript, after=replay(transcript)[-1]["seq"]) == []
 
 
+class TestChats:
+    """The log is cut into chats (`docs/plans/APP_CHATS_PLAN.md`); what starts one is `Chats`' to say."""
+
+    def test_a_joining_listener_is_sent_the_chats_after_the_log_a_contract_with_the_apps(self, transcript):
+        transcript.upsert("a", "user", text="hi")
+        lines, _ = transcript.subscribe(0, "", lambda: None)
+        assert set(lines[0]) == {"log"} and set(lines[1]) == {"chats"}
+        (chat,) = lines[1]["chats"]
+        assert set(chat) == {"id", "title", "start", "at", "last"}
+        assert chat["start"] == transcript.item("a")["order"]
+
+    def test_an_empty_log_names_no_chat(self, transcript):
+        lines, _ = transcript.subscribe(0, "", lambda: None)
+        assert lines[1] == {"chats": []}
+
+    def test_a_listener_is_told_of_a_chat_that_starts_before_its_first_item(self, transcript):
+        _, subscription = transcript.subscribe(0, "", lambda: None)
+        transcript.upsert("a", "user", text="hi")
+        chats, item = subscription.drain()
+        assert [chat["start"] for chat in chats["chats"]] == [item["item"]["order"]]
+        assert "seq" not in chats, "the chats are outside the sequence numbers, as the working line is"
+
+    def test_an_item_that_joins_the_chat_in_progress_tells_no_chats(self, transcript):
+        transcript.upsert("a", "user", text="hi")
+        _, subscription = transcript.subscribe(0, "", lambda: None)
+        transcript.upsert("b", "assistant", html="Hello", final=True)
+        assert ids(subscription.drain()) == ["b"]
+
+    def test_a_chat_the_button_starts_is_told_to_whoever_listens(self, transcript):
+        transcript.upsert("a", "user", text="hi")
+        _, subscription = transcript.subscribe(0, "", lambda: None)
+        started = transcript.chats.new_chat()
+        (line,) = subscription.drain()
+        assert [chat["id"] for chat in line["chats"]][-1] == started["id"] and len(line["chats"]) == 2
+
+    def test_the_items_between_two_orders(self, transcript):
+        for name in "abcd":
+            transcript.upsert(name, "notice", html=name)
+        orders = {item["id"]: item["order"] for item in transcript.items()}
+        assert [item["id"] for item in transcript.between(orders["b"], orders["d"])] == ["b", "c"]
+        assert [item["id"] for item in transcript.between(orders["c"])] == ["c", "d"]
+
+    def test_a_chat_is_served_from_the_log_until_it_is_archived_and_from_its_file_after(self, transcript, clock):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("a", "user", text="is the car charged?")
+        transcript.upsert("b", "assistant", html="78 %.", final=True)
+        clock.now += QUIET_SECONDS
+        transcript.upsert("c", "user", text="and the door?")
+        first, second = chat_ids(transcript)
+        assert [item["id"] for item in transcript.chat(first)["items"]] == ["a", "b"]
+        assert [item["id"] for item in transcript.chat(second)["items"]] == ["c"]
+        clock.now += SETTLE_SECONDS
+        assert transcript.archive_chats(finished) == 1
+        transcript.amend("b", reaction="👍")       # the log's copy goes on living, the archive's does not
+        served = transcript.chat(first)
+        assert [item["id"] for item in served["items"]] == ["a", "b"] and "reaction" not in served["items"][1]
+        assert served["chat"]["id"] == first
+
+    def test_an_id_that_is_no_chats_serves_nothing(self, transcript):
+        transcript.upsert("a", "user", text="hi")
+        assert transcript.chat("0" * 32) is None
+
+    def test_a_chat_with_an_unfinished_item_waits_and_so_does_every_chat_after_it(self, transcript, clock):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("a", "user", text="one")
+        transcript.upsert("ask", "approval", token="t", outcome="")
+        clock.now += QUIET_SECONDS
+        transcript.upsert("b", "user", text="two")
+        clock.now += QUIET_SECONDS
+        transcript.upsert("c", "user", text="three")
+        clock.now += SETTLE_SECONDS
+        assert transcript.archive_chats(lambda item: item["id"] != "ask") == 0
+        transcript.amend("ask", outcome="Approved")
+        assert transcript.archive_chats(finished) == 2
+
+    def test_the_chats_are_there_again_after_a_restart(self, transcript, tmp_path, clock):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("a", "user", text="one")
+        clock.now += QUIET_SECONDS
+        transcript.upsert("b", "user", text="two")
+        transcript.flush(closed=True)
+        again = Transcript(tmp_path, autosave=False, clock=clock)
+        assert chat_ids(again) == chat_ids(transcript)
+        assert not again.chats.fresh
+
+    def test_the_orders_go_on_rising_when_the_logs_file_is_lost(self, transcript, tmp_path, clock):
+        """A chat's start is an order: one that started over would put new items into old chats."""
+        for name in "abc":
+            transcript.upsert(name, "user", text=name)
+        top = transcript.item("c")["order"]
+        transcript.flush(closed=True)
+        (tmp_path / transcript_module.FILE_NAME).unlink()
+        again = Transcript(tmp_path, autosave=False, clock=clock)
+        again.upsert("d", "user", text="after the loss")
+        assert again.item("d")["order"] > top
+        assert [item["id"] for item in again.chat(chat_ids(again)[-1])["items"]] == ["d"]
+
+
 class TestCap:
-    def test_items_past_their_age_go_when_a_new_one_arrives(self, transcript, clock):
+    """The cap is what the log aims at: it lets go of a whole chat at a time, and only of one
+    that is archived."""
+
+    def test_the_chat_in_progress_is_whole_however_old_and_however_long(self, transcript, clock, monkeypatch):
+        monkeypatch.setattr(transcript_module, "CAP_ITEMS", 2)
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("old", "user", text="long ago")
+        transcript.upsert("reply", "assistant", html="Yes.", final=True)
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        transcript.upsert("late", "notice", html="The washing machine is done.")
+        assert [item["id"] for item in transcript.items()] == ["old", "reply", "late"]
+
+    def test_a_closed_chat_stays_until_it_is_archived_and_goes_when_it_is_past_its_age(self, transcript, clock):
+        a_message_may_start_a_chat(transcript)
         transcript.upsert("old", "user", text="long ago")
         clock.now += transcript_module.MAX_AGE_SECONDS + 1
         transcript.upsert("new", "user", text="now")
+        assert [item["id"] for item in transcript.items()] == ["old", "new"]
+        assert transcript.archive_chats(finished) == 1
         assert [item["id"] for item in transcript.items()] == ["new"]
 
-    def test_a_dropped_photo_takes_its_file_along(self, transcript, clock, tmp_path):
-        url = transcript.add_media(b"jpeg-bytes", "jpg")
-        transcript.upsert("photo", "media", url=url, poster="")
-        media_id = url.rsplit("/", 1)[1]
-        assert transcript.media(media_id) == (b"jpeg-bytes", "image/jpeg")
+    def test_an_archived_chat_younger_than_the_cap_stays_in_the_log(self, transcript, clock):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("old", "user", text="yesterday")
+        clock.now += SETTLE_SECONDS
+        transcript.upsert("new", "user", text="now")
+        assert transcript.archive_chats(finished) == 1
+        assert [item["id"] for item in transcript.items()] == ["old", "new"]
+
+    def test_over_the_cap_an_archived_chat_goes_whole_when_a_new_item_arrives(self, transcript, clock, monkeypatch):
+        monkeypatch.setattr(transcript_module, "CAP_ITEMS", 3)
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("a", "user", text="one")
+        transcript.upsert("b", "assistant", html="1", final=True)
+        clock.now += QUIET_SECONDS
+        transcript.upsert("c", "user", text="two")
+        clock.now += SETTLE_SECONDS
+        assert transcript.archive_chats(finished) == 1
+        assert [item["id"] for item in transcript.items()] == ["a", "b", "c"]
+        transcript.upsert("d", "assistant", html="2", final=True)
+        assert [item["id"] for item in transcript.items()] == ["c", "d"]
+
+    def test_what_the_log_let_go_of_is_no_longer_among_the_chats_a_listener_is_sent(self, transcript, clock):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("old", "user", text="long ago")
         clock.now += transcript_module.MAX_AGE_SECONDS + 1
         transcript.upsert("new", "user", text="now")
-        assert transcript.media(media_id) is None
+        old, new = chat_ids(transcript)
+        _, subscription = transcript.subscribe(0, "", lambda: None)
+        transcript.archive_chats(finished)
+        (line,) = subscription.drain()
+        assert [chat["id"] for chat in line["chats"]] == [new]
+        assert [item["id"] for item in transcript.chat(old)["items"]] == ["old"], "its file still serves it"
 
-    def test_a_dropped_message_takes_its_pictures_along(self, transcript, clock):
-        url = transcript.add_media(b"jpeg-bytes", "jpg")
-        transcript.upsert("sent", "user", text="look", images=[{"url": url, "width": 4, "height": 3}])
-        media_id = url.rsplit("/", 1)[1]
-        clock.now += transcript_module.MAX_AGE_SECONDS + 1
-        transcript.upsert("new", "user", text="now", images=[])
-        assert transcript.media(media_id) is None
-
-    def test_a_dropped_command_takes_the_file_of_its_result_along(self, transcript, clock):
-        url = transcript.add_media("Battery 78 %".encode(), "txt")
-        transcript.upsert("ran", "command", text="Checking the car", state="done", detail="done", result=url, images=[])
-        media_id = url.rsplit("/", 1)[1]
-        assert transcript.media(media_id)[0] == b"Battery 78 %"
-        clock.now += transcript_module.MAX_AGE_SECONDS + 1
-        transcript.upsert("new", "user", text="now")
-        assert transcript.media(media_id) is None
-
-    def test_a_command_without_a_result_drops_cleanly(self, transcript, clock):
-        transcript.upsert("ran", "command", text="Turning on the kitchen", state="done", detail="done", result="", images=[])
-        transcript.upsert("old", "command", text="Checking the car", state="running", detail="")
+    def test_a_chat_that_leaves_the_log_keeps_the_files_its_items_name(self, transcript, clock):
+        """The archive names them for good: a photo, a message's pictures, a command's result."""
+        a_message_may_start_a_chat(transcript)
+        photo = transcript.add_media(b"jpeg-bytes", "jpg")
+        sent = transcript.add_media(b"sent-bytes", "jpg")
+        result = transcript.add_media("Battery 78 %".encode(), "txt")
+        transcript.upsert("sent", "user", text="look", images=[{"url": sent, "width": 4, "height": 3}])
+        transcript.upsert("photo", "media", url=photo, poster="")
+        transcript.upsert("ran", "command", text="Checking the car", state="done", detail="done", result=result, images=[])
         clock.now += transcript_module.MAX_AGE_SECONDS + 1
         transcript.upsert("new", "user", text="now")
+        transcript.archive_chats(finished)
         assert [item["id"] for item in transcript.items()] == ["new"]
+        for address in (photo, sent, result):
+            assert transcript.media(address.rsplit("/", 1)[1]) is not None
+
+    def test_a_chat_whose_file_cannot_be_written_stays_in_the_log(self, transcript, clock, tmp_path):
+        a_message_may_start_a_chat(transcript)
+        transcript.upsert("old", "user", text="long ago")
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        transcript.upsert("new", "user", text="now")
+        folder = tmp_path / chats_module.FOLDER
+        assert not folder.exists()
+        folder.write_text("a file where the folder should be")
+        assert transcript.archive_chats(finished) == 0
+        assert [item["id"] for item in transcript.items()] == ["old", "new"]
 
 
 class TestMedia:
@@ -199,6 +365,7 @@ class TestMedia:
 class TestListeners:
     def test_a_listener_is_woken_with_each_change_and_the_working_line(self, transcript):
         woken = []
+        transcript.upsert("earlier", "notice", html="The chat in progress.")
         _, subscription = transcript.subscribe(0, "", lambda: woken.append(1))
         transcript.upsert("a", "user", text="hi")
         transcript.set_working({"phase": "waiting"})
@@ -208,6 +375,7 @@ class TestListeners:
         assert subscription.drain() == []
 
     def test_in_a_burst_the_newest_state_of_an_item_wins(self, transcript):
+        transcript.upsert("earlier", "notice", html="The chat in progress.")
         _, subscription = transcript.subscribe(0, "", lambda: None)
         for text in ("H", "He", "Hel"):
             transcript.upsert("reply", "assistant", html=text, final=False)
@@ -218,6 +386,7 @@ class TestListeners:
         assert lines[1]["item"]["html"] == "Hello"
 
     def test_a_removal_supersedes_the_changes_waiting_before_it(self, transcript):
+        transcript.upsert("earlier", "notice", html="The chat in progress.")
         _, subscription = transcript.subscribe(0, "", lambda: None)
         transcript.upsert("reply", "assistant", html="H", final=False)
         transcript.remove("reply")
@@ -435,16 +604,32 @@ class TestAUsersLog:
         address = other.add_media(b"jpeg-bytes", "jpg")
         assert transcript.media(media_id_of(address)) == (b"jpeg-bytes", "image/jpeg")
 
-    def test_a_log_that_trims_takes_only_its_own_media(self, transcript, clock):
+    def test_its_chats_are_kept_in_a_folder_of_its_own(self, transcript, tmp_path):
         other = transcript.for_user(self.USER)
+        transcript.upsert("a", "notice", html="for the owner")
+        other.upsert("b", "notice", html="for Charlotte")
+        transcript.flush()
+        other.flush()
+        folders = {path.name for path in (tmp_path / chats_module.FOLDER).iterdir()}
+        assert folders == {chats_module.OWNER_FOLDER, self.USER}
+        assert chat_ids(other) != chat_ids(transcript)
+
+    def test_dropped_it_takes_the_media_of_its_archived_chats_along_and_its_chats(self, transcript, clock, tmp_path):
+        """A chat the log let go of long ago still names files: they leave with the user."""
+        other = transcript.for_user(self.USER)
+        a_message_may_start_a_chat(other)
         mine = transcript.add_media(b"the owner's", "jpg")
         transcript.upsert("photo", "media", url=mine, poster="")
         theirs = other.add_media(b"charlotte's", "jpg")
-        other.upsert("old", "media", url=theirs, poster="")
+        other.upsert("old", "user", text="look", images=[{"url": theirs, "width": 4, "height": 3}])
         clock.now += transcript_module.MAX_AGE_SECONDS + 1
-        other.upsert("new", "notice", html="a week later")
+        other.upsert("new", "user", text="a week later")
+        assert other.archive_chats(finished) == 1 and [item["id"] for item in other.items()] == ["new"]
+        assert transcript.media(media_id_of(theirs)) is not None
+        other.drop()
         assert transcript.media(media_id_of(theirs)) is None
         assert transcript.media(media_id_of(mine)) is not None
+        assert not (tmp_path / chats_module.FOLDER / self.USER).exists()
 
     def test_dropped_it_takes_its_file_and_the_media_its_items_name_and_nothing_else(self, transcript, tmp_path):
         other = transcript.for_user(self.USER)

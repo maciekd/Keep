@@ -5,6 +5,8 @@ a reply names the text it answers (`quote`). `/app/reaction` is a thumb put on a
 Keep's, or taken back. `/app/device` is where a phone says how its notifications reach it
 (`docs/plans/APP_PUSH_PLAN.md`). `/app/dashboard` is the boxes of the app's Dashboard tab as they
 stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on screen.
+`POST /app/chat` is the app's new-chat button, `GET /app/chats` the chats older than the ones the
+event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
 
 Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
 stream says who is listening — `device`, the app's own id of the device, and `user`, the
@@ -20,7 +22,7 @@ from quart import Blueprint, Response, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from common.logging import info, trace
-from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, PicturesRefused, ReactionRefused
+from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, ChatRefused, PicturesRefused, ReactionRefused
 from interfaces.app.Devices import DeviceRefused
 from interfaces.chat.ChatTypes import DECISION_APPROVE, DECISION_DENY
 from interfaces.Interface import on_shutdown
@@ -163,6 +165,34 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict]) -> B
             return {"error": str(e)}, 400
         return {"ok": True}, 200
 
+    @bp.route('/chat', methods=['POST'])
+    async def new_chat():
+        body = await request.get_json(silent=True) or {}
+        try:
+            return {"chat": transport.new_chat(str(body.get('device') or ''))}, 200
+        except ChatRefused as e:
+            return {"error": str(e)}, 409
+
+    @bp.route('/chats')
+    async def chats():
+        try:
+            before = int(request.args['before']) if request.args.get('before') else None
+            limit = int(request.args.get('limit') or 0)
+        except ValueError:
+            return {"error": "before and limit must be numbers"}, 400
+        found, more = transport.chats_before(request.args.get('device', ''), before, limit)
+        trace(f"App chat: serving {len(found)} chat(s) before {before if before is not None else 'the end'}")
+        return {"chats": found, "more": more}, 200, {"Cache-Control": "no-store"}
+
+    @bp.route('/chat/<chat_id>')
+    async def chat(chat_id: str):
+        # An archived chat is read from its file: off the event loop.
+        found = await asyncio.to_thread(transport.chat, request.args.get('device', ''), chat_id)
+        if found is None:
+            return {"error": "no such chat"}, 404
+        trace(f"App chat: serving chat {chat_id[:8]} with {len(found['items'])} item(s)")
+        return found, 200, {"Cache-Control": "no-store"}
+
     @bp.route('/media/<media_id>')
     async def media(media_id: str):
         # One media folder for every user's list: the owner's transcript serves it all.
@@ -195,4 +225,4 @@ def register(app, transport: AppTransport, dashboard: Callable[[], dict]) -> Non
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/chat, /app/chats).")

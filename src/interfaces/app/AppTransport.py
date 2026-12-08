@@ -24,6 +24,13 @@ that alerts (`ChatHub.alert_channel`); the end of a reply, on the phone that ask
 `post_message` to a user by name. Whether somebody is looking is not tracked: a phone with
 the app on screen shows no notification.
 
+Each list is cut into chats (`Chats`, `docs/plans/APP_CHATS_PLAN.md`), which the assistant
+knows nothing of. The transport says of every new item whether a chat may start at it — the
+user's message, or what Keep puts in the list while no reply is being written there — starts
+one for the app's button (`new_chat`), archives the chats that are closed, and
+`IDLE_SECONDS` after a user's last message lets the idle pass (`ChatSplitter`) read what
+they wrote.
+
 The item kinds and their fields are a contract with the apps (`docs/plans/APP_CHAT_PLAN.md`).
 """
 import base64
@@ -37,9 +44,11 @@ from assistant.ChannelProfile import SOURCE_APP
 from assistant.commands.DebugCommands import DebugCommands
 from assistant import Destinations
 from assistant.Destinations import plain_text
+from assistant.Telemetry import Telemetry
 from common.ConfigManager import config
 from common.logging import error, info, trace
 from common.vault.Redactor import redact_for_storage
+from interfaces.app.Chats import IDLE_SECONDS, Arrival
 from interfaces.app.Devices import Devices
 from interfaces.app.Push import Sender
 from interfaces.app.Transcript import Transcript, new_id
@@ -119,12 +128,65 @@ def working_facts(progress: Progress) -> dict:
             "prefill": round(progress.prefill, 1), "commands": progress.commands}
 
 
+def unfinished(item: dict) -> Optional[dict]:
+    """What closes an item nobody is working on any more — a reply still streaming, a command
+    still running, a question still open —, None for one that is finished."""
+    kind = item["kind"]
+    if kind == KIND_ASSISTANT and not item.get("final"):
+        return {"final": True}
+    if kind == KIND_THINKING and not item.get("done"):
+        return {"done": True}
+    if kind == KIND_COMMAND and item.get("state") == STATE_RUNNING:
+        return {"state": STATE_FAILED, "detail": INTERRUPTED}
+    if kind in (KIND_APPROVAL, KIND_SECRET) and not item.get("outcome"):
+        return {"outcome": NO_LONGER_PENDING}
+    return None
+
+
+def said(item: dict) -> str:
+    """The words of an item somebody wrote: the user's message, Keep's reply or notice, a
+    picture's caption. "" for everything else."""
+    kind = item["kind"]
+    if kind == KIND_USER:
+        return item.get("text") or ""
+    if kind in (KIND_ASSISTANT, KIND_NOTICE):
+        return plain_text(item.get("html") or "")
+    if kind == KIND_MEDIA:
+        return plain_text(item.get("caption") or "")
+    return ""
+
+
+def arrival(item: dict, replying: bool) -> Arrival:
+    """What a new item means for the chats: one may start at the user's message, and at
+    what Keep puts in the list while no reply is being written there."""
+    user = item["kind"] == KIND_USER
+    block = user or not replying
+    return Arrival(block=block, wrote=user, words=said(item) if block else "")
+
+
+def arrivals(items: list[dict]) -> list[tuple[int, float, Arrival]]:
+    """The same for a list from before chats, where nobody noted when a reply was being
+    written: an item counts as part of one when it is a reply's own kind, or follows the
+    message, the thinking or the command a reply goes on after."""
+    found, before = [], None
+    for item in items:
+        replying = item["kind"] in (KIND_ASSISTANT, KIND_THINKING, KIND_COMMAND) or before in (
+            KIND_USER, KIND_THINKING, KIND_COMMAND)
+        found.append((item["order"], item["at"], arrival(item, replying)))
+        before = item["kind"]
+    return found
+
+
 class PicturesRefused(Exception):
     """The pictures sent with a message cannot be taken: why, in a few words the app shows."""
 
 
 class ReactionRefused(Exception):
     """A reaction that cannot be taken: why, in a few words."""
+
+
+class ChatRefused(Exception):
+    """A new chat that cannot be started now: why, in a few words."""
 
 
 class AppDraft:
@@ -214,13 +276,17 @@ class AppTransport(ChatTransport):
     channel = "app"
 
     def __init__(self, transcript: Transcript, devices: Optional[Devices] = None, sender: Optional[Sender] = None,
-                 users: Optional[Users] = None):
+                 users: Optional[Users] = None, splitter=None):
         self.transcript = transcript            # the owner's; the media of every list is served from it
         self.devices = devices if devices is not None else Devices()
         self.users = users if users is not None else Users()
         self.users.created = self._user_created
         self.users.dropped = self._user_dropped
         self._sender = sender if sender is not None else Sender(self.devices)
+        if splitter is None:
+            from interfaces.app.ChatSplitter import ChatSplitter    # it reads the items by this module's kinds
+            splitter = ChatSplitter()
+        self._splitter = splitter
         self._hub = None
         # The other users' transcripts by user id, opened when first needed, and the
         # destinations registered for the users; guarded by _lists.
@@ -230,22 +296,30 @@ class AppTransport(ChatTransport):
         self._wanted: Optional[list] = None
         self._serving = False
         self._wiped = False     # `//wipe` ran: a list opened from now on is kept nowhere either
+        self._passes: dict[str, threading.Timer] = {}   # per conversation, the idle pass that waits for its hour
         # Per conversation, whose reply is being written; guarded by _turns.
         self._turns = threading.Lock()
         self._state: dict[str, _Turns] = {}
+        self._adopt(CONVERSATION, transcript)
 
     def start(self, hub) -> None:
         self._hub = hub
         for user in self.users.all():
             transcript = self.transcript_of(conversation_of(user.id))
-            wrote = any(item["kind"] == KIND_USER for item in transcript.items())
+            # What they wrote long ago is in their archived chats, no longer in the log.
+            wrote = any(item["kind"] == KIND_USER for item in transcript.items()) or transcript.chats.archived() > 0
             if not wrote and not self.users.linked(user.id):
                 # A name typed once and corrected leaves nothing behind.
                 self.users.drop(user.id, "they never wrote and no device is theirs")
-        for conversation, transcript in self._all_transcripts():
-            self._settle(conversation, transcript)
         with self._lists:
             self._serving = True
+        for conversation, transcript in self._all_transcripts():
+            self._settle(conversation, transcript)
+            transcript.archive_chats(lambda item: unfinished(item) is None)
+            waiting = transcript.chats.waiting()
+            if waiting is not None:
+                # What a user wrote before the stop is read when its half hour is over, a minute from now at the least.
+                self._await_pass(conversation, max(60.0, waiting + IDLE_SECONDS - time.time()))
         self._sync_destinations()
         info(f"App chat transport started (/app, a conversation per user: the owner and {len(self.users.all())} more).")
 
@@ -257,6 +331,9 @@ class AppTransport(ChatTransport):
             for destination in self._registered:
                 Destinations.release(destination)
             self._registered, self._wanted = [], None
+            for timer in self._passes.values():
+                timer.cancel()
+            self._passes = {}
         for _, transcript in self._all_transcripts():
             transcript.set_working(None)
             transcript.flush(closed=True)
@@ -283,12 +360,90 @@ class AppTransport(ChatTransport):
             transcript = self._transcripts.get(user)
             if transcript is None:
                 transcript = self._transcripts[user] = self.transcript.for_user(user)
+                self._adopt(conversation_of(user), transcript)
                 if self._wiped:
                     transcript.wiped()
                 elif self.users.get(user) is None:
                     info(f"App chat: [{conversation}] is no user's conversation, what is written there is not kept")
                     transcript.drop()
             return transcript
+
+    # --- the chats a list is cut into ---------------------------------------------------------
+
+    def _adopt(self, conversation: str, transcript: Transcript) -> None:
+        """A list's chats are told of every new item from now on; a list from before chats is
+        cut by the clock first."""
+        chats = transcript.chats
+        if chats.fresh:
+            items = transcript.items()
+            if items:
+                chats.replay(arrivals(items))
+            else:
+                trace(f"App chat [{conversation}]: an empty list, its first item starts its first chat")
+        chats.began = lambda origin: Telemetry.get_instance().app_chat(origin)
+        transcript.on_new = lambda item: self._item_added(conversation, transcript, item)
+
+    def _item_added(self, conversation: str, transcript: Transcript, item: dict) -> None:
+        # Called by the transcript for an item that is new, under its lock.
+        with self._turns:
+            replying = self._turns_of(conversation).replying > 0
+        transcript.chats.added(item["order"], item["at"], arrival(item, replying))
+        transcript.archive_chats(lambda item: unfinished(item) is None)
+
+    def new_chat(self, device: str = "") -> dict:
+        """The app's new-chat button on *device*: a chat starts at the end of its user's list,
+        as the apps are sent one. `ChatRefused` while a reply is being written there — the
+        rest of it would land in the new chat."""
+        conversation = conversation_of(self.users.of(device))
+        with self._turns:
+            replying = self._turns_of(conversation).replying > 0
+        if replying:
+            info(f"App chat [{conversation}]: a new chat asked for while a reply is being written — refused")
+            raise ChatRefused("a reply is being written")
+        chat = self.transcript_of(conversation).chats.new_chat()
+        info(f"App chat [{conversation}]: the new-chat button, chat {chat['id'][:8]} is the one in progress")
+        return chat
+
+    def chats_before(self, device: str = "", before: Optional[int] = None, limit: int = 0) -> tuple[list[dict], bool]:
+        """The chats of *device*'s user that start before *before* (None: all), newest first,
+        and whether there are older ones."""
+        chats = self.transcript_of(conversation_of(self.users.of(device))).chats
+        return chats.before(before, limit) if limit else chats.before(before)
+
+    def chat(self, device: str, chat_id: str) -> Optional[dict]:
+        """A chat of *device*'s user with its items; None for an id that is none of theirs."""
+        return self.transcript_of(conversation_of(self.users.of(device))).chat(chat_id)
+
+    def _await_pass(self, conversation: str, delay: float = IDLE_SECONDS) -> None:
+        """The idle pass over a list is due *delay* from now, and no sooner whatever was set before."""
+        with self._lists:
+            if not self._serving:
+                return
+            waiting = self._passes.pop(conversation, None)
+            if waiting is not None:
+                waiting.cancel()
+            timer = self._passes[conversation] = threading.Timer(delay, self.run_pass, args=(conversation,))
+            timer.name = "appchatspass"
+            timer.daemon = True
+            timer.start()
+
+    def run_pass(self, conversation: str) -> None:
+        """The idle pass's hour for one list — the timer's body: the user has written nothing
+        for `IDLE_SECONDS`. A reply still being written puts it off."""
+        with self._lists:
+            self._passes.pop(conversation, None)
+        with self._turns:
+            replying = self._turns_of(conversation).replying > 0
+        if replying:
+            info(f"App chat [{conversation}]: the idle pass is due while a reply is being written, put off")
+            self._await_pass(conversation)
+            return
+        transcript = self.transcript_of(conversation)
+        try:
+            self._splitter.run(transcript, self.users.name_of(user_of(conversation)))
+        except Exception as e:
+            error(f"App chat [{conversation}]: the idle pass failed: {e!r}")
+        transcript.archive_chats(lambda item: unfinished(item) is None)
 
     def _all_transcripts(self) -> list[tuple[str, Transcript]]:
         with self._lists:
@@ -382,16 +537,8 @@ class AppTransport(ChatTransport):
         still streaming, a command still running or a question still open after a restart."""
         settled = 0
         for item in transcript.items():
-            kind = item["kind"]
-            if kind == KIND_ASSISTANT and not item.get("final"):
-                closed = {"final": True}
-            elif kind == KIND_THINKING and not item.get("done"):
-                closed = {"done": True}
-            elif kind == KIND_COMMAND and item.get("state") == STATE_RUNNING:
-                closed = {"state": STATE_FAILED, "detail": INTERRUPTED}
-            elif kind in (KIND_APPROVAL, KIND_SECRET) and not item.get("outcome"):
-                closed = {"outcome": NO_LONGER_PENDING}
-            else:
+            closed = unfinished(item)
+            if closed is None:
                 continue
             transcript.amend(item["id"], **closed)
             settled += 1
@@ -505,6 +652,7 @@ class AppTransport(ChatTransport):
         shown = {"quote": quote if len(quote) <= QUOTE_CHARS else quote[:QUOTE_CHARS] + "…"} if quote else {}
         transcript.upsert(item_id or new_id(), KIND_USER, text=text,
                           images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown)
+        self._await_pass(conversation)
         if self._hub is None:
             info("App chat: no chat hub attached, cannot send the message")
             self.send_text(conversation, "Sorry, the chat is not connected to the assistant.")
@@ -563,6 +711,7 @@ class AppTransport(ChatTransport):
             trace(f"App chat [{conversation}]: {item_id[:8]} has the reaction {reaction or 'none'} already, nothing changes")
             return True
         transcript.amend(item_id, reaction=reaction)
+        transcript.chats.wrote()
         if not reaction:
             info(f"App chat [{conversation}]: the reaction to {item_id[:8]} was taken back, which is no turn")
             return True

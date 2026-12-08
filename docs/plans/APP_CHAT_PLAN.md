@@ -48,6 +48,7 @@ next stream says otherwise. A stream without `device` is the owner's.
 | `{"seq": n, "remove": "<id>"}` | the item is gone (a discarded draft) |
 | `{"working": {…}}` / `{"working": null}` | the working line; not logged, not replayed |
 | `{"reset": true}` | the cursor is of another log or older than this one reaches: drop the local copy, a full replay follows |
+| `{"chats": [{…}, …]}` | the chats the list is cut into, after the `log` line and at every change — `APP_CHATS_PLAN.md`, with the routes `POST /app/chat`, `GET /app/chats` and `GET /app/chat/<id>` |
 | `{"live": true}` | the catching up is over; what follows happens while the app watches |
 | `{}` | every 15 s, so a dead connection is noticed |
 
