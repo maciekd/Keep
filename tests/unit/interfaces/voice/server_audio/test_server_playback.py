@@ -30,6 +30,14 @@ def playback():
     return _new_playback()
 
 
+@pytest.fixture(autouse=True)
+def wedge_check_timer():
+    """The wedge check's timer, held: a worker mock that stays alive is handed to it, and ten
+    seconds later the real one would run the stall forensics on this machine's audio."""
+    with patch(f"{MOD}.threading.Timer") as timer:
+        yield timer
+
+
 @pytest.fixture
 def mock_tui_console():
     """A Mock observer subscribed to the hub (the conftest fixture clears it afterwards)."""

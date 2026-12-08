@@ -159,9 +159,13 @@ class NamedParameterFormat(CommandFormat):
                 return pos if pos > 0 else -1
         return -1
 
+    def _close_at(self, buffer: str, start: int, streaming: bool = False) -> int:
+        """Where the closer of the block that opens at `start` stands, -1 without one."""
+        return buffer.find(self.CLOSE, start)
+
     def complete(self, buffer: str, streaming: bool = False) -> bool:
         start = buffer.find(self.OPEN)
-        return start >= 0 and buffer.find(self.CLOSE, start) >= 0
+        return start >= 0 and self._close_at(buffer, start, streaming) >= 0
 
     def call_end(self, buffer: str) -> int:
         """The whole block, invokes and all: `extract` re-renders the further invokes into its
@@ -169,7 +173,7 @@ class NamedParameterFormat(CommandFormat):
         without an invoke is a span too — read out to no call, so a reader drops it."""
         if self.extract(buffer)[1] is None:
             return -1
-        return buffer.find(self.CLOSE, buffer.find(self.OPEN)) + len(self.CLOSE)
+        return self._close_at(buffer, buffer.find(self.OPEN)) + len(self.CLOSE)
 
     def _cut_block(self, block: str, keep: int) -> str:
         """The block's first `keep` invokes, as written, under the closer again."""

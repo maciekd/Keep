@@ -32,6 +32,9 @@ MEANT = {
     "behind a line break tag after prose": f"On it.<br>{LAMP}",
     "behind a self-closing line break tag": f"On it.<BR />{LAMP}",
     "in a paragraph of its own": f"<p>On it.</p><p>{LAMP}</p>",
+    "behind a line break tag after a sentence in bold": f"**On it.**<br/>{LAMP}",
+    "behind a line break tag on the line under a list": f"- The hall is lit.\nOn it.<br>{LAMP}",
+    "behind two line break tags": f"On it.<br><br>{LAMP}",
 }
 
 MENTIONED = {
@@ -45,6 +48,14 @@ MENTIONED = {
     "behind a quote mark": f"> {LAMP}",
     "in bold inside a sentence": f"Say the word and I <b>{LAMP}</b> for you.",
     "behind a line break tag and words": f"On it.<br>Shall I {LAMP} now?",
+    "behind a line break tag in a table cell": f"| 20:50 | on<br>{LAMP} | ok |",
+    "behind a line break tag in a table row without its first bar": f"20:50 | on.<br>{LAMP} | ok",
+    "behind a line break tag in a list item": f"- Try this.<br>{LAMP}",
+    "behind a line break tag in a numbered item": f"1. The lamp.<br>{LAMP}",
+    "behind a line break tag in a quote": f"> Marcus wrote this.<br>{LAMP}",
+    "behind a line break tag inside a sentence": f"The docs say<br>{LAMP} turns it on.",
+    "in a paragraph tag inside a sentence": f"The docs say <p>{LAMP}</p> turns it on.",
+    "behind two line break tags in a list item": f"- Try this.<br><br>{LAMP}",
 }
 
 

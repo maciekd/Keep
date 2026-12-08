@@ -596,26 +596,56 @@ class CommandParser:
     _LINE_TAG_TAIL_RE = re.compile(r"<(?:/p?|p|b(?:r\s*/?)?)?", re.I)
     _LINE_TAG_TAIL_MAX = 8
 
-    @classmethod
-    def _line_start(cls, content: str, pos: int) -> int:
-        """Where the line that `pos` stands on begins."""
-        line = content.rfind("\n", 0, pos) + 1
-        for tag in cls._LINE_TAG_RE.finditer(content, line, pos):
-            line = tag.end()
-        return line
+    # The `mid_line` of every reader is the line so far where a call might start: falsy on a
+    # clear line, else its text (the ends of a long one), whatever the chunks it came in. A
+    # `<br>` or `<p>` ends the line only behind nothing or behind a sentence that ended: in a
+    # table cell, a list item, a quote, a heading or the middle of a sentence it is that
+    # line's markup, and a call behind it is a mention (the tag ran four of them, 2026-12-05).
+    _WORDS = "x"   # a caller's plain True: a line holding words of which no more is known
+    _MARKED_LINE_RE = re.compile(r"\s*(?:[|>#•]|[-*+]\s|\d+[.)]\s)")
+    _SENTENCE_END_RE = re.compile(r"[.!?:…][\s*_\"'”’)`]*\Z")
+    _LINE_ENDS = 32
 
     @classmethod
-    def _starts_line(cls, content: str, pos: int, mid_line: bool) -> bool:
+    def _line(cls, text: str) -> str:
+        """A line's text as the state that is kept of it: nothing while it holds only what may
+        stand before a call, its two ends when it is long — a bar between them is kept."""
+        if cls._LEAD_RE.fullmatch(text):
+            return ""
+        if len(text) <= 3 * cls._LINE_ENDS:
+            return text
+        middle = text[cls._LINE_ENDS:-cls._LINE_ENDS]
+        return text[:cls._LINE_ENDS] + ("|" if "|" in middle else " ") + text[-cls._LINE_ENDS:]
+
+    @classmethod
+    def _tag_ends(cls, line: str) -> bool:
+        """Whether a line break or paragraph tag behind `line` ends it."""
+        if not line:
+            return True
+        return "|" not in line and not cls._MARKED_LINE_RE.match(line) and cls._SENTENCE_END_RE.search(line) is not None
+
+    @classmethod
+    def _line_state(cls, content: str, pos: int, mid_line=False) -> str:
+        """The line so far at `pos`, the content's first line continuing the line `mid_line`."""
+        at = content.rfind("\n", 0, pos) + 1
+        line = "" if at else (mid_line if isinstance(mid_line, str) else cls._WORDS * bool(mid_line))
+        for tag in cls._LINE_TAG_RE.finditer(content, at, pos):
+            line = cls._line(line + content[at:tag.start()])
+            line = "" if tag.group().lower().startswith("</t") or cls._tag_ends(line) else line + tag.group()
+            at = tag.end()
+        return cls._line(line + content[at:pos])
+
+    @classmethod
+    def _starts_line(cls, content: str, pos: int, mid_line) -> bool:
         """Whether a call may start at `pos`: nothing but its wrapping stands before it on its
         line. The content's first line is the rest of a sentence when `mid_line`."""
-        line = cls._line_start(content, pos)
-        return (line > 0 or not mid_line) and cls._LEAD_RE.fullmatch(content, line, pos) is not None
+        return not cls._line_state(content, pos, mid_line)
 
     @classmethod
-    def mid_line_after(cls, text: str, mid_line: bool) -> bool:
-        """Whether reply text that was `mid_line` before `text` is inside a sentence after it."""
-        line = cls._line_start(text, len(text))
-        return (mid_line and line == 0) or cls._LEAD_RE.fullmatch(text, line) is None
+    def mid_line_after(cls, text: str, mid_line) -> str:
+        """The line so far after `text`, for reply text that was `mid_line` before it: falsy
+        on a clear line, else what a reader takes as its `mid_line`."""
+        return cls._line_state(text, len(text), mid_line)
 
     @classmethod
     def line_tag_tail(cls, text: str) -> int:
@@ -682,14 +712,15 @@ class CommandParser:
             pos = match.start()
             end = self.call_end(content[pos:])
             if self._starts_line(content[at:], pos - at, mid_line):
-                at, mid_line = (pos + end, False) if end > 0 else (pos + 1, True)
+                at, mid_line = (pos + end, False) if end > 0 else (pos + 1, self._WORDS)
                 continue
             written = end > 0 and "\n" not in content[pos:pos + end]
             before = content[max(pos - 2, 0):pos]
             glued = before[-1:].isalnum() or before[-1:] == "." or (before[-1:] == "_" and before[:-1].isalnum())
             if written and not glued:
                 found.append((pos, pos + end))
-            at, mid_line = (pos + end if written else match.end()), True
+            behind = pos + end if written else match.end()
+            at, mid_line = behind, self._line_state(content[at:], behind - at, mid_line)
         return found
 
     # A line that is a call and nothing else: a lowercase name, its parentheses (a

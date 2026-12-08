@@ -99,6 +99,44 @@ class TestAJsonBody:
     def test_null_arguments_are_no_arguments(self, fmt):
         assert fmt.extract(body({"name": "restart_server", "arguments": None}))[0][:2] == ("restart_server", [])
 
+    def test_an_invoke_quoted_in_an_argument_is_that_arguments_text(self, fmt):
+        quoting = "the syntax is <function=restart_server></function>"
+        block = body({"name": "remember", "arguments": {"text": quoting}})
+        assert fmt.extract_all(block) == [("remember", [quoting])]
+        stored = RescueFormat(KeepFormat(NAMES), [fmt]).rewritten(block)
+        assert KeepFormat(NAMES).extract_all(stored) == [("remember", [quoting])]
+
+    def test_a_whole_block_quoted_in_an_argument_is_that_arguments_text(self, fmt):
+        """The closer an argument quotes closes nothing: the block ends behind its JSON."""
+        quoting = "the syntax is " + render_call("restart_server", []) + ", closer and all"
+        block = body({"name": "remember", "arguments": {"text": quoting}})
+        reply = "Noted.\n" + block + "\nDone."
+        assert fmt.extract_all(reply) == [("remember", [quoting])]
+        assert fmt.call_end(block + "\nDone.") == len(block)
+        assert fmt.cut(reply, 1, after_last=True) == "Noted.\n" + block
+        stored = RescueFormat(KeepFormat(NAMES), [fmt]).rewritten(reply)
+        assert KeepFormat(NAMES).extract_all(stored) == [("remember", [quoting])] and stored.endswith("\nDone.")
+
+    @pytest.mark.parametrize("text", [
+        '{"note": "<function=restart_server>\\n</function>"}',
+        '{"name": "remember", "arguments": {"text": "<function=restart_server>\\n</function>"}',
+        '[{"name": "remember", "arguments": {"text": "<function=restart_server>\\n</function>"',
+    ])
+    def test_a_json_body_that_is_no_call_runs_no_invoke_it_quotes(self, fmt, text):
+        call, rest = fmt.extract(body(text) + "tail")
+        assert call is None and rest == "tail"
+        assert fmt.extract_all(body(text)) == [] and fmt.rewritten(body(text)) == body(text)
+
+    def test_a_cut_list_of_calls_keeps_the_ones_that_ran(self, fmt):
+        lamps = [{"name": "turn_on", "arguments": {"light_name": name}} for name in ("Hall", "Porch", "Attic")]
+        for reply in ("On it.\n" + body(lamps) + "\nDone.", "On it.\n" + OPEN + "\n" + json.dumps(lamps)):
+            for count in (1, 2):
+                for cutter in (fmt, RescueFormat(KeepFormat(NAMES), [fmt])):
+                    kept = cutter.cut(reply, count)
+                    assert fmt.extract_all(kept) == [("turn_on", [name]) for name in ("Hall", "Porch", "Attic")[:count]]
+                    assert kept.startswith("On it.\n") and "Done." not in kept
+            assert fmt.cut(reply, 3) == reply
+
     def test_a_stream_that_ends_inside_a_json_call_names_its_command(self, fmt):
         assert fmt.unterminated(f'{OPEN}\n{{"name": "dim", "argu') == "dim"
 
@@ -189,8 +227,6 @@ class TestAsARescueUnderKeepsSyntax:
         shown += processor.flush_buffer(None) or ""
         assert processor.calls == [("turn_on", ["Lamp"])] and shown.strip() == "On it."
 
-    @pytest.mark.xfail(strict=True, reason="RescueFormat.rewritten asks Qwen4Format.blocks for the invokes of the span, and "
-                                           "blocks reads closed blocks only: the call that ran is dropped from the stored turn")
     def test_a_block_the_reply_ends_in_is_stored_as_the_call_that_ran(self, processor):
         stored = processor.format.rewritten(self.UNCLOSED)
         assert KeepFormat(NAMES).extract_all(stored) == [("turn_on", ["Lamp"])] and OPEN not in stored
@@ -204,6 +240,15 @@ class TestAsARescueUnderKeepsSyntax:
             processor.flush_buffer(None)
             assert processor.calls == [("remember", [f"Qwen wrote {quoted}"])]
             assert processor.format.rewritten(reply) == reply
+
+    @pytest.mark.parametrize("size", [1, 7, 40, 1000])
+    def test_a_block_quoted_in_a_json_argument_runs_nothing_at_any_chunk_size(self, processor, size):
+        """The stream holds the first closer, the quoted one, with half the JSON still to come."""
+        quoting = "Qwen wrote " + render_call("restart_server", []) + " again"
+        block = body({"name": "remember", "arguments": {"text": quoting}})
+        shown = "".join(text for at in range(0, len(block), size) if (text := processor.process(block[at:at + size], None)))
+        shown += processor.flush_buffer(None) or ""
+        assert processor.calls == [("remember", [quoting])] and shown.strip() == ""
 
     def test_the_wrapper_puts_it_beside_keep_and_not_beside_the_qwen_formats(self):
         beside = lambda primary: {type(r) for r in RescueFormat.wrap(primary(NAMES)).rescues}
