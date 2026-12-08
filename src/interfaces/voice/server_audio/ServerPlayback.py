@@ -268,7 +268,16 @@ class ServerPlayback:
             self.audio_queue.put(None)
             return
         self.audio_queue.put(None)
-        self.audio_thread.join(timeout=2.0)
+        thread = self.audio_thread
+        thread.join(timeout=2.0)
+        if thread.is_alive():
+            # Stuck closing its stream, the worker holds PortAudio and the next reply over the
+            # speakers stalls unheard (2026-12-04: hung in sounddevice's stop at 22:56, found
+            # by the next request 32 minutes later). The wedge check finds it now.
+            error("Audio playback worker did not exit within 2s of the reply's end (wedged closing its "
+                  "stream?) — handing it to the wedge check.")
+            self.audio_thread = None
+            self._watch_abandoned(thread)
 
         trace("We're done playing sound - notify all clients to start listening for wake word again.")
         self.speech_analyzer.clean()
