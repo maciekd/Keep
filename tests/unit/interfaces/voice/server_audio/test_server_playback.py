@@ -30,6 +30,14 @@ def playback():
     return _new_playback()
 
 
+@pytest.fixture(autouse=True)
+def wedge_check_timer():
+    """The wedge check's timer, held: a worker mock that stays alive is handed to it, and ten
+    seconds later the real one would run the stall forensics on this machine's audio."""
+    with patch(f"{MOD}.threading.Timer") as timer:
+        yield timer
+
+
 @pytest.fixture
 def mock_tui_console():
     """A Mock observer subscribed to the hub (the conftest fixture clears it afterwards)."""
@@ -357,6 +365,23 @@ class TestFinishReply:
 
         watch.assert_called_once_with(wedged)
         playback.speech_analyzer.clean.assert_called_once()
+
+    def test_a_worker_wedged_in_its_last_write_keeps_its_stream_when_the_handler_stops(self, playback):
+        """The queue is empty while the last chunk is written, so a worker stuck there gets as
+        far as the join. Its stream is still open: closing it from the thread that kills the
+        handler — the next request — would block on the same wedge."""
+        wedged = self._running(playback)
+        playback.audio_stream = stream = Mock(active=True)
+
+        with patch(f"{MOD}.time.sleep"), patch(f"{MOD}.error"):
+            playback.finish_reply("Hello")
+            playback.stop()
+        stream.stop.assert_not_called()
+        stream.close.assert_not_called()
+
+        wedged.is_alive.return_value = False   # it came loose: nothing holds the stream any more
+        playback.stop()
+        stream.close.assert_called_once()
 
     def test_a_worker_that_exits_after_the_reply_is_not_watched(self, playback):
         exiting = Mock()
