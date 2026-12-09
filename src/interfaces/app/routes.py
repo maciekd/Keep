@@ -7,7 +7,8 @@ Keep's, or taken back. `/app/device` is where a phone says how its notifications
 stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on screen.
 `GET /app/memory` is the cards of its Memory tab and `GET /app/memory/<box>/<row>` one row's text
 (`assistant/MemoryView.py`, `docs/plans/APP_MEMORY_PLAN.md`): the owner's alone, so both name the
-device and a device that is another user's is refused.
+device and a device that is another user's is refused — and is told so beforehand, by `memory` on
+the first line of its event stream, so the app shows it no Memory tab.
 `POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
 screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
@@ -60,13 +61,17 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
     dashboard_shape = []    # the rows each box had when last asked: logged when it changes
     memory_shape = []
 
+    def reads_memory(device: str) -> bool:
+        """Whether the memory is this device's to read. It is the owner's alone; a request that
+        names no device is the owner's, as everywhere else. This is routing, as the users are:
+        there are no accounts to hold anybody to."""
+        return transport.users.of(device) == FIRST_OWNER
+
     def memory_refusal(device: str):
-        """The answer to a device that may not read the memory, None for one that may. The memory
-        is the owner's alone; a request that names no device is the owner's, as everywhere else.
-        This is routing, as the users are: there are no accounts to hold anybody to."""
-        who = transport.users.of(device)
-        if who == FIRST_OWNER:
+        """The answer to a device that may not read the memory, None for one that may."""
+        if reads_memory(device):
             return None
+        who = transport.users.of(device)
         info(f"App memory: refused for {transport.users.name_of(who)} — the memory is the owner's to read")
         return ({"error": f"Keep's memory is {transport.users.name_of(FIRST_OWNER)}'s to read."}, 403,
                 {"Cache-Control": "no-store"})
@@ -78,15 +83,19 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         except ValueError:
             return {"error": "after must be a number"}, 400
         log = request.args.get('log', '')
+        device = request.args.get('device', '')
         # Who is listening: the user is found or made and the device becomes theirs, off the event loop.
-        transcript, user = await asyncio.to_thread(transport.listen, request.args.get('device', ''),
-                                                   request.args.get('user', ''))
+        transcript, user = await asyncio.to_thread(transport.listen, device, request.args.get('user', ''))
+        memory_tab = reads_memory(device)
+        if not memory_tab:
+            trace(f"App chat: {user}'s stream is told the app has no Memory tab to show — the memory is the owner's to read")
 
         async def lines():
             loop = asyncio.get_running_loop()
             wake = asyncio.Event()
             backlog, subscription = transcript.subscribe(after, log, lambda: loop.call_soon_threadsafe(wake.set))
-            backlog[0] = {**backlog[0], "user": user}      # whose list this is, in the server's spelling
+            # Whose list this is, in the server's spelling, and whether the memory is theirs to read.
+            backlog[0] = {**backlog[0], "user": user, "memory": memory_tab}
             try:
                 for line in backlog:
                     yield _encode(line)

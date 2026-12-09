@@ -43,7 +43,7 @@ next stream says otherwise. A stream without `device` is the owner's.
 
 | Line | Meaning |
 |---|---|
-| `{"log": "<id>", "user": "<name>"}` | first: the log the sequence numbers are counted in — the app sends it back with its cursor — and whose list this is, in the server's spelling |
+| `{"log": "<id>", "user": "<name>", "memory": true}` | first: the log the sequence numbers are counted in — the app sends it back with its cursor —, whose list this is, in the server's spelling, and whether the memory is this device's to read: on `false` the app has no Memory tab (`APP_MEMORY_PLAN.md`) |
 | `{"seq": n, "item": {…}}` | the item with this id is now this (new or changed) |
 | `{"seq": n, "remove": "<id>"}` | the item is gone (a discarded draft) |
 | `{"working": {…}}` / `{"working": null}` | the working line; not logged, not replayed |

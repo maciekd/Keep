@@ -94,6 +94,7 @@ Additions to `APP_CHAT_PLAN.md`; nothing is removed or renamed.
 |---|---|---|
 | `GET /app/events` | `device`, `user` | who is listening: resolves the user, links the device, opens that user's list |
 | the `{"log": …}` line | `user` | whose list this is, by the server's spelling of the name |
+| the `{"log": …}` line | `memory` | whether the memory is this device's to read — the owner's alone; the app shows no Memory tab on `false` (`APP_MEMORY_PLAN.md`) |
 | `POST /app/send` | — (`device` and `user` are there) | goes to the conversation the device is linked to |
 | `POST /app/stop` | `device` | stops the reply of that device's conversation |
 | `POST /app/approval`, `/app/secret` | — | the token finds the prompt, in whichever list it stands |

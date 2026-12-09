@@ -36,9 +36,8 @@ rows in the same words.
   bold orange, as in the console. Nothing in the app reveals one.
 - A card shows every row it has, however many: nothing is folded away. The watch list is most
   urgent first, so what needs a look is at its top.
-- **The memory is the owner's to read.** On a device of any other user of the app the tab is
-  there and holds one line in place of the cards, saying whose it is; no row and no text
-  reaches that device.
+- **The memory is the owner's to read.** On a device of any other user of the app there is no
+  Memory tab: its icon is not in the tab bar, and no row and no text reaches that device.
 - While the first curation runs, the console's heads-up line stands over the cards.
 - A server from before the route: "This Keep server has no memory tab yet. Update it to see one
   here." A server that stops answering leaves the last cards up under a line saying so.
@@ -163,6 +162,13 @@ at all. A request that names no device is the owner's, as an app from before use
 everything else. This is routing, as the users are: there are no accounts, and whoever reaches
 the address can name the owner's device or none. The refusal is logged with the user it was for.
 
+**No tab to ask from.** The app is told before it asks: the first line of the event stream — the
+one that links the device — carries `memory`, the same check's answer (`true` for the owner's
+device, `false` for anybody else's). On `false` the app takes the Memory tab out of its tab bar,
+on `true` it puts it back, and it keeps the last answer on disk, so the bar is right from launch
+and changes only when the name in the settings moves the device to another user. A server from
+before the field sends none and the tab stays, with the 403's line in place of the cards.
+
 The app asks for the cards when the tab comes on screen and every ten seconds while it stays
 (the menu visible, the tab selected, the app active). A row's text is asked when it is tapped
 and is never sent with the cards.
@@ -176,7 +182,8 @@ In `Keep-Apple`, `Floxy AI/Classes/`:
 | `MenuScreen.swift` | `MenuTab.memory` between `dashboard` and `settings` (`brain.fill`, to be checked at the build), its page |
 | `Cards.swift` (new) | `Box`, `Badge`, `Meter`, `Dot`, `Hairline`, `Notice` out of `Dashboard.swift`, where they are private; and the asking — route, rhythm, the three troubles — as one generic model both tabs use |
 | `Dashboard.swift` | onto `Cards.swift` |
-| `Memory.swift` (new) | `MemoryTab`, the decoded cards, the four boxes. The first three share one row view, the Prompt box's grid: dot, name, bar, size, and for a procedure or memo its last use. A card shows all its rows. Both requests carry `device` (`Push.device`); a 403 puts the server's line in place of the cards and ends the asking until the tab comes on screen again |
+| `Memory.swift` (new) | `MemoryTab`, the decoded cards, the four boxes. The first three share one row view, the Prompt box's grid: dot, name, bar, size, and for a procedure or memo its last use. A card shows all its rows. Both requests carry `device` (`Push.device`); a 403 — a server that refuses and sent no `memory` on the stream — puts the server's line in place of the cards and ends the asking until the tab comes on screen again |
+| `MenuScreen.swift`, `AppModel.swift` | The tab bar holds `AppModel.tabs`: every tab, less Memory while the stream's `memory` was last `false` (`AppModel.memoryOffered`, kept in the defaults); a Memory tab that goes while it is up leaves the Chat tab up |
 | `Palette.swift` | `pink`, `yellowDim`, the five accents as a list |
 | `CLAUDE.md` | the routes and the sources |
 
@@ -249,6 +256,3 @@ eight rows; that was taken out the same day — every row is always shown.
 - The outline's parts (a section's sub-headings) as rows.
 - The Vault.
 - Search; editing or deleting from the app.
-- No Memory tab at all on a device that is not the owner's, instead of the tab with its one
-  line: the app learns whose it is only from its event stream, and a tab bar that changes its
-  tabs when the stream opens is its own piece of work.

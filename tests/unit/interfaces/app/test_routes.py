@@ -120,7 +120,7 @@ class TestEvents:
     def test_a_fresh_app_is_sent_the_log_and_whose_list_it_is_then_every_item(self, app, transport):
         transport.send_text(CONVERSATION, "The laundry is done.")
         lines = read_events(app, "/app/events", lambda line: "item" in line)
-        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus", "memory": True}
         assert [line["item"]["html"] for line in lines if "item" in line] == ["The laundry is done."]
 
     def test_what_happens_while_listening_arrives_on_the_open_stream(self, app, transport):
@@ -182,7 +182,7 @@ class TestEvents:
     def test_the_line_fields_are_a_contract_with_the_apps(self, app, transport):
         transport.transcript.upsert("bubble-1", "user", text="hi", images=[])
         lines = read_events(app, "/app/events", lambda line: "item" in line)
-        assert [sorted(line) for line in lines[:3]] == [["log", "user"], ["chats", "quiet"], ["item", "seq"]]
+        assert [sorted(line) for line in lines[:3]] == [["log", "memory", "user"], ["chats", "quiet"], ["item", "seq"]]
         assert set(lines[2]["item"]) == {"id", "kind", "at", "order", "text", "images"}
 
     def test_the_chats_line_and_a_chats_fields_are_a_contract_with_the_apps(self, app, transport):
@@ -605,20 +605,29 @@ class TestAListPerUser:
     def test_the_log_line_says_whose_list_it_is_in_the_servers_spelling_a_contract_with_the_apps(self, app, transport):
         read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
         lines = read_events(app, self.stream_as("%20charlotte", device=IPHONE), lambda line: "live" in line)
-        assert set(lines[0]) == {"log", "user"}
+        assert set(lines[0]) == {"log", "user", "memory"}
         assert lines[0]["user"] == "Charlotte"
+
+    def test_the_log_line_says_whether_the_memory_is_the_devices_to_read_a_contract_with_the_apps(self, transport, hub):
+        """What the app shows or leaves out its Memory tab by: the stream's word is the memory routes' own."""
+        app = Quart(__name__)
+        routes.register(app, transport, no_boxes, SimpleNamespace(snapshot=lambda: {"notice": None}))
+        hers = read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
+        owners = read_events(app, self.stream_as("Marcus", device=IPHONE), lambda line: "live" in line)
+        assert (hers[0]["memory"], owners[0]["memory"]) == (False, True)
+        assert [get(app, f"/app/memory?device={device}")[0] for device in (IPAD, IPHONE)] == [403, 200]
 
     def test_a_stream_that_names_no_device_is_the_owners_whatever_user_it_carries(self, app, transport):
         """An app from before users sends neither; a name alone makes nobody's device anybody's."""
         transport.send_text(CONVERSATION, "For the owner.")
         lines = read_events(app, "/app/events?user=Charlotte", lambda line: "item" in line)
-        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus", "memory": True}
         assert [line["item"]["html"] for line in lines if "item" in line] == ["For the owner."]
 
     @pytest.mark.parametrize("query", ["user=Charlotte", "device=x&user=Charlotte", "device=&user=Charlotte"])
     def test_a_name_on_a_stream_without_a_usable_device_makes_nobody(self, app, transport, query):
         lines = read_events(app, f"/app/events?{query}", lambda line: "live" in line)
-        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus", "memory": True}
         assert transport.users.all() == []
         assert transport.transcript.items() == []
         assert Destinations.find("Charlotte") is None and Destinations.find("Marcus") is None
@@ -636,7 +645,7 @@ class TestAListPerUser:
     def test_back_under_the_owners_name_the_device_is_shown_the_owners_list_again(self, app, transport):
         read_events(app, self.stream_as("Charlotte"), lambda line: "live" in line)
         lines = read_events(app, self.stream_as("Marcus"), lambda line: "live" in line)
-        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus"}
+        assert lines[0] == {"log": transport.transcript.log, "user": "Marcus", "memory": True}
         assert transport.users.of(IPAD) == ""
 
     def test_what_is_written_into_a_users_list_arrives_on_their_open_stream_alone(self, app, transport):
