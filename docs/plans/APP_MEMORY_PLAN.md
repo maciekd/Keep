@@ -135,7 +135,7 @@ contract with the apps.
 | `notice` | `label`, `text` while the first curation runs, else null |
 | `bank`, `procedures`, `memos`, `watch` | each `size` ("12.3 KB"), `facts`, `rows`, `empty` (what to say with no rows: "No memos saved yet.") |
 | a fact | `label`, `value`, `state`, `details` |
-| a row of the first three | `id`, `name`, `size` ("1.2k"), `share` (0–1 of the largest), `accent` (the section's index); the bank's notes row has `kind: "notes"`; a procedure and a memo add `when`, `used` ("3d", "never"), `idle` |
+| a row of the first three | `id`, `name`, `size` ("1.2k"), `share` (0–1 of the largest), `accent` (the section's index); the bank's notes row has `kind: "notes"`; the procedures and the memos come the last loaded first, the never loaded after them by name, and each adds `when`, `used` ("3d", "never"), `idle` |
 | a watch row | `id`, `name`, `state`, `status`, `reason`, `next` ("in 2h 5m", "3h late"), `progress` (0–1 of the cadence gone, above 1 when late, null when not polled), `last`, `every`, `due`, `due_state` (`none`, `soon`, `passed`) |
 
 An `id` is a slug: a file's name, `WatchList.slug`, a section's title slugged (a second section

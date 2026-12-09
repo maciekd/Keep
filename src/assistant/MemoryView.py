@@ -462,8 +462,13 @@ def bank_text(path: str = None) -> Tuple[str, bool]:
         return f.read(), False
 
 
+def by_last_use(names: List[str], used: Dict[str, datetime]) -> List[str]:
+    """`names` as every screen lists them: the one the LLM loaded last first, the never loaded after them by name."""
+    return sorted(sorted(names), key=lambda name: (name in used, used.get(name, datetime.min)), reverse=True)
+
+
 def _doc_files(store) -> List[Tuple[str, str]]:
-    return [(name, (store.read(name) or "").strip()) for name in store.names()]
+    return [(name, (store.read(name) or "").strip()) for name in by_last_use(store.names(), store.last_used())]
 
 
 def docs_text(store, files: List[Tuple[str, str]] = None) -> str:
@@ -640,7 +645,7 @@ class MemoryView:
         return Reading(lines, bands, count, measure(lines), document, [] if missing else _bank_rows(document), missing=missing)
 
     def docs(self, store) -> Reading:
-        """Every procedure, or every memo, in full: each a section under its name."""
+        """Every procedure, or every memo, in full: each a section under its name, the last used first."""
         files = _doc_files(store)
         text = docs_text(store, files)
         return self._keep(store.PLURAL, (text,), lambda: self._read_docs(store, files, text))
@@ -651,8 +656,10 @@ class MemoryView:
         document = self._parse(lines, {}, DOCS_TOP_LEVEL)
         sections = [heading for heading in document.headings if heading.depth == 0]
         taken, rows, texts = set(), [], {}
+        # A row's id is its name's, whatever was loaded since: an app opens the row it listed.
+        ids = {name: _unique(slug(mask(name)), taken) for name in sorted(name for name, _ in files)}
         for heading, (name, own) in zip(sections, files):
-            row_id = _unique(slug(mask(name)), taken)
+            row_id = ids[name]
             rows.append(Row(row_id, heading.title, heading.size, heading.accent, ROW_SECTION, heading.line, heading.until))
             texts[row_id] = mask(own) + "\n"
         trace(f"Memory view: {len(rows)} {store.PLURAL} read, {len(lines)} line(s)")

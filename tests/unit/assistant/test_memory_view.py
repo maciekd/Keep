@@ -280,6 +280,26 @@ class TestDocsCards:
         assert [(row["id"], row["name"], row["when"], row["accent"]) for row in rows] == \
             [("courier", "courier", "rebooking a delivery", 0), ("shop-checkout", "shop-checkout", "paying at shop.example", 1)]
 
+    def test_the_rows_come_last_loaded_first_and_the_never_loaded_after_them_by_name(self, view):
+        for name in ("courier", "printer", "router", "shop", "tyres"):
+            Procedures.save(name, "a when", "step one")
+        used(Procedures, printer=timedelta(days=3), shop=timedelta(hours=5), courier=timedelta(days=20))
+        rows = view.snapshot(NOW)["procedures"]["rows"]
+        assert [row["name"] for row in rows] == ["shop", "printer", "courier", "router", "tyres"]
+        assert [row["accent"] for row in rows] == [0, 1, 2, 3, 4], "the text is in the rows' order"
+
+    def test_a_load_moves_a_row_to_the_top_and_its_id_still_opens_its_text(self, view):
+        Procedures.save("courier", "rebooking a delivery", "call the courier")
+        Procedures.save("shop", "paying at shop.example", "open the cart")
+        used(Procedures, courier=timedelta(hours=1))
+        before = view.snapshot(NOW)["procedures"]["rows"]
+        used(Procedures, courier=timedelta(hours=1), shop=timedelta(minutes=1))
+        after = view.snapshot(NOW)["procedures"]["rows"]
+        assert [row["name"] for row in before] == ["courier", "shop"]
+        assert [row["name"] for row in after] == ["shop", "courier"]
+        assert {row["name"]: row["id"] for row in before} == {row["name"]: row["id"] for row in after}
+        assert "open the cart" in view.document("procedures", "shop", NOW)["text"]
+
     def test_a_row_says_when_it_was_last_loaded_and_how_fresh_that_is(self, view):
         for name in ("courier", "printer", "router", "shop", "tyres"):
             Procedures.save(name, "a when", "step one")

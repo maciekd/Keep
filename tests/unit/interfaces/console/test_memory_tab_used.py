@@ -66,6 +66,13 @@ class TestTheUsedColumn:
         assert used_cell(tab, "shop") == "5m"
         assert used_cell(tab, "printer") == "never"
 
+    def test_the_outline_lists_the_last_loaded_first(self, tmp_path):
+        for name in ("courier", "printer", "shop"):
+            Procedures.save(name, "a when", "step one\nstep two")
+        used(Procedures, courier=timedelta(days=3), shop=timedelta(minutes=5))
+        outline = [re.search(r"● (\S+)", row).group(1) for row in rows(make(ProceduresTab, tmp_path)) if "● " in row]
+        assert outline == ["shop", "courier", "printer"]
+
     def test_the_outline_carries_column_titles(self, tmp_path):
         Procedures.save("courier", "a when", "step one")
         Procedures.save("shop", "a when", "step one")
