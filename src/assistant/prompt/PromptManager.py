@@ -183,7 +183,7 @@ class PromptManager:
     # these, by key.
     SECTION_ORDER = ("memory", "memory_recent", "procedures", "memos", "watchlist", "integrations", "trial", "vault", "voices", "weather",
                      "homeclaw",
-                     "precipitation", "home", "web", "calendar", "music", "music_zones", "car_info", "pool", "heat_pump", "phones")
+                     "precipitation", "home", "web", "calendar", "music", "music_zones", "car_info", "pool", "heat_pump", "linear", "phones")
     # The placeholder the data sections of the integrations fill, each under its own heading.
     DATA_BLOCK = "{INTEGRATION_DATA}"
     # The core's generators that run only while an integration (or a config key) is behind them.

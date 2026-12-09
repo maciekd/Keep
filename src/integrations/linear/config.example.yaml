@@ -1,0 +1,9 @@
+# Linear, the issue tracker: the user's issues listed, searched and read, and issues filed, updated and commented on.
+# Enable with "Linear" in enabled_integrations.
+# SETUP: the user makes a personal API key in Linear — Settings, "Security & access", "Personal API keys", "New API
+# key" — with read and write access (a read-only key lists and reads; Linear then refuses every write). Let the user
+# type it with config_request (linear.api_key), never in the chat. The key acts as that person: an issue it files
+# and a comment it posts carry their name, and it sees the teams they see.
+linear:
+  api_key: ""         # lin_api_…; empty until the user has typed it, the integration counts as not configured till then
+  default_team: ""    # the team new issues go to when none is named, by its key (ENG); not needed with one team

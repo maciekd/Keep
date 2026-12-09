@@ -282,7 +282,7 @@ CORE_TOOLKITS: tuple[Toolkit, ...] = (
 # The order of the index, which is part of the prompt: a toolkit keeps its place wherever its
 # file lives. A toolkit not named here (a new folder's) comes after these, by name.
 INDEX_ORDER = ("home", "cameras", "web", "browser", "x", "email", "imessage", "whatsapp", "telegram", "music", "photos", "dropbox", "google_drive", "location", "calendar",
-               "reminders", "weather", "timers", "watch", "cars", "husdata", "ferry", "history", "vault", "setup", "backup", "developer",
+               "reminders", "linear", "weather", "timers", "watch", "cars", "husdata", "ferry", "history", "vault", "setup", "backup", "developer",
                "homeclaw", "home_assistant",
                "local_integrations", "self_improvement", "voice")
 
@@ -304,7 +304,7 @@ CARRIED_SECTIONS: dict[str, str] = {key: t.name for t in TOOLKITS for key in t.s
 # The heading a carried section is sent under; the prompt's own heading for it, once.
 SECTION_HEADINGS = {"home": "HOME AUTOMATION DATA", "web": "WEB BROWSER", "weather": "WEATHER FORECAST",
                     "precipitation": "SHORT TERM PRECIPITATION", "music": "MUSIC", "music_zones": "MUSIC ZONES",
-                    "voices": "VOICES"}
+                    "voices": "VOICES", "linear": "LINEAR"}
 
 
 def offered(monitor=None) -> list[Toolkit]:

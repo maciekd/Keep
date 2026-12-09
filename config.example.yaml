@@ -8,7 +8,7 @@
 
 # Every integration is off until it is listed here (Web Access and the default TTS engine are on regardless).
 # Use the names list_integrations shows: Arlo, Aseko Pool, CalDAV, Google, Google Docs, iCloud, IMAP Mail, iMessage, Indigo,
-# HEOS, Microsoft 365, Philips Hue, Photos, Plejd, Reminders, Ring, Self Improvement, Sonos, Telegram Feed, Tesla, X, YR Weather.
+# HEOS, Linear, Microsoft 365, Philips Hue, Photos, Plejd, Reminders, Ring, Self Improvement, Sonos, Telegram Feed, Tesla, X, YR Weather.
 # The TTS engines voice speaks through are integrations too — ElevenLabs TTS (on by default on cloud AI),
 # Gemini TTS, Chirp 3 HD, Cartesia Sonic TTS, Fish Audio TTS, Grok TTS, Fish Local TTS (a local model, see
 # tts.fish_local), Supertonic TTS (on by default instead of
@@ -94,6 +94,8 @@ mail:
 # >> husdata: src/integrations/husdata/config.example.yaml
 
 # >> ferry: src/integrations/ferry/config.example.yaml
+
+# >> linear: src/integrations/linear/config.example.yaml
 
 # >> icloud: src/integrations/icloud/config.example.yaml
 
