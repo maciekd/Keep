@@ -307,7 +307,8 @@ class Telemetry:
 
     def app_chat(self, origin: str):
         """A chat began in a user's list of the app (`interfaces/app/Chats.py`): how — the
-        list's first, by the clock, by the app's button, by the idle pass. No title, no user."""
+        list's first, by the clock, by the app's button, by the idle pass, by the app coming on
+        screen over a chat long quiet (`return`). No title, no user."""
         if not self._on():
             return
         self._enqueue("app_chat", {"origin": origin})

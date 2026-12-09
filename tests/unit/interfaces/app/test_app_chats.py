@@ -19,6 +19,7 @@ from tests.unit.interfaces.app.household import IPAD
 from tests.unit.interfaces.chat.fakes import FakeAssistant, wait_until
 
 HOUR = 3600.0
+SOON = QUIET_SECONDS / 4    # a pause well inside the quiet that starts a chat
 
 
 @pytest.fixture(autouse=True)
@@ -122,9 +123,9 @@ class TestWhereAChatMayStart:
         turn(transport, "Is the car charged?")
         transport.send_text(CONVERSATION, "The washing machine is done.")
         notice = transport.transcript.items()[-1]["id"]
-        clock.now += QUIET_SECONDS - HOUR
+        clock.now += QUIET_SECONDS - SOON
         assert transport.react(notice, "👍")
-        clock.now += 2 * HOUR
+        clock.now += 2 * SOON
         transport.send_text(CONVERSATION, "The dryer is done.")
         assert len(chats_of(transport)) == 1
 
@@ -133,9 +134,9 @@ class TestWhereAChatMayStart:
         her_conversation = conversation_of(transport.users.resolve("Charlotte"))
         turn(transport, "Is the car charged?")
         turn(transport, "When is the dentist?", conversation=her_conversation)
-        clock.now += QUIET_SECONDS - HOUR
+        clock.now += QUIET_SECONDS - SOON
         turn(transport, "And the tyres?")
-        clock.now += HOUR
+        clock.now += SOON
         turn(transport, "And the hairdresser?", conversation=her_conversation)
         assert len(chats_of(transport)) == 1
         assert len(chats_of(transport, her_conversation)) == 2
@@ -200,6 +201,71 @@ class TestTheNewChatButton:
         turn(transport, "What is for dinner?")
         transport.new_chat()
         assert began == [chats_module.FIRST, chats_module.CLOCK, chats_module.BUTTON]
+
+
+class TestTheReturn:
+    """The app says it came on screen (`AppTransport.returned`), by itself or with a message."""
+
+    def test_back_after_a_long_quiet_what_is_sent_lands_in_a_chat_of_its_own(self, transport, clock):
+        turn(transport, "Is the car charged?")
+        clock.now += QUIET_SECONDS
+        chat = transport.returned()
+        message = turn(transport, "What is for dinner?")
+        first, second = chats_of(transport)
+        assert second["id"] == chat["id"] and ids(transport, second)[0] == message
+
+    def test_back_sooner_the_chat_goes_on(self, transport, clock):
+        turn(transport, "Is the car charged?")
+        clock.now += QUIET_SECONDS - SOON
+        (only,) = chats_of(transport)
+        assert transport.returned()["id"] == only["id"] and len(chats_of(transport)) == 1
+
+    def test_while_a_reply_is_being_written_the_chat_goes_on_and_nothing_is_refused(self, transport, clock):
+        """A reply that took that long: the rest of it would land in the new chat."""
+        transport.transcript.upsert("bubble-1", "user", text="Is the car charged?", images=[])
+        transport.reply_started(CONVERSATION)
+        clock.now += QUIET_SECONDS
+        (only,) = chats_of(transport)
+        assert transport.returned()["id"] == only["id"] and len(chats_of(transport)) == 1
+        transport.begin_draft(CONVERSATION).finalize("78 %.")
+        transport.reply_finished(CONVERSATION)
+        assert len(chats_of(transport)) == 1
+
+    def test_it_is_the_return_of_its_devices_user_and_of_nobody_else(self, transport, clock):
+        transport.listen(IPAD, "Charlotte")
+        hers = conversation_of(transport.users.resolve("Charlotte"))
+        turn(transport, "Is the car charged?")
+        turn(transport, "What is for dinner?", conversation=hers)
+        clock.now += QUIET_SECONDS
+        chat = transport.returned(IPAD)
+        assert [c["id"] for c in chats_of(transport, hers)] == [chats_of(transport, hers)[0]["id"], chat["id"]]
+        assert len(chats_of(transport)) == 1
+
+    def test_a_list_nobody_wrote_in_has_no_chat_to_hand_back(self, transport):
+        assert transport.returned() is None
+
+    def test_a_message_that_is_the_return_too_lands_in_the_chat_the_app_drew_it_in(self, transport, clock):
+        """The app shows an empty chat before the server has answered its return. By the clock
+        alone the answer to what Keep sent would stand under it, however late."""
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        clock.now += QUIET_SECONDS
+        transport.submit("bubble-1", "What is for dinner?", returning=True)
+        first, second = chats_of(transport)
+        assert "bubble-1" not in ids(transport, first) and ids(transport, second)[0] == "bubble-1"
+
+    def test_without_the_word_the_same_message_joins_what_keep_sent(self, transport, clock):
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        clock.now += QUIET_SECONDS
+        transport.submit("bubble-1", "Thanks")
+        (only,) = chats_of(transport)
+        assert "bubble-1" in ids(transport, only)
+
+    def test_a_message_that_is_a_return_into_a_chat_still_going_joins_it(self, transport, clock):
+        turn(transport, "Is the car charged?")
+        clock.now += SOON
+        transport.submit("bubble-1", "And the other one?", returning=True)
+        (only,) = chats_of(transport)
+        assert "bubble-1" in ids(transport, only)
 
 
 class TestAListFromBeforeChats:

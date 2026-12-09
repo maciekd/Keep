@@ -8,7 +8,8 @@ stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on s
 `GET /app/memory` is the cards of its Memory tab and `GET /app/memory/<box>/<row>` one row's text
 (`assistant/MemoryView.py`, `docs/plans/APP_MEMORY_PLAN.md`): the owner's alone, so both name the
 device and a device that is another user's is refused.
-`POST /app/chat` is the app's new-chat button, `GET /app/chats` the chats older than the ones the
+`POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
+screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
 
 Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
@@ -44,6 +45,11 @@ MAX_REQUEST_BYTES = MAX_PICTURES * MAX_PICTURE_BYTES
 
 def _encode(line: dict) -> bytes:
     return json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+
+
+def _flag(value) -> bool:
+    """A yes in a JSON body or in a form's field, where it is the word."""
+    return value is True or str(value).lower() == "true"
 
 
 def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
@@ -120,7 +126,7 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
             # The pictures are re-encoded on the way in: off the event loop.
             taken = await asyncio.to_thread(transport.submit, str(body.get('id') or ''), str(body.get('text') or ''),
                                             str(body.get('user') or ''), pictures, str(body.get('device') or ''),
-                                            str(body.get('quote') or ''))
+                                            str(body.get('quote') or ''), _flag(body.get('returning')))
         except PicturesRefused as e:
             return {"error": str(e)}, 400
         if not taken:
@@ -187,8 +193,12 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
     @bp.route('/chat', methods=['POST'])
     async def new_chat():
         body = await request.get_json(silent=True) or {}
+        device = str(body.get('device') or '')
+        if _flag(body.get('returning')):
+            # Not the button: the app came on screen, and the rule is `Chats.returned`'s.
+            return {"chat": transport.returned(device)}, 200
         try:
-            return {"chat": transport.new_chat(str(body.get('device') or ''))}, 200
+            return {"chat": transport.new_chat(device)}, 200
         except ChatRefused as e:
             return {"error": str(e)}, 409
 

@@ -8,6 +8,7 @@ from interfaces.app.Chats import (QUIET_SECONDS, SETTLE_SECONDS, TITLE_CHARS, UN
                                   Refused, Stale)
 
 HOUR = 3600.0
+SOON = QUIET_SECONDS / 4    # a pause well inside the quiet that starts a chat
 
 
 class Clock:
@@ -103,9 +104,9 @@ class TestByTheClock:
 
     def test_the_quiet_is_counted_from_the_users_last_message_not_from_keeps(self, log, clock):
         first = log.user()
-        clock.now += QUIET_SECONDS - HOUR
+        clock.now += QUIET_SECONDS - SOON
         log.keep()
-        clock.now += HOUR
+        clock.now += SOON
         second = log.user()
         assert log.starts() == [first, second]
 
@@ -141,7 +142,7 @@ class TestByTheClock:
     def test_a_chat_the_user_wrote_in_is_cut_by_their_quiet_alone(self, log, clock):
         first = log.user()
         for _ in range(8):
-            clock.now += QUIET_SECONDS - HOUR
+            clock.now += QUIET_SECONDS - SOON
             log.user()
         log.keep()
         assert log.starts() == [first]
@@ -154,9 +155,9 @@ class TestByTheClock:
 
     def test_a_thumb_is_the_users_word_and_the_chat_is_not_quiet_after_it(self, log, chats, clock):
         first = log.user()
-        clock.now += QUIET_SECONDS - HOUR
+        clock.now += QUIET_SECONDS - SOON
         chats.wrote()
-        clock.now += 2 * HOUR
+        clock.now += 2 * SOON
         log.keep()
         assert log.starts() == [first]
 
@@ -256,6 +257,77 @@ class TestTheButton:
         notice = log.keep()
         assert [(c["id"], c["start"]) for c in log.all()][-1] == (chat["id"], notice)
         assert len(log.all()) == 2
+
+
+class TestTheReturn:
+    """The app came on screen (`Chats.returned`): a chat long quiet is left behind."""
+
+    def test_back_to_a_chat_long_quiet_an_empty_one_starts_after_everything_there_is(self, log, chats, clock):
+        last = log.user()
+        clock.now += QUIET_SECONDS
+        chat = chats.returned()
+        assert chat["start"] > last and chat["title"] == ""
+        assert [c["id"] for c in log.all()][-1] == chat["id"] and len(log.all()) == 2
+
+    def test_back_sooner_the_chat_in_progress_goes_on(self, log, chats, clock):
+        log.user()
+        (before,) = log.all()
+        clock.now += QUIET_SECONDS - 1
+        assert chats.returned()["id"] == before["id"] and len(log.all()) == 1
+
+    def test_the_quiet_is_counted_from_the_chats_last_item_whoever_it_is_from(self, log, chats, clock):
+        """What Keep sent an hour ago is not left behind, though the user's next message would start a chat."""
+        first = log.user()
+        clock.now += QUIET_SECONDS - SOON
+        log.keep()
+        clock.now += SOON
+        assert chats.returned()["start"] == first and len(log.all()) == 1
+        assert log.user() != first and len(log.all()) == 2
+
+    def test_a_thumb_is_no_quiet(self, log, chats, clock):
+        first = log.user()
+        clock.now += QUIET_SECONDS
+        chats.wrote()
+        clock.now += SOON
+        assert chats.returned()["start"] == first and len(log.all()) == 1
+
+    def test_back_again_to_the_empty_chat_it_is_the_same_chat(self, log, chats, clock):
+        log.user()
+        clock.now += QUIET_SECONDS
+        chat = chats.returned()
+        clock.now += 3 * QUIET_SECONDS
+        assert chats.returned() == chat and chats.new_chat() == chat
+        assert len(log.all()) == 2
+
+    def test_a_list_with_nothing_in_it_has_no_chat_to_come_back_to(self, chats):
+        assert chats.returned() is None and chats.before() == ([], False)
+
+    def test_what_arrives_after_it_lands_in_the_new_chat(self, log, chats, clock):
+        first = log.user()
+        clock.now += QUIET_SECONDS
+        chat = chats.returned()
+        notice = log.keep()
+        assert log.starts() == [first, notice] and log.all()[-1]["id"] == chat["id"]
+
+    def test_it_is_told_as_a_way_of_its_own_that_a_chat_began(self, log, chats, clock):
+        began = []
+        log.user()
+        chats.began = began.append
+        clock.now += QUIET_SECONDS - 1
+        chats.returned()
+        clock.now += 1
+        chats.returned()
+        assert began == [chats_module.RETURN]
+
+    def test_whoever_listens_is_told_of_the_chat_it_starts_and_of_no_return_that_starts_none(self, log, chats, clock):
+        first = log.user()
+        told = []
+        chats.changed = lambda: told.append(log.starts())
+        chats.returned()
+        assert told == []
+        clock.now += QUIET_SECONDS
+        chat = chats.returned()
+        assert told == [[first, chat["start"]]]
 
 
 class TestWhatTheAppsAreTold:
@@ -576,13 +648,13 @@ class TestTheIdlePass:
     def test_more_written_into_a_chat_the_pass_has_read_may_be_cut_off_it_or_left_in_it(self, log, chats, clock):
         first = log.user("the trip to Lisbon")
         log.recut([(first, "Lisbon trip")])
-        clock.now += HOUR
+        clock.now += SOON
         second = log.user("is the car charged?")
         stretch = chats.stretch(60)
         assert stretch.front["title"] == "Lisbon trip" and [block["order"] for block in stretch.context] == [first]
         log.recut([(second, "The car")], continues=True, stretch=stretch)
         assert log.starts() == [first]
-        clock.now += HOUR
+        clock.now += SOON
         third = log.user("and the garage door?")
         assert log.recut([(third, "The garage")], continues=False) == 1
         assert log.starts() == [first, third] and log.titles() == ["Lisbon trip", "The garage"]
@@ -606,6 +678,27 @@ class TestTheIdlePass:
         second = log.user("and for dessert?")
         log.recut([(second, "Dessert")], continues=True)
         assert log.starts() == [first, second] and log.titles() == ["Dinner", "Dessert"]
+
+    def test_a_chat_a_return_started_is_the_passs_to_join_to_the_one_in_front(self, log, chats, clock):
+        """Unlike the button's: nobody asked for that cut, and a follow-up belongs to its chat."""
+        first = log.user("what is for dinner?")
+        log.recut([(first, "Dinner")])
+        clock.now += QUIET_SECONDS
+        chats.returned()
+        second = log.user("and for dessert?")
+        assert log.starts() == [first, second]
+        log.recut([(second, "Dessert")], continues=True)
+        assert log.starts() == [first]
+
+    def test_a_chat_a_return_started_stands_when_the_pass_finds_a_new_matter_in_it(self, log, chats, clock):
+        first = log.user("what is for dinner?")
+        log.recut([(first, "Dinner")])
+        clock.now += QUIET_SECONDS
+        chat = chats.returned()
+        second = log.user("is the car charged?")
+        log.recut([(second, "The car")])
+        assert log.starts() == [first, second] and log.titles() == ["Dinner", "The car"]
+        assert log.all()[-1]["id"] == chat["id"]
 
     def test_a_button_chat_whose_first_item_is_part_of_a_reply_can_still_be_read(self, log, chats):
         """The reply to a thumb lands first in the new chat: the pass must find the button's cut there."""
@@ -656,7 +749,7 @@ class TestTheIdlePass:
     def test_the_last_chat_is_quiet_by_its_own_users_words_after_a_cut(self, log, chats, clock):
         """Cut off behind the user's last message, what Keep sent is a chat they have not written in."""
         first = log.user("what is for dinner?")
-        clock.now += HOUR
+        clock.now += SOON
         notice = log.keep("The washing machine is done.")
         log.recut([(first, "Dinner"), (notice, "Laundry")])
         clock.now += 3 * QUIET_SECONDS
@@ -665,9 +758,9 @@ class TestTheIdlePass:
 
     def test_a_thumb_since_the_cut_still_counts_for_the_last_chat(self, log, chats, clock):
         first = log.user("what is for dinner?")
-        clock.now += HOUR
+        clock.now += SOON
         notice = log.keep("The washing machine is done.")
-        clock.now += HOUR
+        clock.now += SOON
         chats.wrote()
         log.recut([(first, "Dinner"), (notice, "Laundry")])
         clock.now += QUIET_SECONDS

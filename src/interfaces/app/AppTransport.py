@@ -27,7 +27,8 @@ the app on screen shows no notification.
 Each list is cut into chats (`Chats`, `docs/plans/APP_CHATS_PLAN.md`), which the assistant
 knows nothing of. The transport says of every new item whether a chat may start at it — the
 user's message, or what Keep puts in the list while no reply is being written there — starts
-one for the app's button (`new_chat`), archives the chats that are closed, and
+one for the app's button (`new_chat`) and for an app that comes on screen over a chat long
+quiet (`returned`), archives the chats that are closed, and
 `IDLE_SECONDS` after a user's last message lets the idle pass (`ChatSplitter`) read what
 they wrote.
 
@@ -404,6 +405,22 @@ class AppTransport(ChatTransport):
         info(f"App chat [{conversation}]: the new-chat button, chat {chat['id'][:8]} is the one in progress")
         return chat
 
+    def returned(self, device: str = "") -> Optional[dict]:
+        """The app on *device* came on screen: the chat in progress of its user's list as the
+        apps are sent one — a new, empty one when the last had been quiet for `QUIET_SECONDS`
+        (`Chats.returned`). None for a list with no chat. Never while a reply is being written:
+        the chat it is written in goes on."""
+        return self._returned(conversation_of(self.users.of(device)))
+
+    def _returned(self, conversation: str) -> Optional[dict]:
+        chats = self.transcript_of(conversation).chats
+        with self._turns:
+            replying = self._turns_of(conversation).replying > 0
+        if replying:
+            info(f"App chat [{conversation}]: the app is back while a reply is being written, the chat goes on")
+            return chats.current()
+        return chats.returned()
+
     def chats_before(self, device: str = "", before: Optional[int] = None, limit: int = 0) -> tuple[list[dict], bool]:
         """The chats of *device*'s user that start before *before* (None: all), newest first,
         and whether there are older ones."""
@@ -625,7 +642,7 @@ class AppTransport(ChatTransport):
     # --- from the apps ------------------------------------------------------------------------
 
     def submit(self, item_id: str, text: str, user: str = "", pictures: list = (), device: str = "",
-               quote: str = "") -> bool:
+               quote: str = "", returning: bool = False) -> bool:
         """A message typed in an app, under the id the app gave its bubble, with the pictures
         staged beside it (their bytes): a text message, or a photo message carrying every
         picture with the text as its caption, as the console sends one. *device* is the phone
@@ -633,7 +650,9 @@ class AppTransport(ChatTransport):
         (the owner's for a device that is nobody's, where *user* is who wrote it), and
         the end of its reply is a notification there. *quote* is the text of the message it
         was written as a reply to, as the app showed it: the bubble carries it and the turn
-        is told, as for a reply in Telegram. False for an empty message;
+        is told, as for a reply in Telegram. *returning* says the app came on screen and has
+        not yet heard which chat is in progress: the message is its return too (`returned`),
+        so it lands in the chat the app drew it in. False for an empty message;
         `PicturesRefused` for pictures that cannot be taken. An id the list already holds is
         an app sending again what did arrive: taken, and no second turn."""
         text = (text or "").strip()
@@ -650,6 +669,8 @@ class AppTransport(ChatTransport):
         jpegs = self._as_jpegs(pictures)
         quote = (quote or "").strip()
         shown = {"quote": quote if len(quote) <= QUOTE_CHARS else quote[:QUOTE_CHARS] + "…"} if quote else {}
+        if returning:
+            self._returned(conversation)
         transcript.upsert(item_id or new_id(), KIND_USER, text=text,
                           images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown)
         self._await_pass(conversation)

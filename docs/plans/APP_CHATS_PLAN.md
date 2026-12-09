@@ -8,6 +8,12 @@ The idle pass ran once on the real `smart` tier over a made-up list: it cut at t
 subject and joined a follow-up written five hours later to its chat. Not yet seen: a tap on a
 row or on the button, a phone, a Mac, and any of it against a running Keep.
 
+The return (2026-12-09), seen in an iPhone simulator against the real `/app` routes over a
+made-up list: launched over a chat five hours old the app opened on an empty pane and the
+server started the chat; launched over the same with a message of Keep's waiting, it showed the
+chat with the message under "New" and asked nothing. Not yet seen: back from the background on
+a phone, a Mac made active, a message sent from the empty pane before the server answered.
+
 ## Why
 
 The app's chat is one list that never ends, and the menu's Chat tab is an empty page
@@ -29,6 +35,9 @@ and what was said by voice or in Telegram is in no chat.
   before it is in the Chat tab.
 - **A new-chat button**, top right of the chat's bar: an empty screen, and the chat that was on
   it is the first row of the tab.
+- **Coming back after half an hour, the app opens on an empty chat** (added 2026-12-09): the chat
+  that was on screen had nothing new in it for that long. Something Keep sent meanwhile is on
+  screen instead. An empty chat shows the title of the one before it, and a tap opens that.
 - **The Chat tab lists the chats**, newest first under day headings, each a title and a time. A
   tap puts that chat in the chat pane, with its title in the bar and a way back to the current
   one. Side by side (a Mac, an iPad) the list stands beside the chat and marks the one shown.
@@ -54,7 +63,8 @@ Each user of the app has chats of their own, as each has a transcript of their o
 
 ## When a chat starts
 
-**By the clock, in code.** A chat is quiet `QUIET_SECONDS` (4 hours) after the user's last
+**By the clock, in code.** A chat is quiet `QUIET_SECONDS` (30 minutes; 4 hours until
+2026-12-09, shortened with the return) after the user's last
 message or thumb in it. The first block start after that opens the next chat, whoever it is
 from. A chat the user has not written in is not quiet that way: what Keep sends collects in
 it, and their answer to it stands under what it answers, whenever it comes. Such a chat takes
@@ -66,6 +76,34 @@ one chat that never closes, and the log — trimmed only of archived chats — w
 until something arrives. Pressed again while it is empty, it is the same chat. While a reply is
 being written the button is refused (409), since the rest of that reply would land in the new
 chat.
+
+**By the return** (added 2026-12-09). The clock's cut falls at the user's next message, so an
+app opened after the quiet showed the old chat until they wrote, and swapped the screen under the
+message just sent. The app now says when it comes on screen — launched, back from the
+background, on a Mac made the active app — with `POST /app/chat` and `returning`, and
+`Chats.returned` starts an empty chat when the one in progress has had no item and no thumb for
+`QUIET_SECONDS`, measured from its last item whoever it is from: what Keep sent an hour ago is
+not left behind. Not while a reply is being written. The chat is empty as the button's is, but
+its origin is `return` and the idle pass may take the cut back: a follow-up written into it is
+joined to the chat before, which the button's never is.
+
+The app does not wait for the answer (`ChatModel.arrived` there). The stream's `chats` line
+carries `quiet`, the server's `QUIET_SECONDS`, which the app keeps on disk; coming on screen
+over a chat whose last item is that old, it draws an empty pane at once — a chat the server
+has not made yet — and asks once the stream is live and it has heard everything it missed. The
+server stays the one that cuts:
+
+- the `chats` line names another chat in progress — the server's own cut, or the answer to the
+  return: the empty pane is that chat's, and nothing moves on screen;
+- an item arrives after the ones the app held — Keep wrote while the app was away, or the
+  server did not cut: the empty pane goes and the chat in progress is back, with what is new;
+- the answer names the chat that was in progress: the same;
+- a message sent before any of that carries `returning` too, and `submit` applies the rule
+  before it adds the message, so it lands in the chat the app drew it in whether the first
+  request arrived or not.
+
+An app whose server sends no `quiet` does none of this, and a server asked by an app from
+before the return never hears `returning`.
 
 **By what was said** — the idle pass, below.
 
@@ -122,7 +160,7 @@ Chats are kept for good:
   items name. They go only with a user who leaves (`Transcript.drop`) and with `//wipe`.
 
 `cache/app_chats/<owner|user id>/index.json` is a user's chats — each one's `id`, `start`, `at`,
-`last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`) and whether it is
+`last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`, `return`) and whether it is
 archived, with the block starts of the stretch not yet archived, how far the pass has read and
 the highest `order` seen — and `<chat id>.json` an archived chat's items. `Backups.py` lists
 the folder for `//wipe` and the backup. The orders never start over: a transcript whose file
@@ -146,7 +184,7 @@ Added to `APP_CHAT_PLAN.md`'s; nothing of it changes. A chat on the wire:
 
 | Line | Meaning |
 |---|---|
-| `{"chats": [{…}, …]}` | the chats of the log as it stands, oldest first — after the `log` line, and again whenever one starts, is cut, merged or titled, and when the log lets go of one. It replaces what the app held |
+| `{"chats": [{…}, …], "quiet": 1800}` | the chats of the log as it stands, oldest first — after the `log` line, and again whenever one starts, is cut, merged or titled, and when the log lets go of one. It replaces what the app held. `quiet` is the seconds without an item after which a return starts a chat; absent from a server that starts none |
 
 An item belongs to the last chat whose `start` is not above its `order`, and the chat screen
 shows the items of the last chat. An app from before chats reads the line as nothing and shows
@@ -155,7 +193,8 @@ and the button and the tab's list once it has had one.
 
 | Route | |
 |---|---|
-| `POST /app/chat` | `device`. Starts a chat at the end of that device's user's list: 200 with `{"chat": {…}}`; 409 while a reply is being written |
+| `POST /app/chat` | `device`. Starts a chat at the end of that device's user's list: 200 with `{"chat": {…}}`; 409 while a reply is being written. With `"returning": true` it is the app coming on screen and never refused: 200 with the chat in progress — a new, empty one when the last was quiet — or `{"chat": null}` for a list with none |
+| `POST /app/send` | `returning` (`true`), from an app that came on screen and has not heard yet: the return's rule is applied before the message is added |
 | `GET /app/chats?device=…&before=<start>&limit=<n>` | `{"chats": […], "more": bool}`: the chats that start before `before`, newest first, and whether there are older ones — the tab's older pages (50 a page, 200 at most). The app asks from the oldest chat the stream gave it, so everything it is handed is archived and may be kept for good |
 | `GET /app/chat/<id>?device=…` | `{"chat": {…}, "items": […]}`: the chat and its items, in order — from its file when archived, from the log before. 404 for an id that is none of that user's |
 
@@ -212,7 +251,9 @@ When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT
 
 - **Sending from an earlier chat's page.** It lands in the current chat and the screen follows.
   If the jump surprises, that page has no composer.
-- **Four hours and ten minutes.** Both are constants.
+- **Thirty minutes and ten.** Both are constants. At thirty minutes what Keep sends on its own
+  half an hour after a request — a timer, "tell me when it is done" — opens a chat of its own,
+  and only a message of the user's brings the idle pass that may join it back.
 - **Messages that leave the screen** on a Mac whose window stayed open over the pass.
 - **The swap of the screen** when the clock starts a chat at a message just sent: the message
   stands under the earlier chat for a moment, then alone.
@@ -227,7 +268,9 @@ When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT
 - The answer one came back to. Writing after a long pause opens a new chat, and what Keep said
   before the pause is then a tap away in the tab instead of above the message. Decided
   2026-12-08 to build it so and solve it after: the end of the previous chat shown dimmed above
-  a new one, or a pull past the top that brings it in.
+  a new one, or a pull past the top that brings it in. Since the return (2026-12-09) the chat
+  is gone from the screen already when the app opens, and an empty chat names the one before
+  it as a first answer: one tap, for reading.
 - Renaming and deleting a chat by hand; searching them.
 - What the pictures, videos and command results of years take on disk, and what of an old chat
   may go first.

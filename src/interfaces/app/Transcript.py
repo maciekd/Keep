@@ -239,7 +239,9 @@ class Transcript:
     def _chats_line(self) -> dict:
         # Caller holds _lock.
         oldest = next(iter(self._entries.values()))["item"]["order"] if self._entries else None
-        return {"chats": self.chats.listed(oldest)}
+        # `quiet` is how long a chat is without an item before an app that comes on screen is
+        # given a new one (`Chats.returned`): the app shows that chat's empty pane at once.
+        return {"chats": self.chats.listed(oldest), "quiet": chats_module.QUIET_SECONDS}
 
     def _chats_changed(self) -> None:
         with self._lock:

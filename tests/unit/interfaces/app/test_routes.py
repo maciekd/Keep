@@ -20,6 +20,7 @@ from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
 from tests.unit.assistant.dashboard_fakes import GB, install, needs_mac, prompt_manager, reading, status
+from tests.unit.interfaces.app.chatting import Clock
 from tests.unit.interfaces.chat.fakes import FakeAssistant, wait_until
 from tests.unit.waiting import FAILURE_BOUND
 
@@ -181,7 +182,7 @@ class TestEvents:
     def test_the_line_fields_are_a_contract_with_the_apps(self, app, transport):
         transport.transcript.upsert("bubble-1", "user", text="hi", images=[])
         lines = read_events(app, "/app/events", lambda line: "item" in line)
-        assert [sorted(line) for line in lines[:3]] == [["log", "user"], ["chats"], ["item", "seq"]]
+        assert [sorted(line) for line in lines[:3]] == [["log", "user"], ["chats", "quiet"], ["item", "seq"]]
         assert set(lines[2]["item"]) == {"id", "kind", "at", "order", "text", "images"}
 
     def test_the_chats_line_and_a_chats_fields_are_a_contract_with_the_apps(self, app, transport):
@@ -200,6 +201,70 @@ class TestEvents:
         lines = read_events(app, "/app/events", lambda line: "live" in line and started or len(line.get("chats", [])) == 2,
                             act=lambda: started.append(transport.new_chat()))
         assert [chat["id"] for chat in lines[-1]["chats"]][-1] == started[0]["id"]
+
+
+class TestTheReturn:
+    """An app saying it came on screen: `POST /app/chat` with `returning`, the same word on a
+    message, and the time the stream tells it (`docs/plans/APP_CHATS_PLAN.md`, "By the return")."""
+
+    @pytest.fixture
+    def clock(self):
+        return Clock()
+
+    @pytest.fixture
+    def transport(self, tmp_path, clock):
+        return AppTransport(Transcript(tmp_path, autosave=False, clock=clock))
+
+    def told_quiet(self, app) -> float:
+        return read_events(app, "/app/events", lambda line: "live" in line)[1]["quiet"]
+
+    def test_the_quiet_the_stream_tells_is_when_a_return_starts_a_chat_a_contract_with_the_apps(
+            self, app, transport, clock):
+        """The app empties its pane by this number before it has asked."""
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        (only,) = transport.transcript.chats.before()[0]
+        clock.now += self.told_quiet(app) - 1
+        assert post(app, "/app/chat", {"returning": True}) == (200, {"chat": only})
+        clock.now += 1
+        status, answer = post(app, "/app/chat", {"returning": True})
+        assert status == 200 and set(answer) == {"chat"}
+        assert set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert answer["chat"]["id"] != only["id"] and answer["chat"]["title"] == ""
+
+    def test_a_return_is_never_refused_a_contract_with_the_apps(self, app, transport, clock):
+        """The button is, while a reply is being written; the app asks this without anybody having pressed anything."""
+        transport.transcript.upsert("bubble-1", "user", text="Is the car charged?", images=[])
+        (only,) = transport.transcript.chats.before()[0]
+        transport.reply_started(CONVERSATION)
+        clock.now += chats_module.QUIET_SECONDS
+        assert post(app, "/app/chat", {"returning": True}) == (200, {"chat": only})
+
+    def test_a_return_to_a_list_with_nothing_in_it_is_answered_with_no_chat_a_contract_with_the_apps(self, app):
+        assert post(app, "/app/chat", {"returning": True}) == (200, {"chat": None})
+
+    def test_a_return_names_its_device_and_is_that_users(self, app, transport, clock):
+        read_events(app, f"/app/events?device={IPAD}&user=Charlotte", lambda line: "live" in line)
+        hers = transport.transcript_of(conversation_of(transport.users.resolve("Charlotte")))
+        hers.upsert("bubble-1", "user", text="What is for dinner?", images=[])
+        transport.transcript.upsert("bubble-2", "user", text="Is the car charged?", images=[])
+        clock.now += chats_module.QUIET_SECONDS
+        answer = post(app, "/app/chat", {"device": IPAD, "returning": True})[1]
+        assert [chat["id"] for chat in hers.chats.before()[0]][0] == answer["chat"]["id"]
+        assert len(transport.transcript.chats.before()[0]) == 1
+
+    @pytest.mark.parametrize("send", [
+        lambda app, body: post(app, "/app/send", body),
+        lambda app, body: post_form(app, "/app/send", body, []),
+    ], ids=["json", "form"])
+    def test_a_message_says_it_is_a_return_by_the_word_true_a_contract_with_the_apps(
+            self, app, hub, transport, clock, send):
+        hub.assistant = FakeAssistant([RoundEnd("Pasta."), Done("Pasta.")])
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        clock.now += chats_module.QUIET_SECONDS
+        assert send(app, {"id": "bubble-1", "text": "What is for dinner?", "returning": "true"})[0] == 200
+        first, second = transport.transcript.chats.before()[0][::-1]
+        assert second["start"] == transport.transcript.item("bubble-1")["order"]
+        assert wait_until(lambda: hub.assistant.requests and not hub.session_for(transport, CONVERSATION).busy)
 
 
 class TestSend:
@@ -700,6 +765,13 @@ class TestChats:
         assert status == 200
         assert [chat["id"] for chat in transport.transcript_of(hers).chats.before()[0]][0] == answer["chat"]["id"]
         assert len(transport.transcript.chats.before()[0]) == 1
+
+    def test_the_buttons_chat_starts_however_little_time_has_passed_a_return_does_not(self, app, transport):
+        self.said(transport, "bubble-1", "Is the car charged?")
+        (only,) = transport.transcript.chats.before()[0]
+        status, answer = post(app, "/app/chat", {"returning": True})
+        assert (status, answer) == (200, {"chat": only})
+        assert post(app, "/app/chat", {})[1]["chat"]["id"] != only["id"]
 
     def three_chats(self, app, transport) -> list[str]:
         """Three chats in the owner's list, oldest first: their ids."""

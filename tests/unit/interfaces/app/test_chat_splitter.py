@@ -14,6 +14,7 @@ from interfaces.app.Transcript import Transcript
 from tests.unit.interfaces.app.chatting import Clock, ScriptedLLM, answer, chats_of, items_of, turn
 
 HOUR = 3600.0
+SOON = QUIET_SECONDS / 4    # a pause well inside the quiet that starts a chat
 
 
 @pytest.fixture
@@ -75,7 +76,7 @@ class TestWhatItReads:
 
     def test_what_keep_sent_unasked_is_a_message_a_chat_may_start_at(self, transport, splitter, llm, clock):
         turn(transport, "Is the car charged?")
-        clock.now += HOUR
+        clock.now += SOON
         transport.send_text(CONVERSATION, "The washing machine is done.")
         llm.replies = [answer((1, "The car"), (2, "Laundry"))]
         assert run(splitter, transport) == CUT
@@ -111,7 +112,7 @@ class TestWhatItReads:
         llm.replies = [answer((1, "The car")), answer((1, "The door"))]
         run(splitter, transport)
         assert run(splitter, transport) is None
-        clock.now += HOUR
+        clock.now += SOON
         later = turn(transport, "Is the front door locked?")
         unread = transport.transcript.chats.stretch(60).blocks
         assert [block["order"] for block in unread] == [transport.transcript.item(later)["order"]]

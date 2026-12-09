@@ -10,7 +10,8 @@ being written), so no cut falls between a message and its reply.
 
 A chat begins by the clock — the first block start after its user has been quiet for
 `QUIET_SECONDS`, or what Keep sends `UNANSWERED_SECONDS` into a chat its user has not written
-in —, by the app's button (`new_chat`) and by the idle pass, which reads the
+in —, by the app's button (`new_chat`), by the app coming on screen over a chat nothing has
+happened in for `QUIET_SECONDS` (`returned`) and by the idle pass, which reads the
 stretch written since its last run (`stretch`) and hands back where the subjects part
 (`recut`). A closed chat is archived (`due`, `archive`): its items are written once to a file
 of its own and nothing of it changes again, so the transcript may drop them.
@@ -31,7 +32,8 @@ from typing import Callable, NamedTuple, Optional
 
 from common.logging import error, info, trace
 
-QUIET_SECONDS = 4 * 3600        # after the user's last message, the next block start opens a chat
+QUIET_SECONDS = 30 * 60         # after the user's last message, the next block start opens a chat;
+                                # after a chat's last item, the app coming on screen does
 UNANSWERED_SECONDS = 24 * 3600  # into a chat its user has not written in, what Keep sends opens the next
 IDLE_SECONDS = 10 * 60          # after the user's last message, the idle pass reads what they wrote
 SETTLE_SECONDS = 24 * 3600      # after its last item, a closed chat is archived without the pass
@@ -41,8 +43,9 @@ MAX_PAGE = 200
 FOLDER = "app_chats"
 OWNER_FOLDER = "owner"
 INDEX_NAME = "index.json"
-# How a chat began: the first of a list, by the clock, by the app's button, by the idle pass.
-ORIGINS = (FIRST, CLOCK, BUTTON, PASS) = ("first", "clock", "button", "pass")
+# How a chat began: the first of a list, by the clock, by the app's button, by the idle pass,
+# by the app coming on screen.
+ORIGINS = (FIRST, CLOCK, BUTTON, PASS, RETURN) = ("first", "clock", "button", "pass", "return")
 _CHAT_ID = re.compile(r"^[0-9a-f]{32}$")
 
 
@@ -117,8 +120,8 @@ class Chats:
             if current is None or current["archived"]:
                 current, opened = self._open(order, at, FIRST if current is None else CLOCK), True
             elif current["last"] is None:
-                # The first item of a chat the button made: its start is this item's from now on,
-                # and a block start whatever the item is — the pass must find the button's cut.
+                # The first item of a chat the button or a return made: its start is this item's
+                # from now on, and a block start whatever the item is — the pass must find the cut.
                 told = current["start"] != order
                 current["start"], current["at"] = order, at
                 opened = True
@@ -160,6 +163,30 @@ class Chats:
             self.changed()
             return self._wire(chat)
 
+    def returned(self) -> Optional[dict]:
+        """The app came on screen: a chat in progress nothing has happened in for
+        `QUIET_SECONDS` — no item, no thumb — is left behind, and an empty one starts after
+        everything there is. The clock would cut there at the user's next message anyway; unlike
+        the button's, this cut is the idle pass's to take back. Hands back the chat in
+        progress, new or not; None for a list with none."""
+        with self._lock:
+            current = self._chats[-1] if self._chats else None
+            if current is None or current["archived"]:
+                trace(f"{self._name}: back to a list with no chat in progress")
+                return None
+            if current["last"] is None:
+                trace(f"{self._name}: back to a chat with nothing in it yet")
+                return self._wire(current)
+            now = self._clock()
+            still = now - max(current["last"], current["wrote"] or 0)
+            if still < QUIET_SECONDS:
+                trace(f"{self._name}: back {still / 3600:.1f} h after the last of the chat in progress, it goes on")
+                return self._wire(current)
+            info(f"{self._name}: back {still / 3600:.1f} h after the last of the chat in progress, a chat starts")
+            chat = self._open(self._top + 1, now, RETURN)
+            self.changed()
+            return self._wire(chat)
+
     def replay(self, arrivals: list) -> None:
         """A transcript from before chats: cut by the clock rule over its items —
         (order, at, `Arrival`) — as if each had just arrived, and told to nobody."""
@@ -191,6 +218,11 @@ class Chats:
         # The fields are a contract with the apps (docs/plans/APP_CHATS_PLAN.md).
         return {"id": chat["id"], "title": chat["title"], "start": chat["start"], "at": chat["at"],
                 "last": chat["last"] if chat["last"] is not None else chat["at"]}
+
+    def current(self) -> Optional[dict]:
+        """The chat in progress; None for a list with none."""
+        with self._lock:
+            return self._wire(self._chats[-1]) if self._chats and not self._chats[-1]["archived"] else None
 
     def listed(self, oldest: Optional[int]) -> list[dict]:
         """The chats of a log whose oldest item has the order *oldest* (None: it holds

@@ -179,14 +179,14 @@ class TestChats:
     def test_a_joining_listener_is_sent_the_chats_after_the_log_a_contract_with_the_apps(self, transcript):
         transcript.upsert("a", "user", text="hi")
         lines, _ = transcript.subscribe(0, "", lambda: None)
-        assert set(lines[0]) == {"log"} and set(lines[1]) == {"chats"}
+        assert set(lines[0]) == {"log"} and set(lines[1]) == {"chats", "quiet"}
         (chat,) = lines[1]["chats"]
         assert set(chat) == {"id", "title", "start", "at", "last"}
         assert chat["start"] == transcript.item("a")["order"]
 
     def test_an_empty_log_names_no_chat(self, transcript):
         lines, _ = transcript.subscribe(0, "", lambda: None)
-        assert lines[1] == {"chats": []}
+        assert lines[1]["chats"] == []
 
     def test_a_listener_is_told_of_a_chat_that_starts_before_its_first_item(self, transcript):
         _, subscription = transcript.subscribe(0, "", lambda: None)
