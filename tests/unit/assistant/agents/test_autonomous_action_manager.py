@@ -1714,10 +1714,57 @@ class TestUserInteractionGating:
         assert mgr.is_user_interaction_active() is True
         assert mgr._user_requests_in_flight == 1
 
-    def test_caffeinate_skips_iteration_when_user_active(self):
-        """The caffeinate loop must skip activity_check while a user request is
-        in flight or recently completed (regression test for the double-reply
-        bug where a 3-min caffeinate wakeup could fire on top of a user turn)."""
+    def _run_caffeine_loop(self, mgr, minutes: float, on_sleep=lambda clock: None) -> tuple[float, list[float]]:
+        """Run the caffeine loop in the test — a wake-up every 3 minutes for *minutes* — on a
+        clock its sleeps move, over the real activity_check; returns when the loop began and
+        when each check got to run."""
+        clock = [time.time()]
+        began = clock[0]
+        ran = []
+
+        def sleep(seconds):
+            clock[0] += seconds
+            on_sleep(clock[0])
+
+        mgr.running = True
+        mgr._caffeine_until = began + minutes * 60
+        mgr._caffeine_interval_minutes = 3
+        with patch.object(mgr, '_activity_check_inner', side_effect=lambda *a, **kw: ran.append(clock[0]) or "NO"), \
+             patch('assistant.agents.AutonomousActionManager.time', SimpleNamespace(time=lambda: clock[0], sleep=sleep)):
+            mgr._caffeine_loop()
+        return began, ran
+
+    def test_a_caffeine_wakeup_runs_once_a_request_that_just_ended_is_a_few_seconds_old(self):
+        """2026-12-09: a request had ended 51 s before a wake-up, which was skipped for it, and
+        the next one was three minutes away."""
+        mgr, _ = make_manager()
+
+        def a_request_ends_just_before_the_wakeup(now):
+            if not mgr.last_user_interaction_at:
+                mgr.last_user_interaction_at = now - 1
+
+        began, ran = self._run_caffeine_loop(mgr, minutes=4, on_sleep=a_request_ends_just_before_the_wakeup)
+        assert len(ran) == 1
+        assert 0 < ran[0] - (began + 180) < USER_INTERACTION_QUIET_PERIOD_SECONDS
+
+    def test_a_caffeine_wakeup_waits_for_the_request_in_flight_and_the_next_follows_an_interval_later(self):
+        mgr, _ = make_manager()
+        mgr.notify_user_interaction_started()
+        request_ends = time.time() + 200
+
+        def the_request_ends(now):
+            if mgr._user_requests_in_flight and now >= request_ends:
+                mgr.notify_user_interaction_ended()
+
+        began, ran = self._run_caffeine_loop(mgr, minutes=8, on_sleep=the_request_ends)
+        assert len(ran) == 2
+        assert request_ends < ran[0] < request_ends + USER_INTERACTION_QUIET_PERIOD_SECONDS
+        assert ran[1] - ran[0] == 180
+
+    def test_a_caffeine_wakeup_still_waiting_when_the_caffeine_wears_off_is_dropped(self):
+        """A request in flight to the end of the caffeinated time holds the wake-up to the
+        last (regression test for the double-reply bug where a 3-min caffeinate wakeup could
+        fire on top of a user turn)."""
         mgr, _ = make_manager()
         mgr.notify_user_interaction_started()  # active throughout
 
@@ -2318,7 +2365,7 @@ class TestACheckThatGaveWayRunsAgain:
 
         mgr.last_user_interaction_at -= 61
         self.wait_for_retries()
-        mgr.activity_check.assert_called_once_with(None, wakeup=None, due=None)
+        mgr.activity_check.assert_called_once_with(None, wakeup=None, due=None, quiet=60)
 
     def test_several_plain_checks_waiting_are_one_but_every_wake_up_keeps_its_own(self):
         mgr = self.manager()
@@ -2352,7 +2399,7 @@ class TestACheckThatGaveWayRunsAgain:
         wakeup = {"id": "w1", "reason": "the oven"}
         mgr._retry_when_quiet(None, wakeup, None, quiet=0)
         self.wait_for_retries()
-        mgr.activity_check.assert_called_once_with(None, wakeup=wakeup, due=None)
+        mgr.activity_check.assert_called_once_with(None, wakeup=wakeup, due=None, quiet=0)
 
         # the dropped plain check no longer stands in the way of the next one
         mgr.prompt_manager.is_night_mode_active.return_value = False

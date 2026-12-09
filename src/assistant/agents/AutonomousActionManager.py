@@ -31,6 +31,7 @@ USER_INTERACTION_QUIET_PERIOD_SECONDS = 60
 
 # A wake-up the user asked for ("in 15 seconds") waits only this long after their last request
 # — the full quiet period would hold a sub-minute wake-up back by a minute or more every time.
+# A caffeine wake-up waits the same: the loop was asked for because something is about to happen.
 SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS = 3
 
 # If the in-flight counter has been non-zero for longer than this without any
@@ -420,7 +421,7 @@ class AutonomousActionManager:
                 return
             info("The user is quiet — running the check that gave way again")
             try:
-                self.activity_check(prompt, wakeup=wakeup, due=due)
+                self.activity_check(prompt, wakeup=wakeup, due=due, quiet=quiet)
             except Exception as e:
                 error(f"Retried check failed: {type(e).__name__}: {e}")
 
@@ -514,7 +515,8 @@ class AutonomousActionManager:
 
     def activity_check(self, prompt: str | None = None, wakeup: dict | None = None,
                        due: list[tuple[WatchList.Item, datetime]] | None = None,
-                       started: float | None = None, nudge: Reactivation.Step | None = None) -> str:
+                       started: float | None = None, nudge: Reactivation.Step | None = None,
+                       quiet: float | None = None) -> str:
         """One autonomous check. *wakeup* is the schedule-file entry when the check is a
         scheduled wake-up, *due* the watch items (with the moment each reached) when the due
         watcher runs it: the instruction says so (SCHEDULED_WAKEUP_NOTE, DUE_ITEMS_NOTE).
@@ -523,7 +525,9 @@ class AutonomousActionManager:
         from what it searches for. *nudge* is the step of the reactivation schedule the periodic
         check carries when the owner has gone quiet (`Reactivation.note`); a check that gives
         way to the user is retried without it — whoever spoke may have been the owner, and the
-        next periodic check asks again."""
+        next periodic check asks again. *quiet* is how long the user must have been silent for
+        the check to start, when the caller knows better than the kind does (a caffeine
+        wake-up)."""
         started = time.time() if started is None else started
         kind = "scheduled wake-up" if wakeup else "watch poll" if due else "check"
         if not self.activity_check_lock.acquire(timeout=ACTIVITY_CHECK_LOCK_TIMEOUT_SECONDS):
@@ -534,7 +538,8 @@ class AutonomousActionManager:
             if nudge is not None:
                 Reactivation.unanswered(nudge, Reactivation.REASON_BUSY)
             return ""
-        quiet = SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS if wakeup else USER_INTERACTION_QUIET_PERIOD_SECONDS
+        if quiet is None:
+            quiet = SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS if wakeup else USER_INTERACTION_QUIET_PERIOD_SECONDS
         answered = False
         unanswered = Reactivation.REASON_FAILED     # what stands when the check raises
         self._check_refused = False
@@ -1162,11 +1167,31 @@ class AutonomousActionManager:
                 break
             wakeups += 1
             info(f"Caffeine wakeup #{wakeups}, {remaining / 60:.0f} min left")
-            if self.is_user_interaction_active():
-                info("Skipping caffeine wakeup — user interaction active or recent.")
-                continue
-            self.activity_check()
+            if not self._wait_for_quiet_while_caffeinated(wakeups):
+                break
+            self.activity_check(quiet=SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS)
         info(f"Caffeine wore off after {wakeups} wakeup(s).")
+
+    def _wait_for_quiet_while_caffeinated(self, wakeup: int) -> bool:
+        """Hold a caffeine wake-up while a request is in flight or has just ended, and say
+        whether it is still to run. On 2026-12-09 two of three wake-ups were skipped outright
+        for requests that had ended 51 and 54 s before, and what the loop was watching for
+        went unseen until somebody asked."""
+        quiet = SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS
+        waited = 0
+        while self.is_user_interaction_active(quiet):
+            if not self.running or self._caffeine_until <= time.time():
+                info(f"Caffeine wakeup #{wakeup} dropped after {waited} s of waiting for the user "
+                     f"to be quiet: {'the caffeine wore off' if self.running else 'the server is stopping'}")
+                return False
+            if not waited:
+                info(f"Caffeine wakeup #{wakeup} deferred — user interaction active or recent. "
+                     f"It runs once the user has been quiet for {quiet} s.")
+            time.sleep(quiet)
+            waited += quiet
+        if waited:
+            info(f"The user is quiet — caffeine wakeup #{wakeup} runs {waited} s late")
+        return True
 
     @staticmethod
     def _nightly_curation_due(now: datetime) -> bool:
