@@ -2556,9 +2556,10 @@ class TestFabricatedResults:
                      dsml.render_call("remember", [("text", TestFabricatedResults.NOTE, True)])),
         }
 
-    @pytest.mark.xfail(strict=True, reason="only Keep's and Claude's syntax say where a value is (`in_value`): a results "
-                                           "tag quoted in a parameter of a <tool_call> or DSML block cuts the reply inside "
-                                           "the call, which never runs")
+    @pytest.mark.wontfix(reason="only Keep's and Claude's syntax say where a value is (`in_value`): a results tag "
+                                "quoted in a parameter of a <tool_call> or DSML block cuts the reply inside the call, "
+                                "which never runs — an `in_value` for three more formats on the guard that cuts "
+                                "invented results: the risk of the fix is bigger than its value")
     @pytest.mark.parametrize("syntax", ["qwen", "qwen4 beside keep", "dsml"])
     @pytest.mark.parametrize("size", [1, 7, 1000])
     def test_the_tag_inside_a_parameter_of_a_qwen_or_dsml_block_is_the_value(self, processor, dm, ran, size, syntax):

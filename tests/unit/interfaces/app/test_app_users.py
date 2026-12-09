@@ -646,10 +646,11 @@ class TestWhatAListThatIsNobodysKeeps:
         assert [path.stem for path in (tmp_path / transcript_module.USERS_FOLDER).glob("*.json")] in ([], [charlotte.id])
         assert "a late word" not in charlotte.notices() and transport.transcript.items() == []
 
-    @pytest.mark.xfail(strict=True, reason="a picture or a command result written to the list of a user who has left "
-                                           "is put in the shared media folder (AppTransport._keep_picture / "
-                                           "_keep_result) before the dropped list takes its item, and nothing ever "
-                                           "deletes it: Transcript.drop says it is kept nowhere")
+    @pytest.mark.wontfix(reason="a picture or a command result written to the list of a user who has left is put "
+                                "in the shared media folder (AppTransport._keep_picture / _keep_result) before the "
+                                "dropped list takes its item, and nothing ever deletes it: Transcript.drop says it "
+                                "is kept nowhere — a stray file in a rare race, and three write paths to change: "
+                                "the risk of the fix is bigger than its value")
     def test_a_picture_and_a_result_on_their_way_to_a_user_who_left_leave_no_file(
             self, hub, transport, charlotte, tmp_path):
         transport.users.drop(charlotte.id, "asked to")
