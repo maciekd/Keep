@@ -285,9 +285,15 @@ class Chats:
             return True
 
     def archived(self) -> int:
-        """How many chats are archived — each one somebody wrote in."""
+        """How many chats are archived."""
         with self._lock:
             return self._tail()
+
+    def written(self) -> bool:
+        """Whether the user wrote in any chat, the archived ones included. An archived chat
+        alone says nothing: one that held only what Keep sent closes and is archived too."""
+        with self._lock:
+            return any(chat["wrote"] is not None for chat in self._chats)
 
     def archived_items(self, chat_id: str) -> Optional[list[dict]]:
         """The items of an archived chat, from its file; None when it cannot be read."""

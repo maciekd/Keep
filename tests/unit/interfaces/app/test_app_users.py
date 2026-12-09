@@ -550,6 +550,23 @@ class TestWhoStaysAndWhoLeaves:
         assert "bubble-1" in [item["id"] for item in hers.chat(oldest["id"])["items"]]
         hub.stop()
 
+    def test_a_name_typed_once_is_gone_though_what_keep_sent_there_is_in_an_archived_chat(
+            self, first_run, tmp_path, monkeypatch):
+        """A chat nobody wrote in closes and is archived as well: an archived chat is not
+        somebody who wrote."""
+        monkeypatch.setattr(chats_module, "UNANSWERED_SECONDS", 0)
+        monkeypatch.setattr(chats_module, "SETTLE_SECONDS", 0)
+        hub, transport = first_run
+        typo = Member(transport, IPAD, "Charlote")
+        Member(transport, IPAD, "Charlotte")
+        transport.send_text(typo.conversation, "Dinner is at seven.")
+        assert transport.transcript_of(typo.conversation).chats.archived() == 1, "nothing of the list was archived"
+        transport.stop()
+        hub, transport = self.restarted(tmp_path)
+        assert [user.name for user in transport.users.all()] == ["Charlotte"]
+        assert not self.user_file(tmp_path, typo.id).exists()
+        hub.stop()
+
     def test_a_user_who_only_reads_stays_while_a_device_is_theirs(self, first_run, tmp_path):
         hub, transport = first_run
         ingeborg = Member(transport, TABLET, "Ingeborg")
