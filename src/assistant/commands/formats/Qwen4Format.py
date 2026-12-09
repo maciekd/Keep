@@ -145,11 +145,12 @@ class Qwen4Format(QwenFormat):
         if not isinstance(name, str) or not name.strip():
             return None
         name = name.strip().lower()
-        wrapped = next((entry[key] for key in _WRAPPERS if key in entry), None)
-        if wrapped is None:
+        wrapper = next((key for key in _WRAPPERS if key in entry), None)
+        if wrapper is None:
             arguments = {key: value for key, value in entry.items()
                          if key not in ("name", "function") and not (key == "type" and value == "function")}
         else:
+            wrapped = entry[wrapper]
             arguments = self.arguments_dict(wrapped) if isinstance(wrapped, (str, dict)) else {}
         return name, self._pairs(name, arguments)
 

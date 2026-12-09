@@ -113,9 +113,6 @@ class TestACopyWhoseNameCarriesNoDate:
         assert ConfigBackups.prune() == 1
         assert _names(backups) == {undated.name, newest.name} and not stale.exists()
 
-    @pytest.mark.xfail(strict=True, reason="prune() keeps the last name of the sorted list for good, and a hand-named "
-                                           "config-<word>-before-migration.yaml sorts after every dated copy: the "
-                                           "newest real migration copy then goes after MIGRATION_DAYS")
     def test_a_hand_named_copy_does_not_cost_the_last_migrations_copy_its_keep(self, backups):
         own = backups / f"config-mine-{ConfigBackups.MIGRATION_LABEL}.yaml"
         own.write_text("owner_name: Marcus\n")

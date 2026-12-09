@@ -59,11 +59,12 @@ def _taken_at(backup: Path) -> Optional[float]:
 
 def prune() -> int:
     """Drop the copies past their keep; returns how many went."""
-    copies = sorted(folder().glob("config-*.yaml"))
+    # A name without a date is no copy taken here, whatever else it says: it has no place in either keep.
+    copies = sorted(c for c in folder().glob("config-*.yaml") if _taken_at(c) is not None)
     migrations = [c for c in copies if c.name.endswith(f"-{MIGRATION_LABEL}.yaml")]
     plain = [c for c in copies if c not in migrations]
     horizon = time.time() - MIGRATION_DAYS * 86400
-    stale = plain[:-KEPT] + [c for c in migrations[:-1] if (_taken_at(c) or horizon) < horizon]
+    stale = plain[:-KEPT] + [c for c in migrations[:-1] if _taken_at(c) < horizon]
     for copy in stale:
         copy.unlink()
     if not stale:

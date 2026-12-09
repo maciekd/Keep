@@ -94,8 +94,6 @@ class TestAJsonBody:
         assert fmt.extract(body({"name": "pr_feedback", "arguments": {"id": 72, "type": "works"}}))[0][1] == ["72", "works"]
         assert fmt.extract(body({"name": "turn_on", "arguments": {"light_name": "Lamp", "id": "call_1", "type": "object"}}))[0][1] == ["Lamp"]
 
-    @pytest.mark.xfail(strict=True, reason="_json_call reads `\"arguments\": null` as no wrapper at all, so the key itself "
-                                           "becomes an argument and the command is called with the text 'null'")
     def test_null_arguments_are_no_arguments(self, fmt):
         assert fmt.extract(body({"name": "restart_server", "arguments": None}))[0][:2] == ("restart_server", [])
 

@@ -481,12 +481,24 @@ def docs_text(store, files: List[Tuple[str, str]] = None) -> str:
     for name, text in files:
         # The "## name" here replaces the file's own "# name"; every heading in its body sits below that.
         body = text.removeprefix(f"# {name}\n").removeprefix("# ")
-        body = re.sub(r"(?m)^(#+)(?= )", lambda m: "#" * max(len(m.group(1)) + 1, 3), body)
-        if notes:
-            # The curator's "## Notes" is shown lower-case, like the names around it; the file keeps its spelling.
-            body = re.sub(rf"(?m)^#{re.escape(notes)}$", f"#{notes.lower()}", body)
-        parts += [f"## {name}", "", body.strip(), ""]
+        parts += [f"## {name}", "", _as_section(body, notes), ""]
     return "\n".join(parts) + "\n"
+
+
+def _as_section(body: str, notes: str) -> str:
+    """A file's body under its name: every heading one level further down, a line of a code fence
+    as it was written, and a fence the file leaves open closed — the files after it are no code."""
+    lines, fence = [], ""
+    for line in body.split("\n"):
+        if mark := MarkdownBlocks.FENCE.match(line):
+            fence = "" if fence else mark.group(1)
+        elif not fence:
+            line = re.sub(r"^(#+)(?= )", lambda m: "#" * max(len(m.group(1)) + 1, 3), line)
+            if notes and line == f"#{notes}":
+                # The curator's "## Notes" is shown lower-case, like the names around it; the file keeps its spelling.
+                line = f"#{notes.lower()}"
+        lines.append(line)
+    return "\n".join(lines).strip() + (f"\n{fence}" if fence else "")
 
 
 DOCS_TOP_LEVEL = 2      # every file is a section of its part, whatever headings its text has
@@ -827,7 +839,9 @@ def _bank_rows(document: MarkdownBlocks.Document) -> List[Row]:
         rows.append(Row(ROW_TOP, title, sum(len(line) for line in document.lines[:first]), 0, ROW_TOP, 0, first))
     for heading in sections:
         if heading.level == 0:
+            # The band's section runs to the end: a heading a note is written with is part of the notes.
             rows.append(Row(ROW_NOTES, heading.title, heading.size, MarkdownBlocks.BAND, ROW_NOTES, heading.line, heading.until))
+            break
         else:
             rows.append(Row(_unique(slug(heading.title), taken), heading.title, heading.size, heading.accent, ROW_SECTION,
                             heading.line, heading.until))
