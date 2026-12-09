@@ -28,6 +28,8 @@ def stores(tmp_path, monkeypatch):
     monkeypatch.setattr(Procedures, "LOG_DIR", tmp_path / "log" / "memory" / "procedures")
     monkeypatch.setattr(Memos, "DIR", tmp_path / "memory" / "memos")
     monkeypatch.setattr(Memos, "LOG_DIR", tmp_path / "log" / "memory" / "memos")
+    monkeypatch.setattr(Procedures, "USED_FILE", tmp_path / "cache" / "procedures_used.json")
+    monkeypatch.setattr(Memos, "USED_FILE", tmp_path / "cache" / "memos_used.json")
 
 
 @pytest.fixture
@@ -98,7 +100,7 @@ class TestEachTabShowsItsOwnPart:
 
     def test_a_missing_bank_says_so_instead_of_failing(self, bank, tmp_path):
         bank.memory_file_path = str(tmp_path / "memory" / "absent.md")
-        assert "absent.md" in text_of(bank)
+        assert "absent.md" in "".join(row.strip() for row in rows(bank))     # the path wraps where it will
         assert "Error" not in text_of(bank) and "Marcus likes tea." not in text_of(bank)
 
     def test_the_memos_tab_shows_the_memos_alone(self, tmp_path, redactor):
