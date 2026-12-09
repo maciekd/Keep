@@ -780,3 +780,44 @@ class TestShared:
         assert PHONE in "".join(MemoryView.shared().bank().lines)
         monkeypatch.setattr(Vault, "get_instance", classmethod(lambda cls: stocked))
         assert PHONE not in "".join(MemoryView.shared().bank().lines)
+
+
+def code_lines(document: dict) -> list[str]:
+    return ["".join(span["text"] for span in line) for block in document["blocks"] if block["kind"] == "code"
+            for line in block["lines"]]
+
+
+class TestTextsThatStrainTheReading:
+    """What a file's own text must not do to the rows around it."""
+
+    def test_a_closed_fence_in_one_procedure_leaves_the_others_their_rows(self, view):
+        Procedures.save("alarm", "arming the house", "```\narm --all\n```")
+        Procedures.save("boiler", "bleeding a radiator", "open the valve")
+        rows = view.snapshot(NOW)["procedures"]["rows"]
+        assert [row["name"] for row in rows] == ["alarm", "boiler"]
+        assert code_lines(view.document("procedures", "alarm", NOW)) == ["arm --all"]
+
+    @pytest.mark.xfail(strict=True, reason="a procedure that leaves a code fence open swallows the '## name' of every "
+                                           "file after it: they get no row and the card counts one procedure")
+    def test_a_fence_left_open_in_one_procedure_hides_none_of_the_others(self, view):
+        Procedures.save("alarm", "arming the house", "```\narm --all")
+        Procedures.save("boiler", "bleeding a radiator", "open the valve")
+        Procedures.save("courier", "rebooking a delivery", "call the courier")
+        card = view.snapshot(NOW)["procedures"]
+        assert [row["name"] for row in card["rows"]] == ["alarm", "boiler", "courier"]
+        assert all(view.document("procedures", row["id"], NOW) for row in card["rows"])
+
+    @pytest.mark.xfail(strict=True, reason="docs_text pushes every '# …' line of a file one level down, a comment "
+                                           "inside a code fence included: the screen shows '### install it'")
+    def test_a_comment_in_a_procedures_fence_is_shown_as_it_was_written(self, view):
+        Procedures.save("boiler", "bleeding a radiator", "Run:\n\n```sh\n# install it\nbrew install valve\n```")
+        assert code_lines(view.document("procedures", "boiler", NOW)) == ["# install it", "brew install valve"]
+
+    @pytest.mark.xfail(strict=True, reason="a note written with a heading of the bank's section level becomes a "
+                                           "section row of its own while the notes row holds the same lines")
+    def test_a_note_that_opens_with_a_heading_is_listed_once_under_the_notes(self, view):
+        bank()
+        note("## Rules\nNo screens at dinner.")
+        rows = view.snapshot(NOW)["bank"]["rows"]
+        assert [(row["name"], row["kind"]) for row in rows] == \
+            [("People", "section"), ("Rules", "section"), ("New notes", "notes")]
