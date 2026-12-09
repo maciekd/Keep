@@ -44,14 +44,14 @@ The installer asks which AI you want to use.
 
 ## Interfaces
 
-### 🎙️ Voice
+### Voice
 Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation. This can be done through local mics on the server or the Keep app:
 
 <p align="center">
 <a href="https://keep-ai.dev/voice.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
 </p>
 
-### 📱 Keep app
+### Keep app
 The best way to talk to Keep: chat, voice and notifications on your iPhone, iPad and Mac.
 
 <!-- The same recording with sound: docs/images/app_interface.mp4, uploaded as
@@ -64,20 +64,20 @@ https://github.com/user-attachments/assets/5abcfb86-b5aa-4512-8502-f6df98ee4fca
 <sub>Currently available over TestFlight</sub>
 </p>
 
-### ⌨️ Terminal
+### Terminal
 Text chat in a Claude Code-style terminal UI.
 
 <p align="center">
 <img src="docs/images/terminal_interface.webp" width="100%" alt="A chat with Keep in the terminal">
 </p>
 
-### <img src="docs/images/telegram.svg" width="18" height="18" alt="" valign="middle"> Telegram
+### Telegram
 The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
 
-### 💬 iMessage
+### iMessage
 Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
 
-### 🟢 WhatsApp
+### WhatsApp
 Keep reads your WhatsApp chats and groups and sends messages for you, after your approval.
 
 <br>
