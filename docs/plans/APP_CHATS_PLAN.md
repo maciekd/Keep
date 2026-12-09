@@ -56,8 +56,11 @@ Each user of the app has chats of their own, as each has a transcript of their o
 
 **By the clock, in code.** A chat is quiet `QUIET_SECONDS` (4 hours) after the user's last
 message or thumb in it. The first block start after that opens the next chat, whoever it is
-from. A chat the user has not written in is never quiet: however long they are away, what Keep
-sends collects in one chat, and their answer to it stands under what it answers.
+from. A chat the user has not written in is not quiet that way: what Keep sends collects in
+it, and their answer to it stands under what it answers, whenever it comes. Such a chat takes
+what Keep sends for `UNANSWERED_SECONDS` (a day) from its start; the first thing Keep sends
+after that opens the next. Without it the list of somebody who reads and never writes would be
+one chat that never closes, and the log — trimmed only of archived chats — would grow for good.
 
 **By the button.** `POST /app/chat` puts a `start` at the end of the log. The chat is empty
 until something arrives. Pressed again while it is empty, it is the same chat. While a reply is

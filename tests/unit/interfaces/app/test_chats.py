@@ -4,7 +4,8 @@ are told of them. Over a clock of the test's own; no transcript, no transport.""
 import pytest
 
 from interfaces.app import Chats as chats_module
-from interfaces.app.Chats import (QUIET_SECONDS, SETTLE_SECONDS, TITLE_CHARS, Arrival, Chats, Refused, Stale)
+from interfaces.app.Chats import (QUIET_SECONDS, SETTLE_SECONDS, TITLE_CHARS, UNANSWERED_SECONDS, Arrival, Chats,
+                                  Refused, Stale)
 
 HOUR = 3600.0
 
@@ -108,17 +109,42 @@ class TestByTheClock:
         second = log.user()
         assert log.starts() == [first, second]
 
-    def test_a_chat_the_user_has_not_written_in_is_never_quiet(self, log, clock):
-        """However long they are away, what Keep sends collects in one chat, and their answer
-        stands under what it answers."""
+    def test_a_chat_the_user_has_not_written_in_is_not_quiet_by_their_silence(self, log, clock):
+        """What Keep sends collects in one chat, long after the quiet of a chat they wrote in."""
         first = log.user()
         clock.now += QUIET_SECONDS
         notice = log.keep()
-        for _ in range(3):
-            clock.now += 3 * 24 * HOUR
-            log.keep()
+        clock.now += UNANSWERED_SECONDS - 1
+        log.keep()
+        assert log.starts() == [first, notice]
+
+    def test_their_answer_stands_under_what_it_answers_however_late_it_comes(self, log, clock):
+        first = log.user()
+        clock.now += QUIET_SECONDS
+        notice = log.keep()
+        clock.now += 9 * UNANSWERED_SECONDS
         log.user("thanks")
         assert log.starts() == [first, notice]
+
+    def test_what_keep_sends_long_into_a_chat_nobody_wrote_in_starts_the_next(self, log, clock):
+        """A list its user only reads is cut into chats that close, or its log would never be trimmed."""
+        first = log.keep()
+        clock.now += UNANSWERED_SECONDS - HOUR
+        log.keep()
+        clock.now += HOUR
+        second = log.keep()
+        log.reply()
+        clock.now += UNANSWERED_SECONDS
+        third = log.keep()
+        assert log.starts() == [first, second, third]
+
+    def test_a_chat_the_user_wrote_in_is_cut_by_their_quiet_alone(self, log, clock):
+        first = log.user()
+        for _ in range(8):
+            clock.now += QUIET_SECONDS - HOUR
+            log.user()
+        log.keep()
+        assert log.starts() == [first]
 
     def test_an_item_of_a_reply_starts_no_chat_however_late_it_comes(self, log, clock):
         first = log.user()

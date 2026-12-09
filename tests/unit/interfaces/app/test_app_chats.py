@@ -100,12 +100,23 @@ class TestWhereAChatMayStart:
 
     def test_while_the_user_is_away_what_keep_sends_collects_in_one_chat(self, transport, clock):
         turn(transport, "Is the car charged?")
+        clock.now += QUIET_SECONDS
         for _ in range(4):
-            clock.now += 2 * 24 * HOUR
+            clock.now += HOUR
             transport.send_text(CONVERSATION, "The washing machine is done.")
+        clock.now += 9 * 24 * HOUR
         turn(transport, "Thanks, I was away.")
         first, second = chats_of(transport)
         assert kinds(transport, second) == ["notice"] * 4 + ["user", "assistant"]
+
+    def test_away_for_days_what_keep_sends_is_a_chat_a_day_and_the_old_ones_are_archived(self, transport, clock):
+        turn(transport, "Is the car charged?")
+        for _ in range(4):
+            clock.now += 2 * 24 * HOUR
+            transport.send_text(CONVERSATION, "The washing machine is done.")
+        chats = chats_of(transport)
+        assert [kinds(transport, chat) for chat in chats[1:]] == [["notice"]] * 4
+        assert transport.transcript.chats.archived() == len(chats) - 1
 
     def test_a_thumb_on_a_message_keeps_the_chat_going(self, transport, clock):
         turn(transport, "Is the car charged?")
