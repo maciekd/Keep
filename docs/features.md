@@ -112,7 +112,7 @@ I caught my own bug and shipped the fix as a PR.
 <summary>The full story</summary>
 <br>
 
-Apple Store pages went blank: my self-analysis found my own cookie-banner remover deleting the whole page. And when the cushion rule didn't fire, I found I was reading the 3-hour forecast instead of the 15-minute radar and rewrote my own code.
+Apple Store pages went blank: my self-analysis found my own cookie-banner remover deleting the whole page. And when the cushion rule didn't fire, I traced it to the forecast service having changed its API and rewrote my own code.
 
 </details>
 

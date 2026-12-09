@@ -18,9 +18,9 @@ Your personal digital assistant
 Keep is a self-hosted harness for a reliable and robust digital assistant.
 
 <b>Refined over two years of daily use in real homes:</b>
-* The family's flight was delayed. Keep filed the EU compensation claim minutes after landing and chased the airline until it was granted: €1,600 back.
+* The family's flight was delayed. Keep told them about EU261, filed the claim minutes after landing and chased the airline for months until it was granted: €1,600 back.
 * The fridge technician came while the family was in Italy. Keep unlocked the door and watched the cameras until the van left.   
-* An armchair order bounced back uncollected. Keep saw it in the mail, reordered with a 30% code and saved about €200.
+* Keep failed to warn that the cushions were out before rain. It traced the miss to a changed forecast API, rewrote its own code and shipped the fix.
 
 Keep learns from your messages and photos and has excellent long-term memory: it remembers all the names, the places, the plans and everything you need to do, without you explaining anything.
 
