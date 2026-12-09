@@ -1,7 +1,7 @@
 ---
 name: dropbox
-summary: "search the files in Dropbox and read a document page by page"
-commands: [search_dropbox, list_dropbox_folder, read_dropbox_file, find_in_dropbox_file, dropbox_login, dropbox_login_code]
+summary: "search the files in Dropbox, read a document page by page, fetch a file to pass on"
+commands: [search_dropbox, list_dropbox_folder, read_dropbox_file, find_in_dropbox_file, get_dropbox_file, dropbox_login, dropbox_login_code]
 ---
 You can search the household's Dropbox and read what is in it. Read-only: nothing can be changed, moved or shared.
 
@@ -20,6 +20,8 @@ long document: find the right one first.
 `find_in_dropbox_file(path: str, words: str)` — the lines of the document that carry all the words, each with the page it
 is on (and the PDF page or slide). Then read that page. Use a few distinctive words, not a sentence.
 
+`get_dropbox_file(path: str)` — the file itself as a `file#N`, any type up to 50 MB.
+
 When you answer from a document, say which document and, for a PDF, which of its pages.
 
 ### Signing in
@@ -34,5 +36,5 @@ ticks it, presses Submit and signs in again. The sign-in lasts until the user re
 survives a `restart_integration("Dropbox")`, only a changed `dropbox.app_key` needs a new one.
 
 ### Stop-and-wait
-`search_dropbox`, `list_dropbox_folder`, `read_dropbox_file`, `find_in_dropbox_file`, `dropbox_login`,
-`dropbox_login_code` return data: emit them and stop generating; the result arrives in the next round.
+`search_dropbox`, `list_dropbox_folder`, `read_dropbox_file`, `find_in_dropbox_file`, `get_dropbox_file`,
+`dropbox_login`, `dropbox_login_code` return data: emit them and stop generating; the result arrives in the next round.

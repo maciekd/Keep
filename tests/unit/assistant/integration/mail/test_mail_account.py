@@ -452,3 +452,57 @@ class TestRecentRaw:
         account = _MemoryAccount()
         account._recent_from = Mock(side_effect=smtplib.SMTPException("down"))
         assert account.fetch_recent_raw("arlo") == []
+
+
+class TestSendWithFiles:
+    def test_each_file_is_a_part_with_its_name_type_and_bytes_after_the_text(self, shelf):
+        pdf = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", "application/pdf")
+        picture = shelf.put(b"\x89PNG\r\n\x1a\n the garden", "trädgård.png", "image/png")
+        account = _MemoryAccount()
+
+        assert account.send("alice@example.com", "The invoice", "Here it is.", [pdf, picture]) == ""
+
+        (msg, recipients), = account.sent
+        assert recipients == ["alice@example.com"] and msg["Subject"] == "The invoice"
+        # What the mail client of the other end reads: parsed again from the bytes on the wire.
+        import email
+        text, first, second = email.message_from_bytes(msg.as_bytes()).get_payload()
+        assert text.get_content_type() == "text/plain"
+        assert text.get_payload(decode=True).decode("utf-8") == "Here it is."
+        assert (first.get_content_type(), first.get_filename(), first.get_content_disposition()) == (
+            "application/pdf", "invoice.pdf", "attachment")
+        assert first.get_payload(decode=True) == pdf.data()
+        assert (second.get_content_type(), second.get_filename()) == ("image/png", "trädgård.png")
+        assert second.get_payload(decode=True) == picture.data()
+
+    def test_a_file_without_a_type_is_attached_as_plain_bytes(self, shelf):
+        from dataclasses import replace
+        blob = replace(shelf.put(b"\x00\x01 no type at all", "export.bin"), mime_type="")
+        account = _MemoryAccount()
+
+        assert account.send("alice@example.com", "Export", "Attached.", [blob]) == ""
+
+        attached = account.sent[0][0].get_payload()[1]
+        assert attached.get_content_type() == "application/octet-stream"
+        assert attached.get_payload(decode=True) == blob.data()
+
+    def test_files_over_the_accounts_ceiling_send_nothing_and_say_the_sizes(self, shelf, monkeypatch):
+        monkeypatch.setattr(_MemoryAccount, "FILES_MAX_BYTES", 3 * 1024)
+        small = shelf.put(b"a" * 2048, "notes.txt", "text/plain")
+        large = shelf.put(b"b" * 4096, "scan.pdf", "application/pdf")
+        account = _MemoryAccount()
+
+        assert account.send("alice@example.com", "Two files", "Attached.", [small]) == ""
+        result = account.send("alice@example.com", "Two files", "Attached.", [small, large])
+
+        assert len(account.sent) == 1, "the second mail never reached the backend"
+        assert "notes.txt" in result and "scan.pdf" in result and "6 KB" in result
+
+    def test_a_file_that_is_gone_from_the_disk_sends_nothing(self, shelf):
+        pdf = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", "application/pdf")
+        pdf.path.unlink()
+        account = _MemoryAccount()
+
+        assert "invoice.pdf" in account.send("alice@example.com", "The invoice", "Here it is.", [pdf])
+        assert account.sent == []
+

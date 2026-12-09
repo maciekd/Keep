@@ -223,6 +223,58 @@ class TestFormatMessageWithPhotos:
 
 
 @pytest.mark.unit
+class TestDescribedMediaIsKept:
+    ANALYZER = 'integrations.telegram_feed.TelegramFeedIntegration.media_analyzer'
+
+    @pytest.mark.asyncio
+    async def test_a_described_photo_is_kept_and_its_row_names_the_id(self, feed_no_blacklist, shelf):
+        png_bytes = _make_test_png()
+        msg = _make_msg(sender_id=123, text=None, photo=Mock(), download_media_result=png_bytes,
+                        mime_type="image/jpeg")
+        with patch(self.ANALYZER) as mock_accessor:
+            mock_accessor.return_value.describe_bytes.return_value = "Image description: [A red square] Red."
+            result = await feed_no_blacklist._format_message(msg, _make_me(), _make_dialog())
+        (ref,) = shelf.refs(result)
+        kept = shelf.get(ref)
+        assert kept.data() == png_bytes
+        assert kept.label() in result
+        assert kept.name == "photo.jpg"         # Telegram names no photo, and a mock's own name is no name
+        assert "Alice" in kept.origin
+
+    @pytest.mark.asyncio
+    async def test_a_video_sent_as_a_file_keeps_the_name_telegram_gave_it(self, feed_no_blacklist, shelf):
+        msg = _make_msg(sender_id=123, text=None, video=Mock(), download_media_result=b"mp4", mime_type="video/mp4")
+        msg.file.name = "holiday.mp4"
+        with patch(self.ANALYZER) as mock_accessor:
+            mock_accessor.return_value.video_size_limit.return_value = 200 * 1024 * 1024
+            mock_accessor.return_value.describe_bytes.return_value = "Video description: [x] y"
+            result = await feed_no_blacklist._format_message(msg, _make_me(), _make_dialog())
+        kept = shelf.get(shelf.refs(result)[0])
+        assert (kept.name, kept.mime_type, kept.data()) == ("holiday.mp4", "video/mp4", b"mp4")
+
+    @pytest.mark.asyncio
+    async def test_a_photo_that_could_not_be_kept_is_still_described(self, feed_no_blacklist, shelf):
+        from assistant.FileShelf import FileShelf
+        msg = _make_msg(sender_id=123, text=None, photo=Mock(), download_media_result=_make_test_png())
+        with patch(self.ANALYZER) as mock_accessor, patch.object(FileShelf, "put", return_value=None):
+            mock_accessor.return_value.describe_bytes.return_value = "Image description: [A red square] Red."
+            result = await feed_no_blacklist._format_message(msg, _make_me(), _make_dialog())
+        assert result.endswith("Image description: [A red square] Red.")
+
+    @pytest.mark.asyncio
+    async def test_media_that_is_not_described_is_neither_downloaded_nor_kept(self, feed_no_blacklist, shelf):
+        backfilled = _make_msg(sender_id=123, text=None, photo=Mock(), download_media_result=_make_test_png())
+        oversized = _make_msg(sender_id=123, text=None, video=Mock(), download_media_result=b"mp4",
+                              mime_type="video/mp4", size=3 * 1024 * 1024 * 1024)
+        with patch(self.ANALYZER) as mock_accessor:
+            mock_accessor.return_value.video_size_limit.return_value = 200 * 1024 * 1024
+            await feed_no_blacklist._format_message(backfilled, _make_me(), _make_dialog(), analyze_media=False)
+            await feed_no_blacklist._format_message(oversized, _make_me(), _make_dialog())
+        assert backfilled.downloads == oversized.downloads == 0
+        assert shelf.files() == []
+
+
+@pytest.mark.unit
 class TestFormatMessageWithVideos:
     @pytest.mark.asyncio
     async def test_video_analyzed_with_its_mime_type(self, feed_no_blacklist):
@@ -232,7 +284,9 @@ class TestFormatMessageWithVideos:
             mock_ma = mock_accessor.return_value
             mock_ma.describe_bytes.return_value = "Video description: [A dog] A dog runs."
             result = await feed_no_blacklist._format_message(msg, _make_me(), _make_dialog())
-        assert "Video description: [A dog] A dog runs.\nText message: Watch this" in result
+        described, caption = result.split("\n")[-2:]
+        assert "Video description: [A dog] A dog runs." in described
+        assert caption == "Text message: Watch this"
         args, kwargs = mock_ma.describe_bytes.call_args
         assert args[0] == b"mp4"
         assert kwargs["mime_type"] == "video/mp4"

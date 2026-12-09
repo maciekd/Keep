@@ -1,7 +1,7 @@
 ---
 name: google_drive
-summary: "search Google Drive and read a Google Doc, Sheet or Slides deck page by page"
-commands: [search_google_drive, read_google_doc, find_in_google_doc]
+summary: "search Google Drive, read a Google Doc, Sheet or Slides deck page by page, fetch a file to pass on"
+commands: [search_google_drive, read_google_doc, find_in_google_doc, get_google_drive_file]
 ---
 You can search the Google Drive of every signed-in Google account and read its Google Docs, Sheets and Slides.
 Read-only: nothing can be changed, created or shared.
@@ -21,8 +21,11 @@ as shown, separated by tabs.
 `find_in_google_doc(document: str, words: str)` — the lines of the document that carry all the words, each with the
 page it is on (and the slide or the tab). Then read that page. Use a few distinctive words, not a sentence.
 
+`get_google_drive_file(document: str)` — the file itself as a `file#N`: a stored file (a PDF, an Office file, a
+picture) as it is, up to 50 MB; a Google Doc, Sheet or Slides deck as a PDF, up to 10 MB.
+
 When you answer from a document, say which document and, for a deck or a spreadsheet, which slide or tab.
 
 ### Stop-and-wait
-`search_google_drive`, `read_google_doc`, `find_in_google_doc` return data: emit them and stop generating; the result
-arrives in the next round.
+`search_google_drive`, `read_google_doc`, `find_in_google_doc`, `get_google_drive_file` return data: emit them and stop
+generating; the result arrives in the next round.

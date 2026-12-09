@@ -232,6 +232,17 @@ class TestNotifierPaths:
         assert pane.entries[0].body.text == "[photo, 3 kB] garden"
         assert pane.entries[-1].body.text == "[video, 5 kB] clip"
 
+    def test_a_file_is_a_line_with_its_name_and_size(self, hub, pane):
+        assert hub.send_file(b"p" * 4096, "invoice.pdf", "application/pdf", "from Alice") is True
+        [entry] = pane.entries
+        assert entry.kind == KIND_MEDIA and entry.picture is None
+        assert "invoice.pdf" in entry.body.text and "4 kB" in entry.body.text and "from Alice" in entry.body.text
+
+    def test_a_picture_handed_over_as_a_file_is_shown_as_a_picture(self, hub, pane):
+        assert hub.send_file(jpeg(30, 20), "garden.jpg", "image/jpeg", "garden") is True
+        [entry] = pane.entries
+        assert entry.picture is not None and entry.body.text == "garden"
+
     def test_a_photo_that_decodes_reaches_the_pane_as_a_picture(self, hub, pane):
         import io
         from PIL import Image

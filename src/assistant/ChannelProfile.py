@@ -47,7 +47,7 @@ class ChannelProfile:
     # Where show_photo renders: the server's screen (spoken channel — only while `photos.show_on_screen`
     # is on, else the chat) or the chat (Telegram).
     photo_target: str
-    # send_screenshot needs a screen to send to.
+    # send_file needs a screen to send to.
     screenshot_allowed: bool
     # The channel's consumer streams tokens live (else it takes the round's raw text at RoundEnd).
     streams_tokens: bool

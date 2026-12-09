@@ -1,12 +1,15 @@
 """What a read email carries of its attachments: PDF text, a description of a real image or
-video, nothing for signatures, pixels and unsupported types."""
+video, nothing for signatures and pixels — and each file it names is on the file shelf under
+the id its line carries."""
+import re
 from datetime import datetime, timezone
 from unittest.mock import patch, Mock
 
 import pytest
 
 from assistant.integration.mail.ImapMailAccount import ImapMailAccount
-from assistant.integration.mail.MailAccount import _is_junk_media, _analyze_media, _attachment_kind, KIND_PDF
+from assistant.integration.mail.MailAccount import (_is_junk_media, _analyze_media, _attachment_kind, KIND_PDF,
+                                                    INLINE_MIN_BYTES)
 from assistant.tools import PdfExtractor
 
 
@@ -105,6 +108,16 @@ class TestIsJunkImage:
         att = _make_attachment(content_type="video/quicktime", size=500000)
         assert _is_junk_media(att) is False
 
+    @pytest.mark.parametrize("size,junk", [(INLINE_MIN_BYTES - 1, True), (INLINE_MIN_BYTES, False)])
+    def test_an_inline_image_is_junk_below_the_size_of_a_pasted_screenshot(self, size, junk):
+        att = _make_attachment(content_type="image/png", size=size, content_disposition="inline", content_id="<img001>")
+        assert _is_junk_media(att) is junk
+
+    def test_an_inline_video_is_junk_whatever_its_size(self):
+        att = _make_attachment(content_type="video/mp4", size=INLINE_MIN_BYTES * 10,
+                               content_disposition="inline", content_id="<clip>")
+        assert _is_junk_media(att) is True
+
 
 @pytest.mark.unit
 class TestAnalyzeMedia:
@@ -151,7 +164,7 @@ class TestFormatEmailBodyWithAttachments:
                                payload=b"mp4_bytes", size=300000)
         msg = _make_message(attachments=[att])
         result = account._format_email_body(msg)
-        assert "--- Attachment: clip.mp4 (video, 293 KB) ---" in result
+        assert "clip.mp4" in result
         assert "A dog runs on a beach." in result
         mock_analyze.assert_called_once_with(b"mp4_bytes", "video/mp4", "clip.mp4")
 
@@ -159,7 +172,7 @@ class TestFormatEmailBodyWithAttachments:
         att = _make_attachment(filename="data.zip", content_type="application/zip", size=500000)
         msg = _make_message(attachments=[att])
         result = account._format_email_body(msg)
-        assert "[attachment data.zip not read: type application/zip" in result
+        assert "data.zip" in result and "not read: type application/zip" in result
 
     def test_octet_stream_pdf_is_extracted_by_extension(self, account):
         """A booking system's invoice arrives as application/octet-stream; the .pdf name decides."""
@@ -168,7 +181,7 @@ class TestFormatEmailBodyWithAttachments:
                                payload=pdf_bytes, size=len(pdf_bytes))
         msg = _make_message(subject="Booking confirmation ABC123", attachments=[att])
         result = account._format_email_body(msg)
-        assert "--- Attachment: INV_A_000123.pdf (PDF" in result
+        assert "INV_A_000123.pdf (PDF" in result
         assert "Invoice INV_A_000123 total 4 990 SEK" in result
         assert "not read" not in result
 
@@ -179,7 +192,7 @@ class TestFormatEmailBodyWithAttachments:
                                payload=b"jpg_bytes", size=300000)
         msg = _make_message(attachments=[att])
         result = account._format_email_body(msg)
-        assert "--- Attachment: slope.jpg (image, 293 KB) ---" in result
+        assert "slope.jpg" in result
         assert "A ski slope at dawn." in result
         mock_analyze.assert_called_once_with(b"jpg_bytes", "application/octet-stream", "slope.jpg")
 
@@ -187,7 +200,83 @@ class TestFormatEmailBodyWithAttachments:
         att = _make_attachment(filename="payload.bin", content_type="application/octet-stream", size=500000)
         msg = _make_message(attachments=[att])
         result = account._format_email_body(msg)
-        assert "[attachment payload.bin not read: type application/octet-stream" in result
+        assert "payload.bin" in result and "not read: type application/octet-stream" in result
+
+
+def _shelved(result: str, shelf) -> list:
+    """The files a read mail's text names, as the shelf answers for the ids in it."""
+    return [shelf.get(ref) for ref in re.findall(r"file#\d+", result)]
+
+
+@pytest.mark.unit
+class TestAttachmentsOnTheShelf:
+
+    def test_every_kind_of_attachment_is_named_by_an_id_that_holds_its_bytes(self, account, shelf):
+        pdf = _make_minimal_pdf("Invoice 4 990 SEK")
+        attachments = [
+            _make_attachment(filename="invoice.pdf", content_type="application/pdf", payload=pdf, size=len(pdf)),
+            _make_attachment(filename="slope.jpg", content_type="image/jpeg", payload=b"jpeg" * 5000, size=20000),
+            _make_attachment(filename="budget.xlsx", content_type="application/vnd.ms-excel", payload=b"sheet", size=5),
+        ]
+        with patch("assistant.integration.mail.MailAccount._analyze_media", return_value="A ski slope at dawn."):
+            result = account._format_email_body(_make_message(from_="alice@example.com", attachments=attachments), "GM-AB")
+        files = _shelved(result, shelf)
+        assert [f.name for f in files] == ["invoice.pdf", "slope.jpg", "budget.xlsx"]
+        assert [f.data() for f in files] == [pdf, b"jpeg" * 5000, b"sheet"]
+        # The origin is what the approval card shows of a file about to leave again.
+        assert all("GM-AB" in f.origin and "alice@example.com" in f.origin for f in files)
+        assert "Invoice 4 990 SEK" in result and "A ski slope at dawn." in result and "not read" in result
+
+    def test_the_same_mail_read_twice_names_the_same_ids(self, account, shelf):
+        att = _make_attachment(filename="budget.xlsx", content_type="application/vnd.ms-excel", payload=b"sheet", size=5)
+        first = account._format_email_body(_make_message(attachments=[att]), "GM-AB")
+        again = account._format_email_body(_make_message(attachments=[att]), "GM-AB")
+        assert re.findall(r"file#\d+", first) == re.findall(r"file#\d+", again) != []
+
+    @patch("assistant.integration.mail.MailAccount._analyze_media")
+    def test_a_large_inline_image_is_listed_with_its_id_and_never_described(self, mock_analyze, account, shelf):
+        pasted = b"\x89PNG" + b"p" * INLINE_MIN_BYTES
+        att = _make_attachment(filename="image001.png", content_type="image/png", payload=pasted, size=len(pasted),
+                               content_disposition="inline", content_id="<image001>")
+        result = account._format_email_body(_make_message(attachments=[att]), "GM-AB")
+        mock_analyze.assert_not_called()
+        (file,) = _shelved(result, shelf)
+        assert file.data() == pasted
+        assert "not described" in result
+
+    @patch("assistant.integration.mail.MailAccount._analyze_media")
+    def test_a_small_inline_image_is_neither_listed_nor_shelved(self, mock_analyze, account, shelf):
+        banner = b"\x89PNG" + b"b" * (INLINE_MIN_BYTES - 100)
+        att = _make_attachment(filename="banner.png", content_type="image/png", payload=banner, size=len(banner),
+                               content_disposition="inline", content_id="<banner>")
+        result = account._format_email_body(_make_message(attachments=[att]), "GM-AB")
+        mock_analyze.assert_not_called()
+        assert "banner.png" not in result and shelf.files() == []
+
+    def test_a_shelf_that_takes_nothing_costs_the_mail_none_of_its_text(self, account, shelf):
+        pdf = _make_minimal_pdf("Invoice 4 990 SEK")
+        pasted = b"\x89PNG" + b"p" * INLINE_MIN_BYTES
+        attachments = [
+            _make_attachment(filename="invoice.pdf", content_type="application/pdf", payload=pdf, size=len(pdf)),
+            _make_attachment(filename="slope.jpg", content_type="image/jpeg", payload=b"jpeg", size=20000),
+            _make_attachment(filename="budget.xlsx", content_type="application/vnd.ms-excel", payload=b"sheet", size=5),
+            _make_attachment(filename="image001.png", content_type="image/png", payload=pasted, size=len(pasted),
+                             content_disposition="inline", content_id="<image001>"),
+        ]
+        with patch.object(shelf, "put", return_value=None), \
+                patch("assistant.integration.mail.MailAccount._analyze_media", return_value="A ski slope at dawn."):
+            result = account._format_email_body(_make_message(attachments=attachments), "GM-AB")
+        assert "file#" not in result
+        assert "Invoice 4 990 SEK" in result and "A ski slope at dawn." in result
+        assert all(name in result for name in ("invoice.pdf", "slope.jpg", "budget.xlsx", "image001.png"))
+
+    def test_read_hands_the_listed_id_to_the_origin(self, account, shelf):
+        att = _make_attachment(filename="budget.xlsx", content_type="application/vnd.ms-excel", payload=b"sheet", size=5)
+        message = _make_message(from_="alice@example.com", attachments=[att])
+        with patch.object(account, "_fetch", return_value=message):
+            result = account.read("AB")
+        (file,) = _shelved(result, shelf)
+        assert file.origin == "the mail GM-AB from alice@example.com"
 
 
 @pytest.mark.unit

@@ -111,7 +111,7 @@ everything that still holds. `when` says when to load it, keep this under 48 cha
 Your reply goes back to whoever asked. To say something somewhere else — in the owner's chats, in a Telegram group you
 are in, through a room's speakers — post it:
 
-`post_message(destination: str, text: str)`
+`post_message(destination: str, text: str, files: str = "")`
 
 The destinations: {DESTINATIONS}
 
@@ -119,6 +119,16 @@ The destinations: {DESTINATIONS}
 A room is listed while the voice interface runs with `local_outposts.location` set — no room in the list is a setting, not a fault.
 A post is one-way — it is not a turn and nobody answers it. `text` may run to several lines:
 `post_message("owner", """The pasta is done.""")`.
+
+## Files
+A file that a command result or a message carried is named by an id, `file#N`, and is kept 7 days.
+
+`view_file(files: str)` — the file itself: a picture as an image, a PDF or a text file as its text, a video described.
+`send_file(files: str, caption: str = "")` — sends it to the chat you are answering; refused for a spoken request,
+which has no screen.
+
+`files` is one or more ids separated by spaces: `send_file("file#7 file#8", "Both invoices")`.
+`post_message` takes `files` too, with `text` as their caption; a room or an iMessage chat takes none.
 
 ## Run commands liberally — they're fast and cheap
 Commands you emit in the same response run fast and complete swiftly. There is no cost to running
@@ -146,7 +156,7 @@ The vault keeps specific secrets out of the AI; it is not an anonymization tool.
 ## Function Calling Rules
 
 ### Stop-and-wait commands
-Commands that fetch data — `load_toolkit`, `load_procedure`, `load_memo`, `load_watch`, and the ones each toolkit lists under "Stop-and-wait" —
+Commands that fetch data — `load_toolkit`, `load_procedure`, `load_memo`, `load_watch`, `view_file`, and the ones each toolkit lists under "Stop-and-wait" —
 return their result in a follow-up round.
 
 After emitting any of these commands, you MUST STOP generating immediately. DO NOT make up results or use training

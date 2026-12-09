@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from assistant.FileShelf import FileShelf
 from assistant.integration.Feed import Feed, FeedBatch, FeedEntry
 from assistant.integration.Integration import Integration
 from assistant import GroupWake
@@ -728,11 +729,22 @@ class TelegramFeedIntegration(Integration, Feed):
         if not media_bytes:
             trace(f"TelegramFeed: failed to download {label.lower()}")
             return self._placeholder(kind)
-        mime_type = getattr(getattr(msg, 'file', None), 'mime_type', None)
+        file = getattr(msg, 'file', None)
+        mime_type = getattr(file, 'mime_type', None)
         if kind == KIND_VIDEO and not (mime_type or "").startswith("video/"):
             mime_type = "video/mp4"
-        return media_analyzer().describe_bytes(media_bytes, mime_type=mime_type, fallback=self._placeholder(kind),
-                                               context=f"{label} sent via Telegram by {sender_name}")
+        described = media_analyzer().describe_bytes(media_bytes, mime_type=mime_type, fallback=self._placeholder(kind),
+                                                    context=f"{label} sent via Telegram by {sender_name}")
+        # Telegram names a video sent as a file and no photo; the type is always there
+        name = getattr(file, 'name', None)
+        shelved = FileShelf.shared().put(media_bytes, name=name if isinstance(name, str) else "",
+                                         mime_type=mime_type if isinstance(mime_type, str) else "",
+                                         origin=f"a Telegram message from {sender_name}")
+        if shelved is None:
+            info(f"TelegramFeed: {label.lower()} from {sender_name} could not be kept, its row carries no file id")
+            return described
+        trace(f"TelegramFeed: {label.lower()} from {sender_name} is {shelved.ref}")
+        return f"{described} [{shelved.label()}]"
 
     def _is_blacklisted(self, sender_name: str, group_name: Optional[str],
                         recipient_name: Optional[str] = None) -> bool:

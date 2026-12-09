@@ -212,6 +212,44 @@ class TestDocument:
 
 
 @pytest.mark.unit
+class TestFile:
+    def test_a_file_of_a_kind_no_read_opens_comes_as_its_own_bytes_at_every_call(self):
+        fake = FakeDropbox()
+        fake.route("/files/get_metadata", file_metadata("/Photos/Front door.jpg", size=4000))
+        fake.route("/files/download", raw=b"\xff\xd8\xff front door")
+        with _config():
+            integration = build(fake)
+            first, second = integration.file("Photos/Front door.jpg"), integration.file("/Photos/Front door.jpg")
+        assert (first.data, first.name, first.entry.path) == (b"\xff\xd8\xff front door", "Front door.jpg", "/Photos/Front door.jpg")
+        assert second.data == first.data and len(fake.sent("/files/download")) == 2, "the bytes are never served from the text cache"
+
+    def test_a_paper_doc_comes_as_its_markdown_export_under_a_name_that_says_so(self):
+        fake = FakeDropbox()
+        fake.route("/files/get_metadata", {**file_metadata("/Notes.paper", size=0, content_hash=""), "is_downloadable": False})
+        fake.route("/files/export", raw="# Notes\n".encode())
+        with _config():
+            download = build(fake).file("/Notes.paper")
+        assert (download.data, download.name) == (b"# Notes\n", "Notes.md")
+        assert not fake.sent("/files/download")
+
+    def test_a_folder_a_file_over_the_cap_and_a_path_outside_the_folders_are_refused_before_any_download(self):
+        fake = FakeDropbox()
+        with _config():
+            integration = build(fake)
+            fake.route("/files/get_metadata", folder_metadata("/Household"))
+            with pytest.raises(ValueError, match="folder"):
+                integration.file("/Household")
+            fake.route("/files/get_metadata", file_metadata("/Films/Midsummer.mov", size=DOWNLOAD_MAX_BYTES + 1))
+            with pytest.raises(ValueError, match=human_size(DOWNLOAD_MAX_BYTES)):
+                integration.file("/Films/Midsummer.mov")
+        with _config(folders=["/Household"]):
+            with pytest.raises(ValueError, match="outside"):
+                build(fake).file("/Private/diary.txt")
+        assert not fake.sent("/files/download")
+        assert all(call.body["path"] != "/Private/diary.txt" for call in fake.calls), "the refused path never reached Dropbox"
+
+
+@pytest.mark.unit
 class TestHealth:
     def test_not_signed_in_is_the_health_error_and_the_2fa_state(self):
         fake = FakeDropbox()

@@ -11,13 +11,19 @@ What the documents rest on, read from Linear's schema (introspection is open, no
 `issueUpdate(id:)` documents only "the identifier", so an update reads the issue first — which
 it needs anyway for the team whose states a state name is one of — and writes to its UUID.
 `issues` orders by creation or update time only: the list is fetched by latest change and
-ranked by priority here. `searchIssues` matches by text and by meaning, comments included."""
+ranked by priority here. `searchIssues` matches by text and by meaning, comments included.
+
+Files travel through the file shelf (`LinearFiles`): a description or a comment that links a
+shelf id has the file uploaded and Linear's address put in its place, and an issue read has
+its pictures shelved and named by id. `issueUpdate` is given no text here, so it carries none."""
 import time
 from typing import Callable, List, Optional, TypeVar
 
+from assistant.FileShelf import FILE_MAX_BYTES
 from assistant.integration.Integration import Integration
 from common.ConfigManager import config
 from common.logging import info, trace
+from integrations.linear import LinearFiles as files
 from integrations.linear import LinearModel as model
 from integrations.linear.LinearClient import LinearClient, LinearError
 from integrations.linear.LinearModel import Person, UnknownName, Workspace
@@ -91,8 +97,11 @@ class LinearIntegration(Integration):
         self._workspace_at = 0.0
 
     @staticmethod
-    def _run(document: str, variables: Optional[dict] = None) -> dict:
-        return LinearClient(config.get("linear.api_key", "")).run(document, variables)
+    def _client() -> LinearClient:
+        return LinearClient(config.get("linear.api_key", ""))
+
+    def _run(self, document: str, variables: Optional[dict] = None) -> dict:
+        return self._client().run(document, variables)
 
     @staticmethod
     def _default_team() -> str:
@@ -186,6 +195,9 @@ class LinearIntegration(Integration):
         if not isinstance(found, dict):
             raise LinearError(f"Linear has no issue {wanted}")
         trace(f"Linear: read {wanted}")
+        client = self._client()
+        found = files.shelved(found, lambda url: client.asset(url, FILE_MAX_BYTES),
+                              model.DESCRIPTION_LIMIT, model.COMMENT_LIMIT)
         return model.render_issue(found)
 
     # --- writing -------------------------------------------------------------------------------
@@ -210,6 +222,7 @@ class LinearIntegration(Integration):
                due: str = "", project: str = "") -> str:
         if not title.strip():
             raise LinearError("An issue needs a title")
+        attached = files.attached(description)
         found_project = self._lookup(lambda w: model.resolve_project(w, project)) if project.strip() else None
 
         def find_team(workspace: Workspace):
@@ -228,6 +241,8 @@ class LinearIntegration(Integration):
             fields["assigneeId"] = self._assignee_id(assignee)
         if due.strip() and (due_date := model.parse_due(due)):
             fields["dueDate"] = due_date
+        if attached:
+            fields["description"] = files.uploaded(fields["description"], attached, self._client())
         issue = self._written(self._run(CREATE, {"input": fields}).get("issueCreate"), "create")
         info(f"Linear: created {issue.get('identifier')} in {found.key}")
         return f"Created {model.issue_line(issue)} in {found.name}: {issue.get('url', '')}"
@@ -277,7 +292,8 @@ class LinearIntegration(Integration):
         wanted = model.identifier(issue_id)
         if not text.strip():
             raise LinearError("A comment needs its text")
-        payload = self._run(COMMENT, {"input": {"issueId": wanted, "body": text.strip()}}).get("commentCreate")
+        body = files.uploaded(text.strip(), files.attached(text), self._client())
+        payload = self._run(COMMENT, {"input": {"issueId": wanted, "body": body}}).get("commentCreate")
         if not isinstance(payload, dict) or not payload.get("success"):
             raise LinearError(f"Linear did not add the comment to {wanted}")
         info(f"Linear: commented on {wanted}")

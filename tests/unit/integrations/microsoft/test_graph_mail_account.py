@@ -107,7 +107,7 @@ class TestRead:
 
         assert "From: Alice <alice@example.com>" in text and "To: Marcus <marcus@example.com>" in text
         assert "Hi Marcus," in text and '<a href="https://pay.example/1">invoice</a>' in text and "<p>" not in text
-        assert "invoice.pdf (PDF, 20 KB)" in text and "Amount due: 120 SEK" in text
+        assert "invoice.pdf (PDF" in text and "Amount due: 120 SEK" in text
         assert extract.call_args.args[0] == b"%PDF-fake"
         assert graph.sent("GET", "/me/messages/AAMk-1")[0].params["$select"].split(",") >= ["body"]
 
@@ -184,6 +184,34 @@ class TestSend:
 
         body = graph.sent("POST", "/me/sendMail")[0].json["message"]["body"]
         assert body["contentType"] == "HTML" and "<b>3 tests fixed</b>" in body["content"]
+
+    def test_files_go_inside_the_send_as_file_attachments_a_contract_with_graph_sendmail(self, graph, shelf):
+        graph.route("POST", "/me/sendMail", None, status=202)
+        invoice = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", "application/pdf")
+        page = shelf.put(b"<html><body>The saved page</body></html>", "page.html", "text/html")
+
+        assert account().send("alice@example.com", "The invoice", "Here it is.", [invoice, page]) == ""
+
+        sent = graph.sent("POST", "/me/sendMail")[0].json["message"]
+        assert sent["body"] == {"contentType": "Text", "content": "Here it is."}, "an attached page is never the body"
+        first, second = sent["attachments"]
+        assert first["@odata.type"] == "#microsoft.graph.fileAttachment"
+        assert (first["name"], first["contentType"]) == ("invoice.pdf", "application/pdf")
+        assert base64.b64decode(first["contentBytes"]) == invoice.data()
+        assert (second["name"], base64.b64decode(second["contentBytes"])) == ("page.html", page.data())
+
+    def test_a_send_without_files_names_no_attachments(self, graph):
+        graph.route("POST", "/me/sendMail", None, status=202)
+        account().send("alice@example.com", "Hi", "See you at 12")
+        assert "attachments" not in graph.sent("POST", "/me/sendMail")[0].json["message"]
+
+    def test_files_over_what_one_request_carries_are_refused_before_graph_is_asked(self, graph, shelf):
+        large = shelf.put(b"%PDF-1.7 " + b"x" * (GraphMailAccount.FILES_MAX_BYTES + 1), "scan.pdf", "application/pdf")
+
+        result = account().send("alice@example.com", "The scan", "Here it is.", [large])
+
+        assert "scan.pdf" in result and "Work" in result
+        assert graph.sent("POST", "/me/sendMail") == []
 
     def test_message_body_of_a_plain_message_keeps_its_charset(self):
         msg = MIMEText("Hej Charlotte, fika?", "plain", "utf-8")

@@ -40,8 +40,6 @@ def make_wa(**overrides):
     wa._pending_target_notes = []
     wa._dialog_notes = []
     wa._browse_pdf_text = None
-    wa._last_screenshot_bytes = None
-    wa._last_screenshot_path = None
     wa._browse_fail_streak = 0
     wa._browser_hard_down = False
     wa._browser_closed_by_user = False
@@ -923,6 +921,30 @@ class TestBrowseOpenPdfSession:
         assert wa._browse_pdf_text == 'PDF TEXT'
         assert wa._browse_session_url == "https://x.example/manual.pdf"
         assert wa._browse_session_generation == 7
+
+    def test_the_pdf_of_a_session_is_on_the_shelf_under_the_id_the_result_names(self, shelf):
+        wa = make_wa(_browser_generation=7, _browse_session_generation=0)
+        with patch.object(WebAccess, '_async_browse_ready', new=AsyncMock(return_value=None)), \
+                patch.object(WebAccess, '_async_close_popup_targets', new=AsyncMock()), \
+                patch.object(WebAccess, '_async_fetch_pdf_bytes_via_chrome',
+                             new=AsyncMock(return_value=b'%PDF-1.4 the manual')), \
+                patch('assistant.tools.WebAccess.PdfExtractor.extract_text', return_value='PDF TEXT'):
+            result = run(wa._async_browse_open("https://x.example/manual.pdf"))
+        (ref,) = shelf.refs(result.split("\n")[0])
+        file = shelf.get(ref)
+        assert file.data() == b'%PDF-1.4 the manual' and file.name == "manual.pdf" and "x.example" in file.origin
+        assert result.endswith("PDF TEXT")
+
+    def test_a_session_pdf_without_text_is_kept_and_the_error_names_it(self, shelf):
+        wa = make_wa(_browser_generation=7, _browse_session_generation=0)
+        with patch.object(WebAccess, '_async_browse_ready', new=AsyncMock(return_value=None)), \
+                patch.object(WebAccess, '_async_close_popup_targets', new=AsyncMock()), \
+                patch.object(WebAccess, '_async_fetch_pdf_bytes_via_chrome',
+                             new=AsyncMock(return_value=b'%PDF-1.4 a scan')), \
+                patch('assistant.tools.WebAccess.PdfExtractor.extract_text', return_value='ERROR: no extractable text.'):
+            result = run(wa._async_browse_open("https://x.example/scan.pdf"))
+        assert result.startswith("ERROR:") and shelf.get(shelf.refs(result)[0]).data() == b'%PDF-1.4 a scan'
+        assert wa._browse_pdf_text != 'ERROR: no extractable text.'
 
 
 @pytest.mark.unit

@@ -552,7 +552,9 @@ class TelegramTransport(Integration, ChatTransport):
             Destinations.register(Destinations.Destination(
                 name, Destinations.KIND_GROUP, lambda text, cid=chat_id: self._post_to_chat(cid, text),
                 aliases=(str(chat_id),) if title else (),
-                serves=lambda sender, cid=chat_id: sender.source == self.source and sender.conversation == cid))
+                serves=lambda sender, cid=chat_id: sender.source == self.source and sender.conversation == cid,
+                send_file=lambda data, file_name, mime_type, caption, cid=chat_id:
+                    self.send_file(cid, data, file_name, mime_type, caption)))
             self._group_destinations.append(name)
         if not groups:
             trace("Telegram: no group on allowed_chat_ids, no group destination")
@@ -1365,6 +1367,22 @@ class TelegramTransport(Integration, ChatTransport):
             return True
         except Exception as e:
             error(f"Failed to send Telegram photo album to {chat_id}: {e}")
+            return False
+
+    def send_file(self, conversation, data: bytes, name: str, mime_type: str, caption: str = "") -> bool:
+        if (mime_type or "").split("/")[0].lower() in ("image", "video"):
+            return super().send_file(conversation, data, name, mime_type, caption)
+        return self._deliver(self._send_document_async(conversation, data, name, caption), "file send")
+
+    async def _send_document_async(self, chat_id: int, data: bytes, name: str, caption: str) -> bool:
+        try:
+            await self._retrying("file send", chat_id, lambda: self._application.bot.send_document(
+                chat_id=chat_id, document=data, filename=name or "file", caption=caption[:1024] or None,
+                read_timeout=self.VIDEO_READ_TIMEOUT, write_timeout=self.VIDEO_WRITE_TIMEOUT))
+            info(f"Telegram [{chat_id}]: sent file {name!r} ({len(data)} bytes)")
+            return True
+        except Exception as e:
+            error(f"Failed to send Telegram file {name!r} to {chat_id}: {e}")
             return False
 
     VIDEO_READ_TIMEOUT = 60.0  # seconds Telegram may take to accept an uploaded clip

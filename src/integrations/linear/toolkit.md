@@ -26,6 +26,9 @@ issue out of its project. A project takes only issues of its own teams.
 
 `comment_linear_issue(id: str, text: str)` — adds a comment, Markdown.
 
+In a new issue's description or a comment, `![alt](file#7)` puts that picture there and `[name](file#7)` links any
+other file.
+
 The three that write run at once, in the user's name.
 
 ### Stop-and-wait

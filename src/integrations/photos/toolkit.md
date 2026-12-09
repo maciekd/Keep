@@ -24,5 +24,7 @@ photo ID from search results:
 
 You can show multiple photos at once: `show_photo(42, 57, 103)`. Up to 4 photos at a time looks best.
 
+Where a command takes files, a photo or video of the library is `photo#N`, N being its photo ID.
+
 ### Stop-and-wait
 `search_photos` returns data: emit it and stop generating; the result arrives in the next round.

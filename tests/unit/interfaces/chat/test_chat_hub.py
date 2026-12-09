@@ -186,6 +186,19 @@ class TestOwnerDestination:
         assert Commands(Mock()).cmd_post_message("owner", "hi there") is None
         assert [c[2] for c in transport.calls if c[0] == "text"] == ["hi there"]
 
+    def test_a_file_posted_to_owner_takes_the_route_of_a_push(self, hub, transport):
+        transport.owners = [111, 222]
+        transport.notify = [222]
+        picture = (b"\xff\xd8 the door", "door.jpg", "image/jpeg")
+        assert Destinations.send_files("owner", "Front door", [picture]) == ""
+        assert [c for c in transport.calls if c[0] == "photo"] == [("photo", 222, b"\xff\xd8 the door", "Front door")]
+
+    def test_a_file_no_owner_chat_can_show_is_a_failure_that_names_it(self, hub, transport):
+        # The fake is a chat of pictures and videos, as the app is: the contract's default refuses the rest.
+        reason = Destinations.send_files("owner", "The invoice", [(b"%PDF-1.7", "invoice.pdf", "application/pdf")])
+        assert reason.startswith("post_message failed") and "invoice.pdf" in reason
+        assert transport.calls == []
+
     def test_the_destination_leaves_with_the_last_transport_and_on_stop(self, hub, transport):
         hub.unregister(transport)
         assert Destinations.names() == []
@@ -366,6 +379,36 @@ class TestMediaSends:
         assert hub.send_photo(b"jpg", "cap") is True
         assert hub.send_video(b"mp4") is True
         assert transport.calls == [("photo", 111, b"jpg", "cap"), ("video", 111, b"mp4", "", None)]
+
+    def test_a_chat_without_files_of_its_own_shows_a_picture_or_a_video_handed_over_as_a_file(self, hub, transport):
+        assert hub.send_file(b"jpg", "door.jpg", "image/jpeg", "front door") is True
+        assert hub.send_file(b"mp4", "clip.mp4", "video/mp4", "the courier") is True
+        assert transport.calls == [("photo", 111, b"jpg", "front door"), ("video", 111, b"mp4", "the courier", None)]
+
+    def test_a_file_no_chat_can_show_is_reported_as_not_taken(self, hub, transport):
+        assert hub.send_file(b"%PDF", "invoice.pdf", "application/pdf", "the invoice") is False
+        assert hub.send_file(b"\x00\x01", "", "") is False
+        assert transport.calls == []
+
+    def test_a_file_is_taken_when_one_of_the_chats_shows_its_type(self, hub, transport):
+        class TakesFiles(FakeTransport):
+            def send_file(self, conversation, data, name, mime_type, caption=""):
+                self.calls.append(("file", conversation, data, name, mime_type, caption))
+                return True
+
+        other = TakesFiles(owners=[7], name="Other", source="Console")
+        hub.register(other)
+        assert hub.send_file(b"%PDF", "invoice.pdf", "application/pdf", "the invoice") is True
+        assert other.calls == [("file", 7, b"%PDF", "invoice.pdf", "application/pdf", "the invoice")]
+        assert transport.calls == []
+
+    def test_a_file_answering_a_request_goes_back_to_its_chat(self, hub, transport):
+        other = FakeTransport(owners=[7], name="Other", source="Console")
+        hub.register(other)
+        transport.owners = [111, 222]
+        assert hub.send_file(b"jpg", "door.jpg", "image/jpeg", "cap", source="TextChat", conversation=222) is True
+        assert transport.calls == [("photo", 222, b"jpg", "cap")]
+        assert other.calls == []
 
 @pytest.mark.unit
 class TestApprovals:

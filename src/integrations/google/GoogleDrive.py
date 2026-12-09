@@ -10,7 +10,13 @@ Slides deck exports as `text/plain` too, but with the slides run together, so `s
 reads it through the Slides API with a `[slide N]` line before each slide; a spreadsheet's
 export is the first tab alone as CSV, so `sheets_text` reads every tab through the Sheets API
 under a `[sheet <title>]` line — each when that API is enabled in the Cloud project;
-`ApiDisabled` is the 403 Google answers when it is not, and the caller falls back to the export."""
+`ApiDisabled` is the 403 Google answers when it is not, and the caller falls back to the export.
+
+A file as it is, for the file shelf: `download` is `files.get` with `alt=media`, which answers
+for a file stored in Drive alone (the read scope covers it), and `export_bytes` is `files.export`
+for a native Doc, Sheet, deck or drawing — Google exports 10 MB at most and answers 403
+`exportSizeLimitExceeded` beyond, raised as `ExportTooLarge`. (Both from Google's documentation,
+2026-12; neither has been run against the live API from here.)"""
 import re
 import time
 from dataclasses import dataclass
@@ -28,12 +34,18 @@ SHEETS_URL = "https://sheets.googleapis.com/v4"
 DOC_MIME_TYPE = "application/vnd.google-apps.document"
 SLIDES_MIME_TYPE = "application/vnd.google-apps.presentation"
 SHEET_MIME_TYPE = "application/vnd.google-apps.spreadsheet"
+DRAWING_MIME_TYPE = "application/vnd.google-apps.drawing"
+NATIVE_PREFIX = "application/vnd.google-apps."
 EXPORT_MIME_TYPE = "text/plain"
 CSV_MIME_TYPE = "text/csv"
+PDF_MIME_TYPE = "application/pdf"
+EXPORT_MAX_BYTES = 10 * 1024 * 1024      # files.export: "the exported content is limited to 10 MB"
+EXPORT_LIMIT_REASON = "exportSizeLimitExceeded"
+DOWNLOAD_TIMEOUT = 300
 KINDS = {DOC_MIME_TYPE: "Google Doc", SLIDES_MIME_TYPE: "Google Slides",
          SHEET_MIME_TYPE: "Google Sheet", "application/vnd.google-apps.folder": "folder",
-         "application/vnd.google-apps.form": "Google Form", "application/vnd.google-apps.drawing": "Google Drawing",
-         "application/pdf": "PDF", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word file",
+         "application/vnd.google-apps.form": "Google Form", DRAWING_MIME_TYPE: "Google Drawing",
+         PDF_MIME_TYPE: "PDF", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word file",
          "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint file",
          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel file"}
 TIMEOUT = 60
@@ -65,6 +77,10 @@ class ApiDisabled(GoogleDriveError):
     """The API is not enabled in the install's Cloud project (403 accessNotConfigured)."""
 
 
+class ExportTooLarge(GoogleDriveError):
+    """The document is more than Google exports (403 exportSizeLimitExceeded)."""
+
+
 def kind_of(mime_type: str) -> str:
     """"Google Doc", "PDF", … — a file's kind in the words of a reply; the type's tail for one not known."""
     return KINDS.get(mime_type) or (mime_type.rsplit("/", 1)[-1] if mime_type else "file")
@@ -92,6 +108,16 @@ class DocHead:
     def readable(self) -> bool:
         """Whether the read commands can give its text: a native Doc, Sheet or Slides deck."""
         return self.is_document or self.is_presentation or self.is_spreadsheet
+
+    @property
+    def is_native(self) -> bool:
+        """A Google-made thing — a Doc, a folder, a form — which Drive stores no file for."""
+        return self.mime_type.startswith(NATIVE_PREFIX)
+
+    @property
+    def exportable(self) -> bool:
+        """Whether Drive hands it out as a PDF: a native Doc, Sheet, Slides deck or drawing."""
+        return self.readable or self.mime_type == DRAWING_MIME_TYPE
 
     @property
     def kind(self) -> str:
@@ -193,6 +219,24 @@ class GoogleDrive:
         trace(f"{self.account}: exported {len(text)} chars of {file_id}" + (f" at revision {revision.id}" if revision else ""))
         return text
 
+    def size(self, file_id: str) -> int:
+        """The bytes of a file stored in Drive; 0 for a native one, which has none of its own."""
+        return int(self._call("GET", f"/files/{file_id}", {"fields": "size"}).get("size") or 0)
+
+    def download(self, file_id: str) -> bytes:
+        """A stored file as it is. Ask `size` first: the answer is read whole."""
+        response = self._request("GET", f"{BASE_URL}/files/{file_id}", {"alt": "media"}, accept="*/*", timeout=DOWNLOAD_TIMEOUT)
+        trace(f"{self.account}: downloaded {len(response.content)} bytes of {file_id}")
+        return response.content
+
+    def export_bytes(self, file_id: str, mime_type: str = PDF_MIME_TYPE) -> bytes:
+        """A native document in another format, a PDF unless said. Raises ExportTooLarge for
+        one over Google's export limit."""
+        response = self._request("GET", f"{BASE_URL}/files/{file_id}/export", {"mimeType": mime_type}, accept="*/*",
+                                 timeout=DOWNLOAD_TIMEOUT)
+        trace(f"{self.account}: exported {len(response.content)} bytes of {file_id} as {mime_type}")
+        return response.content
+
     def slides_text(self, file_id: str) -> str:
         """The text of a Slides deck, a `[slide N]` line before each slide and its speaker notes
         after it as `Notes: …`. Raises ApiDisabled when the project has no Slides API."""
@@ -235,11 +279,12 @@ class GoogleDrive:
             return {}
         return response.json()
 
-    def _request(self, method: str, url: str, params: Optional[dict], retried: bool = False):
+    def _request(self, method: str, url: str, params: Optional[dict], retried: bool = False,
+                 accept: str = "application/json", timeout: int = TIMEOUT):
         token = self.auth.token()
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        headers = {"Authorization": f"Bearer {token}", "Accept": accept}
         started = time.time()
-        response = requests.request(method, url, params=params, headers=headers, timeout=TIMEOUT)
+        response = requests.request(method, url, params=params, headers=headers, timeout=timeout)
         shown = _shown(url)
         trace(f"{self.account}: {method} {shown} -> {response.status_code} in {time.time() - started:.1f}s")
         if response.status_code == 401:
@@ -253,12 +298,15 @@ class GoogleDrive:
             message = self._message(response)
             info(f"{self.account}: {method} {shown} answered 403 {reason} — the API is not enabled in the Cloud project")
             raise ApiDisabled(403, message)
+        if response.status_code == 403 and reason == EXPORT_LIMIT_REASON:
+            info(f"{self.account}: {method} {shown} answered 403 {reason} — the document is over Google's export limit")
+            raise ExportTooLarge(403, self._message(response))
         if response.status_code == 429 or reason in RATE_LIMIT_REASONS:
             if retried:
                 raise GoogleDriveError(response.status_code, "Google is rate-limiting the account, try again in a minute")
             info(f"{self.account}: Drive answered {response.status_code} ({reason or 'too many requests'}), retrying once in {RETRY_AFTER}s")
             time.sleep(RETRY_AFTER)
-            return self._request(method, url, params, retried=True)
+            return self._request(method, url, params, retried=True, accept=accept, timeout=timeout)
         if response.status_code >= 400:
             message = self._message(response)
             error(f"{self.account}: Drive {method} {shown} failed: {response.status_code} {message}")

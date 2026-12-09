@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from assistant.FileShelf import FileShelf
 from assistant.integration.Feed import FeedEntry
 from integrations.whatsapp import WhatsAppIntegration as mod
 from integrations.whatsapp.WhatsAppIntegration import WhatsAppIntegration
@@ -95,15 +96,55 @@ class TestMedia:
             analyzer.return_value.describe_bytes.return_value = "A grey cat on a sofa"
             receive(integration, message)
             entry = integration.fetch(None, backfill=False).entries[0]
-        assert entry.content.endswith("A grey cat on a sofa\nText message: our cat")
+        described, caption = entry.content.split("\n")[-2:]
+        assert described.startswith("From Alice Andersson to Marcus: A grey cat on a sofa")
+        assert caption == "Text message: our cat"
         assert analyzer.return_value.describe_bytes.call_args.kwargs["mime_type"] == "image/jpeg"
 
-    def test_a_photo_during_the_backfill_stays_a_placeholder(self, integration):
+    def test_a_described_photo_is_kept_and_its_row_names_the_id(self, integration, shelf):
+        message = fakes.image_message()
+        integration._client.downloads[id(message)] = b"\xff\xd8jpeg"
         with patch.object(mod, "media_analyzer") as analyzer:
-            receive(integration, fakes.image_message())
+            analyzer.return_value.describe_bytes.return_value = "A grey cat on a sofa"
+            receive(integration, message)
+            entry = integration.fetch(None, backfill=False).entries[0]
+        (ref,) = shelf.refs(entry.content)
+        kept = shelf.get(ref)
+        assert kept.data() == b"\xff\xd8jpeg"
+        assert kept.label() in entry.content
+        assert (kept.mime_type, kept.name) == ("image/jpeg", "photo.jpg")    # WhatsApp names no photo
+        assert "Alice Andersson" in kept.origin
+
+    def test_a_photo_that_could_not_be_kept_is_still_described(self, integration, shelf):
+        message = fakes.image_message()
+        integration._client.downloads[id(message)] = b"\xff\xd8jpeg"
+        with patch.object(mod, "media_analyzer") as analyzer, patch.object(FileShelf, "put", return_value=None):
+            analyzer.return_value.describe_bytes.return_value = "A grey cat on a sofa"
+            receive(integration, message)
+            entry = integration.fetch(None, backfill=False).entries[0]
+        assert entry.content.endswith("A grey cat on a sofa")
+        assert shelf.refs(entry.content) == []
+
+    def test_a_video_over_the_analysis_cap_is_neither_described_nor_kept(self, integration, shelf):
+        message = fakes.video_message()
+        integration._client.downloads[id(message)] = b"a long clip"
+        with patch.object(mod, "media_analyzer") as analyzer:
+            analyzer.return_value.video_size_limit.return_value = 4
+            receive(integration, message)
+            entry = integration.fetch(None, backfill=False).entries[0]
+        assert entry.content.endswith("[Video]")
+        analyzer.return_value.describe_bytes.assert_not_called()
+        assert shelf.files() == []
+
+    def test_a_photo_during_the_backfill_stays_a_placeholder(self, integration, shelf):
+        message = fakes.image_message()
+        integration._client.downloads[id(message)] = b"\xff\xd8jpeg"
+        with patch.object(mod, "media_analyzer") as analyzer:
+            receive(integration, message)
             entry = integration.fetch(None, backfill=True).entries[0]
         assert entry.content.endswith("[Photo]")
         analyzer.return_value.describe_bytes.assert_not_called()
+        assert shelf.files() == []
 
     def test_a_failed_download_falls_back_to_the_placeholder(self, integration):
         with patch.object(mod, "media_analyzer") as analyzer:

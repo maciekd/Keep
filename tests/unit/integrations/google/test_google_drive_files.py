@@ -7,9 +7,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from assistant.FileShelf import FILE_MAX_BYTES
 from integrations.google import GoogleDriveFiles as module
 from integrations.google.GoogleAuth import NotSignedIn
-from integrations.google.GoogleDrive import ApiDisabled, DocHead, DriveFile, GoogleDrive, GoogleDriveError
+from integrations.google.GoogleDrive import ApiDisabled, DocHead, DriveFile, ExportTooLarge, GoogleDrive, GoogleDriveError
 from integrations.google.GoogleDriveFiles import DriveFiles
 
 FILE = "1AbCdEfGhIjKlMnOpQrStUvWxYz"
@@ -83,6 +84,68 @@ class TestRead:
     def test_without_a_signed_in_account_the_read_says_to_sign_in(self):
         with pytest.raises(NotSignedIn, match="google_login"):
             DriveFiles([]).document(FILE)
+
+
+@pytest.mark.unit
+class TestFile:
+    SCAN = DocHead("Passport Charlotte.jpg", "image/jpeg", 1_790_000_000.0)
+
+    def _stored(self, account="Personal", size=4000, data=b"\xff\xd8\xff a passport page"):
+        drive = _drive(account, self.SCAN)
+        drive.size.return_value = size
+        drive.download.return_value = data
+        return drive
+
+    def test_a_stored_file_is_downloaded_as_it_is_and_never_exported(self):
+        drive = self._stored()
+        download = DriveFiles([drive]).file(f"https://drive.google.com/file/d/{FILE}/view")
+        assert (download.data, download.name, download.mime_type, download.exported) == \
+            (b"\xff\xd8\xff a passport page", "Passport Charlotte.jpg", "image/jpeg", False)
+        drive.download.assert_called_once_with(FILE)
+        drive.export_bytes.assert_not_called()
+
+    @pytest.mark.parametrize("head", [DOC, DECK, SHEET, DocHead("Map", "application/vnd.google-apps.drawing", 1.0)], ids=lambda h: h.kind)
+    def test_a_native_document_is_exported_as_a_pdf_named_for_it_and_never_downloaded(self, head):
+        drive = _drive("Personal", head)
+        drive.export_bytes.return_value = b"%PDF-1.7 exported"
+        download = DriveFiles([drive]).file(FILE)
+        assert (download.data, download.name, download.mime_type, download.exported) == \
+            (b"%PDF-1.7 exported", f"{head.name}.pdf", "application/pdf", True)
+        assert drive.export_bytes.call_args.args == (FILE, "application/pdf")
+        drive.download.assert_not_called()
+
+    def test_every_call_fetches_again_and_nothing_lands_in_the_text_cache(self, cache_dir):
+        drive = self._stored()
+        files = DriveFiles([drive])
+        files.file(FILE), files.file(FILE)
+        assert drive.download.call_count == 2 and not list(cache_dir.glob("*"))
+
+    def test_a_stored_file_over_the_shelfs_size_is_refused_before_any_download(self):
+        drive = self._stored(size=FILE_MAX_BYTES + 1)
+        with pytest.raises(ValueError, match="50 MB"):
+            DriveFiles([drive]).file(FILE)
+        drive.download.assert_not_called()
+
+    def test_a_document_over_googles_export_limit_is_refused_naming_that_limit(self):
+        drive = _drive("Personal", DOC)
+        drive.export_bytes.side_effect = ExportTooLarge(403, "This file is too large to be exported.")
+        with pytest.raises(ValueError, match="10 MB") as raised:
+            DriveFiles([drive]).file(FILE)
+        assert "Family plan" in str(raised.value) and "50 MB" not in str(raised.value)
+
+    def test_a_folder_and_a_form_have_no_file_to_fetch(self):
+        for mime_type, kind in (("application/vnd.google-apps.folder", "folder"), ("application/vnd.google-apps.form", "Google Form")):
+            drive = _drive("Personal", DocHead("Summer house", mime_type, 1.0))
+            with pytest.raises(ValueError, match=kind):
+                DriveFiles([drive]).file(FILE)
+            drive.download.assert_not_called()
+            drive.export_bytes.assert_not_called()
+
+    def test_a_file_the_first_account_cannot_see_is_fetched_through_the_next(self):
+        family, personal = self._stored("Family"), self._stored("Personal")
+        family.head.side_effect = GoogleDriveError(404, "File not found")
+        assert DriveFiles([family, personal]).file(FILE).account == "Personal"
+        family.download.assert_not_called()
 
 
 @pytest.mark.unit

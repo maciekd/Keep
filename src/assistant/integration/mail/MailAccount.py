@@ -2,7 +2,7 @@
 
 Everything that is not the wire protocol lives here — the short ids the LLM sees (prefix +
 counter, cached per listing), the listing and body rendering, the attachment handling (PDF text,
-media description), send validation with its rate limit and the subject lookup the progress
+media description, each file put on the file shelf and named by its id), send validation with its rate limit and the subject lookup the progress
 notifications use. A backend (IMAP/SMTP today, Graph later) implements the handful of `_`
 primitives at the bottom of the class and nothing else.
 
@@ -14,18 +14,26 @@ import re
 import threading
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
+from email import encoders
 from email.message import Message
+from email.mime.base import MIMEBase
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from common.logging import trace, info, error
 from common.RateLimiter import RateLimiter
+from assistant.FileShelf import FileShelf, ShelfFile, size_words
 from assistant.tools import PdfExtractor
-from assistant.tools.MediaAnalyzer import media_analyzer, media_kind, is_image_mime, is_video_mime, KIND_VIDEO
+from assistant.tools.MediaAnalyzer import (media_analyzer, media_kind, is_image_mime, is_video_mime,
+                                           KIND_IMAGE, KIND_VIDEO)
 
 
 MIN_MEDIA_SIZE = 10 * 1024
+# An inline image this large is a pasted screenshot or photo rather than a logo: it is kept on
+# the shelf and listed, never described — a newsletter's banners must cost no vision call.
+INLINE_MIN_BYTES = 50 * 1024
 SEND_RATE_LIMIT_WINDOW = 60.0
 SEND_RATE_LIMIT_MAX = 5
 EMAIL_ADDRESS_PATTERN = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
@@ -63,15 +71,27 @@ def _attachment_kind(att) -> Optional[str]:
     return None
 
 
+def _is_inline(att) -> bool:
+    """Placed in the body by the sender's client (cid-referenced), not attached beside it."""
+    return att.content_disposition == "inline" and bool(att.content_id)
+
+
 def _is_junk_media(att) -> bool:
-    """Tiny files and inline (cid-referenced) images are signatures, logos and tracking pixels;
-    anything Floxy cannot describe (svg, audio, ...) is skipped too."""
+    """Tiny files and inline (cid-referenced) media are signatures, logos and tracking pixels —
+    but for an inline image of `INLINE_MIN_BYTES` or more; anything Floxy cannot describe (svg,
+    audio, ...) is skipped too."""
     size = att.size or 0
     if size < MIN_MEDIA_SIZE:
         return True
-    if att.content_disposition == "inline" and att.content_id:
+    kind = media_kind(att.content_type or "", att.filename)
+    if _is_inline(att) and (size < INLINE_MIN_BYTES or kind != KIND_IMAGE):
         return True
-    return media_kind(att.content_type or "", att.filename) is None
+    return kind is None
+
+
+def _header(shelved, unshelved: str) -> str:
+    """The line over an attachment's text: the shelf's label, or the file named without an id."""
+    return f"--- Attachment {shelved.label()} ---" if shelved else f"--- Attachment: {unshelved} ---"
 
 
 def _analyze_media(payload: bytes, content_type: str, filename: str) -> str:
@@ -96,6 +116,9 @@ class MailAccount(ABC):
     # The preset the account was built from ("icloud", "gmail"), "" for a hand-configured one.
     preset: str = ""
     AUTH_HELP = "check the account password"
+    # What the files of one mail may weigh together: under the 25 MB the large providers take,
+    # base64's third on top counted in. A backend with a lower ceiling states its own.
+    FILES_MAX_BYTES = 20 * 1024 * 1024
 
     def __init__(self):
         # Short id -> UID. The ids run on across listings and a UID keeps the id it was
@@ -176,9 +199,10 @@ class MailAccount(ABC):
 
     # --- sending -----------------------------------------------------------------------------
 
-    def send(self, to: str, subject: str, body: str) -> str:
-        """Sends a plain-text email. Returns "" on success or a short error string on
-        failure (the convention the LLM relies on to detect and surface send failures)."""
+    def send(self, to: str, subject: str, body: str, files: Sequence[ShelfFile] = ()) -> str:
+        """Sends a plain-text email, *files* attached under their names and types. Returns ""
+        on success or a short error string on failure (the convention the LLM relies on to
+        detect and surface send failures)."""
         recipient = (to or "").strip()
         subject = (subject or "").strip()
         body = (body or "").strip()
@@ -194,11 +218,46 @@ class MailAccount(ABC):
         if not EMAIL_ADDRESS_PATTERN.match(recipient):
             info(f"Email send blocked: invalid recipient '{recipient}'")
             return f"invalid recipient: {recipient}"
+        problem = self.files_problem(files)
+        if problem:
+            info(f"Email send blocked: {problem}")
+            return problem
 
-        msg = MIMEText(body, "plain", "utf-8")
+        text = MIMEText(body, "plain", "utf-8")
+        if files:
+            msg = MIMEMultipart("mixed")
+            msg.attach(text)
+            for file in files:
+                try:
+                    msg.attach(self._attachment(file))
+                except OSError as e:
+                    error(f"Email send: {file.ref} could not be read from the shelf: {e}")
+                    return f"{file.described()} could not be read, nothing was sent"
+            info(f"Email send: {len(files)} file(s) attached — {', '.join(f.label() for f in files)}")
+        else:
+            msg = text
         msg["Subject"] = subject
         msg["To"] = recipient
         return self.send_message(msg, [recipient])
+
+    def files_problem(self, files: Sequence[ShelfFile]) -> str:
+        """Why this account cannot carry *files* in one mail — their sizes against its
+        ceiling — or '' when it can."""
+        total = sum(file.size for file in files)
+        if total <= self.FILES_MAX_BYTES:
+            return ""
+        return (f"the files are {size_words(total)} in all ({', '.join(f.described() for f in files)}), and a mail "
+                f"from {self.name} carries {size_words(self.FILES_MAX_BYTES)} of files")
+
+    @staticmethod
+    def _attachment(file: ShelfFile) -> MIMEBase:
+        """One file as a MIME part: its type, its bytes in base64, its name as the filename."""
+        maintype, _, subtype = (file.mime_type or "application/octet-stream").partition("/")
+        part = MIMEBase(maintype, subtype or "octet-stream")
+        part.set_payload(file.data())
+        encoders.encode_base64(part)
+        part.add_header("Content-Disposition", "attachment", filename=file.name or "file")
+        return part
 
     def send_message(self, msg: Message, recipients: List[str]) -> str:
         """Sends a prepared message. Fills in From, Date and Message-ID when the caller left
@@ -263,12 +322,13 @@ class MailAccount(ABC):
             # select that folder — reading from INBOX after listing @SaneLater would
             # resolve the UID against the wrong mailbox.
             folder = self._folder_of(email_id)
+            listed_id = f"{self.id_prefix}-{self._strip_prefix(email_id)}"
             email_id = self._resolve_email_id(email_id)
             info(f"Reading {self.name} email UID: {email_id} from '{folder}'")
             message = self._fetch(email_id, folder)
             if message is None:
                 return f"Email with ID {email_id} not found."
-            return self._format_email_body(message)
+            return self._format_email_body(message, listed_id)
         except Exception as e:
             error(f"Failed to read {self.name} email {email_id}: {e}")
             return f"Error reading email: {e}"
@@ -513,7 +573,7 @@ class MailAccount(ABC):
                 urls.append(href)
         return urls
 
-    def _format_email_body(self, msg) -> str:
+    def _format_email_body(self, msg, listed_id: str = "") -> str:
         if msg.text:
             body = msg.text
             # The text/plain part often omits the deep links (cancel/manage
@@ -530,7 +590,7 @@ class MailAccount(ABC):
         if len(body) > self.MAX_BODY_LENGTH:
             body = body[:self.MAX_BODY_LENGTH] + "\n... (truncated)"
 
-        attachments_text = self._process_attachments(msg)
+        attachments_text = self._process_attachments(msg, self._origin(msg, listed_id))
 
         result = (
             f"From: {msg.from_}\n"
@@ -544,7 +604,16 @@ class MailAccount(ABC):
         return result
 
     @staticmethod
-    def _process_attachments(msg) -> str:
+    def _origin(msg, listed_id: str = "") -> str:
+        """Where a file of *msg* came from, for the shelf: "the mail PE-AB from alice@example.com"."""
+        sender = (getattr(msg, "from_", "") or "").strip()
+        return " ".join(part for part in ("the mail", listed_id, f"from {sender}" if sender else "") if part)
+
+    @staticmethod
+    def _process_attachments(msg, origin: str = "the mail") -> str:
+        """What a read mail says of its attachments. Each one that is not junk goes on the file
+        shelf and its line carries the shelf's label, so the file can be viewed or passed on; one
+        the shelf could not take is named without an id."""
         if not msg.attachments:
             return ""
 
@@ -556,22 +625,30 @@ class MailAccount(ABC):
             size_kb = size / 1024
 
             kind = _attachment_kind(att)
+            if kind is not None and kind != KIND_PDF and _is_junk_media(att):
+                trace(f"Email attachment: skipping small/inline/unsupported {kind} '{filename}' ({size_kb:.0f} KB)")
+                continue
+            shelved = FileShelf.shared().put(att.payload, att.filename or "", content_type, origin)
+
             if kind == KIND_PDF:
                 info(f"Email attachment: extracting PDF '{filename}' ({size_kb:.0f} KB, type '{content_type}')")
                 text = PdfExtractor.extract_text(att.payload)
-                sections.append(f"--- Attachment: {filename} (PDF, {size_kb:.0f} KB) ---\n{text}")
+                sections.append(f"{_header(shelved, f'{filename} (PDF, {size_kb:.0f} KB)')}\n{text}")
+
+            elif kind is not None and _is_inline(att):
+                info(f"Email attachment: inline {kind} '{filename}' ({size_kb:.0f} KB) listed, not described")
+                named = shelved.label() if shelved else f"{filename} ({size_kb:.0f} KB)"
+                sections.append(f"[inline {kind} {named}, not described]")
 
             elif kind is not None:
-                if _is_junk_media(att):
-                    trace(f"Email attachment: skipping small/inline/unsupported {kind} '{filename}' ({size_kb:.0f} KB)")
-                    continue
                 info(f"Email attachment: analyzing {kind} '{filename}' ({size_kb:.0f} KB, type '{content_type}')")
                 description = _analyze_media(att.payload, content_type, filename)
-                sections.append(f"--- Attachment: {filename} ({kind}, {size_kb:.0f} KB) ---\n{description}")
+                sections.append(f"{_header(shelved, f'{filename} ({kind}, {size_kb:.0f} KB)')}\n{description}")
 
             else:
                 info(f"Email attachment: unsupported type '{content_type}' for '{filename}' ({size_kb:.0f} KB), "
                      f"telling the reader it was not read")
-                sections.append(f"[attachment {filename} not read: type {content_type or 'unknown'}, {size_kb:.0f} KB]")
+                named = shelved.label() if shelved else f"{filename}, {size_kb:.0f} KB"
+                sections.append(f"[attachment {named} not read: type {content_type or 'unknown'}]")
 
         return "\n\n".join(sections)

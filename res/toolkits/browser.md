@@ -100,13 +100,9 @@ Avoid a stray `)` inside string literals — the command parser closes on the fi
 `String.fromCharCode(41)` if you need one.
 <!-- /keep -->
 
-`browse_screenshot()` — capture a full-page PNG of the current browse session and save it under `log/screenshots/`.
-Returns the saved path AND the image itself, so you can inspect the page visually (layout, charts, images, anything
-text extraction loses).
-
-`send_screenshot(caption: str)` — deliver the most recent `browse_screenshot` to the user over Telegram with an
-optional caption. Only available when the user is on Telegram (not voice). Call `browse_screenshot` first so
-there is something to send. Use it when the user asks to "see" or "be sent" something visual.
+`browse_screenshot()` — capture a full-page PNG of the current browse session. Returns the image itself, so you can
+inspect the page visually (layout, charts, images, anything text extraction loses), and its file id, which
+`send_file` takes when the user asks to "see" or "be sent" something visual.
 
 `browse_close()` — shut down the browser and discard the session. Always call this when done. If browse commands
 persistently fail, `browse_close` then `browse_open` starts over with a fresh browser.
@@ -125,4 +121,4 @@ When a site took several attempts to get through, save or update a procedure wit
 next visit does not have to rediscover them.
 
 ### Stop-and-wait
-`browse_open`, `browse_act`, `browse_key`, `browse_inspect`, `browse_snapshot`, `browse_wait`, `browse_network`, `browse_click_at`, `browse_eval`, `browse_extract`, `browse_screenshot`, `send_screenshot` return data: emit them and stop generating; the result arrives in the next round.
+`browse_open`, `browse_act`, `browse_key`, `browse_inspect`, `browse_snapshot`, `browse_wait`, `browse_network`, `browse_click_at`, `browse_eval`, `browse_extract`, `browse_screenshot` return data: emit them and stop generating; the result arrives in the next round.

@@ -196,6 +196,13 @@ class ConsoleTransport(ChatTransport):
         self.pane.add_media("video", caption, len(data), thumbnail)
         return True
 
+    def send_file(self, conversation, data: bytes, name: str, mime_type: str, caption: str = "") -> bool:
+        if (mime_type or "").split("/")[0].lower() in ("image", "video"):
+            return super().send_file(conversation, data, name, mime_type, caption)
+        trace(f"Console chat: file {name!r} ({mime_type or 'no type'}) shown as a line")
+        self.pane.add_media(f"file, {name}" if name else "file", caption, len(data))
+        return True
+
     def begin_draft(self, conversation) -> ConsoleDraft:
         return ConsoleDraft(self.pane)
 

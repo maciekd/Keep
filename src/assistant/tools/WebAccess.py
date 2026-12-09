@@ -11,10 +11,9 @@ import signal
 import subprocess
 import threading
 import time
-from datetime import datetime
 import requests
 from typing import Optional, ClassVar, List
-from urllib.parse import urljoin, urlparse, urlunparse, urlencode, parse_qs, parse_qsl
+from urllib.parse import urljoin, urlparse, urlunparse, urlencode, parse_qs, parse_qsl, unquote
 
 from . import PdfExtractor, SnapshotFormat
 
@@ -27,11 +26,12 @@ from nodriver import cdp
 from nodriver.core.connection import ProtocolException, Transaction
 from bs4 import BeautifulSoup, Comment, NavigableString
 
+from ..FileShelf import FileShelf
 from ..integration.Integration import HealthWarning, Integration
 from common import BrowseFillMask, Platform
 from common.logging import info, trace, note, fine, error
 from common.ConfigManager import ConfigManager
-from common.Paths import CACHE_DIR, LOG_DIR
+from common.Paths import CACHE_DIR
 
 
 # Exceptions that mean "the CDP transport / Chrome itself is dead", as opposed to a
@@ -423,8 +423,6 @@ class WebAccess(Integration):
         self._network_requests: dict[str, dict] = {}
         self._browse_pdf_text: Optional[str] = None  # cached extracted text when session is a PDF
         self._page_texts: dict[str, str] = {}  # the long texts behind the last paged results
-        self._last_screenshot_bytes: Optional[bytes] = None
-        self._last_screenshot_path: Optional[str] = None
         self._browse_fail_streak = 0
         self._browser_hard_down = False
         self._browser_closed_by_user = False
@@ -3258,7 +3256,21 @@ class WebAccess(Integration):
         path = urlparse(url).path.lower()
         return path.endswith('.pdf')
 
+    @staticmethod
+    def _shelved_pdf(pdf_bytes: bytes, url: str) -> str:
+        """The PDF downloaded from *url* put on the file shelf: its label, or "" when the bytes
+        are no PDF (an error page) or the shelf did not take it."""
+        if bytes(pdf_bytes[:5]) != b"%PDF-":
+            trace(f"PDF from {url}: the bytes are no PDF, nothing shelved")
+            return ""
+        name = unquote(urlparse(url).path.rsplit("/", 1)[-1]) or "document.pdf"
+        shelved = FileShelf.shared().put(bytes(pdf_bytes), name, "application/pdf",
+                                         origin=f"the site {urlparse(url).netloc or url[:80]}")
+        return shelved.label() if shelved else ""
+
     def _fetch_pdf_content(self, url: str) -> str:
+        """The text of the PDF at *url* under a line naming the file on the shelf — a PDF whose
+        text cannot be read is on the shelf all the same, and the error names it."""
         info(f"Detected PDF URL, downloading: {url}")
         try:
             response = requests.get(url, timeout=30, stream=True)
@@ -3276,7 +3288,11 @@ class WebAccess(Integration):
                     note(f"PDF download exceeded 50 MB limit: {url}")
                     return "ERROR: PDF file is too large (over 50 MB)."
 
-            return PdfExtractor.extract_text(pdf_bytes)
+            text = PdfExtractor.extract_text(pdf_bytes)
+            label = self._shelved_pdf(pdf_bytes, url)
+            if not label:
+                return text
+            return f"{text} The file is kept as {label}." if text.startswith("ERROR:") else f"[{label}]\n{text}"
 
         except requests.exceptions.RequestException as e:
             note(f"Failed to download PDF {url}: {e}")
@@ -4587,15 +4603,16 @@ class WebAccess(Integration):
             if isinstance(pdf_result, str):
                 return pdf_result
             text = await asyncio.to_thread(PdfExtractor.extract_text, pdf_result)
+            label = self._shelved_pdf(pdf_result, url)
             if text.startswith("ERROR:"):
-                return text
+                return f"{text} The file is kept as {label}." if label else text
             self._reset_browse_session_state()
             self._browse_session_url = url
             self._browse_session_generation = self._browser_generation
             self._browse_pdf_text = text
             info(f"browse_open: PDF session for {url}, {len(text)} chars extracted")
             return (
-                f"PDF document loaded from {url}.\n"
+                f"PDF document loaded from {url}{' — ' + label if label else ''}.\n"
                 "(PDFs have no interactive elements; browse_act/inspect/eval/screenshot are unavailable. "
                 "Call browse_extract to re-read this content.)\n\n"
                 + text
@@ -4789,8 +4806,6 @@ class WebAccess(Integration):
         self._browse_frame_sessions = {}
         self._blank_frame_target_ids = frozenset()
         self._oopif_settle_giveups = frozenset()
-        self._last_screenshot_bytes = None
-        self._last_screenshot_path = None
 
     # Split on ';' only where the next segment starts a new op (an index followed
     # by '=', ';' or end) — a ';' inside a fill value stays part of the value.
@@ -5905,13 +5920,9 @@ class WebAccess(Integration):
                                    "ERROR: eval failed.")
 
     @staticmethod
-    def _screenshot_dir() -> str:
-        return str(LOG_DIR / "screenshots")
-
-    @staticmethod
     def _screenshot_filename(url: str) -> str:
         slug = re.sub(r'[^a-zA-Z0-9._-]+', '_', urlparse(url).netloc + urlparse(url).path)[:60].strip('_') or "page"
-        return f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{slug}.png"
+        return f"{slug}.png"
 
     async def _async_browse_screenshot(self):
         if not self._browse_session_url:
@@ -5939,17 +5950,17 @@ class WebAccess(Integration):
         png_bytes = base64.b64decode(b64)
         geometry = await self._async_page_geometry()
 
-        out_dir = self._screenshot_dir()
-        os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, self._screenshot_filename(url))
-        with open(path, "wb") as f:
-            f.write(png_bytes)
-
-        self._last_screenshot_bytes = png_bytes
-        self._last_screenshot_path = path
-
+        # The shelf is where the capture lives: send_file and every other command that takes a
+        # file reach it by the id this result names.
+        shelved = FileShelf.shared().put(png_bytes, self._screenshot_filename(url), "image/png",
+                                         origin=f"a screenshot of {urlparse(url).netloc or url[:80]}")
         size_kb = max(1, len(png_bytes) // 1024)
-        info(f"browse_screenshot: saved {len(png_bytes)} bytes ({size_kb} KB) of {url} to {path}")
+        if shelved is not None:
+            named = f"Screenshot of {url} — {shelved.label()}."
+        else:
+            named = f"Screenshot of {url} ({size_kb} KB). It could not be kept, so it cannot be sent on."
+        info(f"browse_screenshot: {len(png_bytes)} bytes ({size_kb} KB) of {url}, "
+             f"{shelved.ref if shelved else 'not shelved'}")
 
         from .ImageAnalyzer import resize_to_jpeg
         llm_bytes = resize_to_jpeg(png_bytes)
@@ -5962,8 +5973,7 @@ class WebAccess(Integration):
         info(f"browse_screenshot: sending {len(llm_bytes)} bytes ({media_type}) to LLM")
 
         return [
-            {"type": "text", "text": f"Saved screenshot of {url} to {path} ({size_kb} KB)."
-                                     + self._screenshot_scale_note(png_bytes, llm_bytes, geometry)},
+            {"type": "text", "text": named + self._screenshot_scale_note(png_bytes, llm_bytes, geometry)},
             {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": llm_b64}},
         ]
 
@@ -6016,8 +6026,8 @@ class WebAccess(Integration):
                 "viewport into view first.")
 
     def browse_screenshot(self, _params=None):
-        """Capture a full-page PNG of the current browse session, save it under log/screenshots/, and return the
-        image alongside the path so the LLM can both reference and see the page."""
+        """Capture a full-page PNG of the current browse session, put it on the file shelf, and return the
+        image alongside its id so the LLM can both see the page and pass the picture on."""
         return self._run_browse_op("browse_screenshot", self._async_browse_screenshot(),
                                    "ERROR: screenshot failed.")
 
@@ -6034,10 +6044,6 @@ class WebAccess(Integration):
         if idx < 0 or idx >= len(self._browse_snapshot_secret):
             return True
         return self._browse_snapshot_secret[idx]
-
-    def get_last_screenshot(self) -> tuple[Optional[bytes], Optional[str]]:
-        """Return (png_bytes, path) for the most recent browse_screenshot, or (None, None) if none cached."""
-        return self._last_screenshot_bytes, self._last_screenshot_path
 
     async def _async_browse_close(self) -> str:
         # Popup targets die with Chrome, so no _async_close_popup_targets pass is

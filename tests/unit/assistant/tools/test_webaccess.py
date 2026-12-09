@@ -1033,6 +1033,50 @@ class TestPdfFetching:
         result = wa._fetch_pdf_content("https://example.com/doc.pdf")
         assert "ERROR" in result
 
+    @staticmethod
+    def _download(mock_get, data: bytes):
+        response = Mock()
+        response.headers = {}
+        response.raise_for_status = Mock()
+        response.iter_content.return_value = [data]
+        mock_get.return_value = response
+
+    @patch('assistant.tools.WebAccess.requests.get')
+    def test_a_pdf_is_on_the_shelf_under_the_id_the_line_over_its_text_names(self, mock_get, shelf):
+        self._download(mock_get, b"%PDF-1.4 the annual report")
+        with patch('assistant.tools.WebAccess.PdfExtractor.extract_text', return_value="--- Page 1 ---\nRevenue"):
+            result = self._make_wa()._fetch_pdf_content("https://reports.example/files/Annual%20Report.pdf?v=2")
+        first, text = result.split("\n", 1)
+        (ref,) = shelf.refs(first)
+        file = shelf.get(ref)
+        assert file.data() == b"%PDF-1.4 the annual report" and file.name == "Annual Report.pdf"
+        assert "reports.example" in file.origin
+        assert text == "--- Page 1 ---\nRevenue"
+
+    @patch('assistant.tools.WebAccess.requests.get')
+    def test_a_pdf_without_text_is_kept_and_the_error_names_it(self, mock_get, shelf):
+        self._download(mock_get, b"%PDF-1.4 a scanned page")
+        with patch('assistant.tools.WebAccess.PdfExtractor.extract_text',
+                   return_value="ERROR: PDF contains no extractable text."):
+            result = self._make_wa()._fetch_pdf_content("https://reports.example/scan.pdf")
+        assert result.startswith("ERROR:")
+        (ref,) = shelf.refs(result)
+        assert shelf.get(ref).data() == b"%PDF-1.4 a scanned page"
+
+    @patch('assistant.tools.WebAccess.requests.get')
+    def test_an_error_page_at_a_pdf_address_is_not_shelved(self, mock_get, shelf):
+        self._download(mock_get, b"<html>Sign in to continue</html>")
+        with patch('assistant.tools.WebAccess.PdfExtractor.extract_text', return_value="ERROR: not a PDF."):
+            result = self._make_wa()._fetch_pdf_content("https://reports.example/scan.pdf")
+        assert result == "ERROR: not a PDF." and shelf.files() == []
+
+    @patch('assistant.tools.WebAccess.requests.get')
+    def test_a_pdf_the_shelf_did_not_take_still_gives_its_text(self, mock_get, shelf):
+        self._download(mock_get, b"%PDF-1.4 the annual report")
+        with patch('assistant.tools.WebAccess.PdfExtractor.extract_text', return_value="Revenue"), \
+                patch.object(shelf, "put", return_value=None):
+            assert self._make_wa()._fetch_pdf_content("https://reports.example/report.pdf") == "Revenue"
+
     @patch.object(WebAccess, '_fetch_pdf_content', return_value="PDF text content")
     @patch.object(WebAccess, '__init__', lambda self: None)
     def test_fetch_webpage_routes_pdf_to_handler(self, mock_pdf):
@@ -1484,7 +1528,7 @@ class TestLoopThread:
 
 @pytest.mark.unit
 class TestBrowseScreenshot:
-    """Tests for browse_screenshot file save logic (mocks the browser)."""
+    """browse_screenshot puts the capture on the file shelf and names its id (the browser is mocked)."""
 
     @pytest.fixture(autouse=True)
     def _healthy_browser(self):
@@ -1497,8 +1541,6 @@ class TestBrowseScreenshot:
         wa._tab = None
         wa._browse_session_url = None
         wa._browse_pdf_text = None
-        wa._last_screenshot_bytes = None
-        wa._last_screenshot_path = None
         wa._popup_parents = []
         wa._known_page_targets = set()
         wa._pending_target_notes = []
@@ -1516,7 +1558,7 @@ class TestBrowseScreenshot:
         img.save(buf, format="PNG")
         return buf.getvalue()
 
-    def test_saves_png_and_returns_blocks(self, tmp_path):
+    def test_the_capture_is_shelved_and_the_result_names_its_id(self, shelf):
         png = self._real_png_bytes()
         wa = self._bare_webaccess()
         wa._tab = Mock()
@@ -1524,28 +1566,37 @@ class TestBrowseScreenshot:
         wa._tab.send = AsyncMock(return_value=base64.b64encode(png).decode('ascii'))
         wa._browse_session_url = "https://example.com/foo"
 
-        with patch.object(WebAccess, '_screenshot_dir', staticmethod(lambda: str(tmp_path))):
-            result = asyncio.run(wa._async_browse_screenshot())
+        result = asyncio.run(wa._async_browse_screenshot())
 
         assert isinstance(result, list)
         assert len(result) == 2
         text_block, image_block = result
         assert text_block["type"] == "text"
-        assert text_block["text"].startswith("Saved screenshot of https://example.com/foo to ")
-        assert str(tmp_path) in text_block["text"]
+        assert "https://example.com/foo" in text_block["text"]
         assert image_block["type"] == "image"
         assert image_block["source"]["type"] == "base64"
         assert image_block["source"]["media_type"] in ("image/jpeg", "image/png")
         assert len(image_block["source"]["data"]) > 0
 
-        files = list(tmp_path.iterdir())
-        assert len(files) == 1
-        assert files[0].suffix == ".png"
-        assert files[0].read_bytes() == png
+        [ref] = shelf.refs(text_block["text"])
+        shelved = shelf.get(ref)
+        assert shelved.data() == png, "the shelf holds the PNG as captured, not the model's downscaled copy"
+        assert shelved.label() in text_block["text"]
+        assert shelved.kind == "image" and "example.com" in shelved.origin
 
-        cached_bytes, cached_path = wa.get_last_screenshot()
-        assert cached_bytes == png
-        assert cached_path == str(files[0])
+    def test_a_capture_the_shelf_cannot_keep_is_still_shown(self, shelf):
+        png = self._real_png_bytes()
+        wa = self._bare_webaccess()
+        wa._tab = Mock()
+        wa._tab.target = Mock(url="https://example.com/foo")
+        wa._tab.send = AsyncMock(return_value=base64.b64encode(png).decode('ascii'))
+        wa._browse_session_url = "https://example.com/foo"
+
+        with patch.object(shelf, "put", return_value=None):
+            text_block, image_block = asyncio.run(wa._async_browse_screenshot())
+
+        assert image_block["type"] == "image"
+        assert shelf.refs(text_block["text"]) == []
 
     def _screenshot_text(self, tmp_path, png, geometry):
         wa = self._bare_webaccess()
@@ -1553,8 +1604,7 @@ class TestBrowseScreenshot:
         wa._tab.target = Mock(url="https://example.com/foo")
         wa._tab.send = AsyncMock(return_value=base64.b64encode(png).decode('ascii'))
         wa._browse_session_url = "https://example.com/foo"
-        with patch.object(WebAccess, '_screenshot_dir', staticmethod(lambda: str(tmp_path))), \
-                patch.object(WebAccess, '_evaluate', new=AsyncMock(return_value=geometry)):
+        with patch.object(WebAccess, '_evaluate', new=AsyncMock(return_value=geometry)):
             return asyncio.run(wa._async_browse_screenshot())[0]["text"]
 
     @staticmethod
@@ -1594,18 +1644,10 @@ class TestBrowseScreenshot:
         wa._tab.target = Mock(url="https://example.com/foo")
         wa._tab.send = AsyncMock(return_value=base64.b64encode(png).decode('ascii'))
         wa._browse_session_url = "https://example.com/foo"
-        with patch.object(WebAccess, '_screenshot_dir', staticmethod(lambda: str(tmp_path))), \
-                patch.object(WebAccess, '_evaluate', new=AsyncMock(side_effect=RuntimeError('gone'))):
+        with patch.object(WebAccess, '_evaluate', new=AsyncMock(side_effect=RuntimeError('gone'))):
             text = asyncio.run(wa._async_browse_screenshot())[0]["text"]
         assert "multiply" not in text
-        assert text.startswith("Saved screenshot of https://example.com/foo to ")
-
-    def test_browse_close_clears_cached_screenshot(self):
-        wa = self._bare_webaccess()
-        wa._last_screenshot_bytes = b"some_png"
-        wa._last_screenshot_path = "/tmp/x.png"
-        wa.browse_close()
-        assert wa.get_last_screenshot() == (None, None)
+        assert "https://example.com/foo" in text
 
     def test_no_browser_returns_error(self):
         wa = self._bare_webaccess()
@@ -1638,8 +1680,6 @@ class TestPdfSessionGuards:
         wa._browse_pdf_text = "Extracted PDF content for testing purposes."
         wa._browse_snapshot_frame_ids = []
         wa._browse_snapshot_labels = []
-        wa._last_screenshot_bytes = None
-        wa._last_screenshot_path = None
         wa._popup_parents = []
         wa._known_page_targets = set()
         wa._pending_target_notes = []
@@ -1698,13 +1738,9 @@ class TestPdfSessionGuards:
         wa._dialog_notes = []
         wa._browse_snapshot_frame_ids = [None]
         wa._browse_snapshot_labels = ["link"]
-        wa._last_screenshot_bytes = b"png"
-        wa._last_screenshot_path = "/tmp/x.png"
         wa._reset_browse_session_state()
         assert wa._browse_snapshot_frame_ids == []
         assert wa._browse_snapshot_labels == []
-        assert wa._last_screenshot_bytes is None
-        assert wa._last_screenshot_path is None
 
 
 @pytest.mark.unit

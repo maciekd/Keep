@@ -12,6 +12,7 @@ from queue import Empty, Queue
 from typing import Callable, Iterator, List, Optional
 
 from assistant import Reactivation
+from assistant.FileShelf import FileShelf
 from assistant.RequestProcessor import RequestData, RequestProcessor
 from assistant.AssistantEvents import AssistantEvent, ObserverHub, UserIdentified, observers
 from assistant.AssistantRequest import SYSTEM_USER, RequestContext
@@ -74,6 +75,9 @@ class Assistant:
         # Whether an owner has made a request since the boot: a turn the server starts to pick
         # up where a restart left off (the launcher's resume turn) is overtaken once one has.
         self.spoken_to = False
+        # The file shelf is cleaned as it comes up: what went past its week while the server
+        # was down goes at start, not at the first file somebody puts.
+        FileShelf.shared()
 
     # --- observers ------------------------------------------------------------------------
 

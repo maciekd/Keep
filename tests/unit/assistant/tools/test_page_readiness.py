@@ -36,8 +36,6 @@ def make_wa(**overrides):
     wa._dialog_notes = []
     wa._pending_popup_targets = {}
     wa._browse_pdf_text = None
-    wa._last_screenshot_bytes = None
-    wa._last_screenshot_path = None
     wa._browse_fail_streak = 0
     wa._browser_hard_down = False
     wa._browser_closed_by_user = False

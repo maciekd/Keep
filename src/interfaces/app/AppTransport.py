@@ -524,7 +524,9 @@ class AppTransport(ChatTransport):
                 for candidate in (name, name + DESTINATION_SUFFIX):
                     claimed = Destinations.claim(Destinations.Destination(
                         candidate, Destinations.KIND_CHAT, lambda text, c=conversation: self._post(c, text),
-                        label=DESTINATION_LABEL, serves=lambda sender, c=conversation: self._asked_from(sender, c)))
+                        label=DESTINATION_LABEL, serves=lambda sender, c=conversation: self._asked_from(sender, c),
+                        send_file=lambda data, file_name, mime_type, caption, c=conversation:
+                            self._post_file(c, data, file_name, mime_type, caption)))
                     if claimed is not None:
                         break
                 if claimed is None:
@@ -547,6 +549,19 @@ class AppTransport(ChatTransport):
         if self._hub is not None:
             self._hub.record(self, conversation, "assistant", plain_text(text))
         self._push(conversation, KIND_NOTICE, plain_text(text))
+        return True
+
+    def _post_file(self, conversation: str, data: bytes, name: str, mime_type: str, caption: str) -> bool:
+        """A file of a `post_message` to a user by name: a picture or a video in their list
+        (what the list shows — any other type is answered False) and a line on their phones."""
+        if not self.send_file(conversation, data, name, mime_type, caption):
+            info(f"App chat [{conversation}]: the posted file {name!r} ({mime_type or 'no type'}) is no picture or video, not shown")
+            return False
+        said = plain_text(caption) or name
+        if self._hub is not None:
+            self._hub.record(self, conversation, "assistant", said)
+        self._push(conversation, KIND_NOTICE, said)
+        info(f"App chat [{conversation}]: posted the file {name!r} ({len(data)} bytes)")
         return True
 
     def _settle(self, conversation: str, transcript: Transcript) -> None:

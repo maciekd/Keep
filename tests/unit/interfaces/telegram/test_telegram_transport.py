@@ -240,6 +240,16 @@ class TestGroupDestinations:
         assert [cid for cid, _ in sent] == [-5, -5]
         assert "".join(html for _, html in sent) == "a" * 5000
 
+    def test_a_file_posted_to_a_group_goes_to_that_group_with_the_text_as_its_caption(self):
+        from assistant import Destinations
+        t = _make_transport(allowed=(111, -5, -7))
+        t._application.bot.get_chat = self._get_chat({-5: "Board", -7: "Family"})
+        asyncio.run(t._register_group_destinations())
+        sent = []
+        with patch.object(t, "send_file", side_effect=lambda *args: sent.append(args) or True):
+            assert Destinations.send_files("family", "The invoice", [(b"%PDF-1.7", "invoice.pdf", "application/pdf")]) == ""
+        assert sent == [(-7, b"%PDF-1.7", "invoice.pdf", "application/pdf", "The invoice")]
+
     def test_a_group_is_the_asking_conversation_only_for_a_telegram_turn_from_that_group(self):
         """A post_message there is then the turn's reply, and the request owes no extra round."""
         from assistant import Destinations
@@ -1495,6 +1505,36 @@ class TestOneShotSends:
         await transport._send_photo_async(111, b"\xff\xd8", "x" * 2000)
         kwargs = transport._application.bot.send_photo.call_args.kwargs
         assert kwargs["chat_id"] == 111 and kwargs["photo"] == b"\xff\xd8" and len(kwargs["caption"]) == 1024
+
+    @pytest.mark.asyncio
+    async def test_a_document_goes_out_under_its_name_with_the_caption_cut_as_a_photos(self, transport):
+        transport._application.bot.send_document = AsyncMock()
+        assert await transport._send_document_async(111, b"%PDF", "invoice.pdf", "x" * 2000) is True
+        kwargs = transport._application.bot.send_document.call_args.kwargs
+        assert kwargs["chat_id"] == 111 and kwargs["document"] == b"%PDF" and kwargs["filename"] == "invoice.pdf"
+        assert len(kwargs["caption"]) == 1024
+
+    def test_a_file_that_is_no_picture_is_sent_as_a_document(self, transport):
+        transport._application.bot.send_document = AsyncMock()
+        transport._application.bot.send_photo = AsyncMock()
+        with _running_coroutines():
+            assert transport.send_file(111, b"%PDF", "invoice.pdf", "application/pdf", "the invoice") is True
+        assert transport._application.bot.send_document.call_args.kwargs["caption"] == "the invoice"
+        transport._application.bot.send_photo.assert_not_called()
+
+    def test_a_picture_handed_over_as_a_file_is_still_a_photo_in_the_chat(self, transport):
+        transport._application.bot.send_document = AsyncMock()
+        transport._application.bot.send_photo = AsyncMock()
+        with _running_coroutines():
+            assert transport.send_file(111, b"\xff\xd8", "door.jpg", "image/jpeg", "front door") is True
+        assert transport._application.bot.send_photo.call_args.kwargs["caption"] == "front door"
+        transport._application.bot.send_document.assert_not_called()
+
+    def test_a_document_telegram_never_took_is_reported_as_not_sent(self, transport):
+        from telegram.error import NetworkError
+        transport._application.bot.send_document = AsyncMock(side_effect=NetworkError("Internal Server Error"))
+        with flood_sleeps(), _running_coroutines():
+            assert transport.send_file(111, b"%PDF", "invoice.pdf", "application/pdf") is False
 
     @pytest.mark.asyncio
     async def test_photo_is_sent_again_after_a_server_error(self, transport):

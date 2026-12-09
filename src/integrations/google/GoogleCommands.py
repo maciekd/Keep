@@ -1,5 +1,6 @@
-"""The Google commands: the browser sign-in of an account from any chat, and the Drive search, the paged read of a Doc, Sheet or deck and the find inside it."""
+"""The Google commands: the browser sign-in of an account from any chat, and the Drive search, the paged read of a Doc, Sheet or deck, the find inside it and a Drive file fetched whole onto the file shelf."""
 from assistant.commands.CommandSet import CommandSet
+from assistant.FileShelf import FileShelf
 from assistant.integration.DocumentPages import FIND_LIMIT, find, pages
 from assistant.SystemNote import system_note
 from common.logging import info, trace
@@ -23,7 +24,8 @@ def _listed(items: list[str]) -> str:
 
 class GoogleCommands(CommandSet):
     """Signs a Google account in from the chat (the URL out, the address the browser lands on back
-    in), searches the accounts' Drives and reads a Google Doc, Sheet or Slides deck in pages."""
+    in), searches the accounts' Drives, reads a Google Doc, Sheet or Slides deck in pages and
+    fetches a Drive file whole."""
     MULTI_PARAM_COMMANDS = frozenset({"search_google_drive", "read_google_doc", "find_in_google_doc"})
 
     def cmd_google_login(self, parameter_string: str):
@@ -128,6 +130,12 @@ class GoogleCommands(CommandSet):
             return 'find_in_google_doc failed: give the document\'s link or id and the words to find, e.g. find_in_google_doc("<id>", "deposit")'
         self.background_command(self._run_find, (ref, words))
 
+    def cmd_get_google_drive_file(self, parameter_string: str):
+        ref = _argument((parameter_string,), 0)
+        if not ref:
+            return 'get_google_drive_file failed: give the file\'s link or id, e.g. get_google_drive_file("https://drive.google.com/file/d/<id>/view")'
+        self.background_command(self._run_get, (ref,))
+
     def _run_search(self, words: str, account: str) -> str:
         integration, problem = self._integration("search_google_drive")
         if integration is None:
@@ -200,6 +208,23 @@ class GoogleCommands(CommandSet):
             lines.append(f"page {hit.page}{marker}: {hit.line}")
         return "\n".join(lines)
 
+    def _run_get(self, ref: str) -> str:
+        integration, problem = self._integration("get_google_drive_file")
+        if integration is None:
+            return problem
+        try:
+            download = integration.files().file(ref)
+        except (ValueError, NotSignedIn, GoogleDriveError) as e:
+            return f"get_google_drive_file failed: {e}"
+        head = download.head
+        shelved = FileShelf.shared().put(download.data, download.name, download.mime_type, origin=f"Google Drive ({download.account})")
+        if shelved is None:
+            info(f"get_google_drive_file: «{head.name}» ({len(download.data):,} bytes) was fetched but the shelf did not take it")
+            return f"get_google_drive_file failed: «{head.name}» could not be kept."
+        info(f"get_google_drive_file: «{head.name}» of {download.account} is {shelved.ref}")
+        how = ", exported as a PDF" if download.exported else ""
+        return f"{shelved.label()} — «{head.name}», {head.kind} of {download.account}{how}, modified {head.modified_date}."
+
     # --- descriptions --------------------------------------------------------------------------
 
     def describe_google_login(self, p):
@@ -214,6 +239,9 @@ class GoogleCommands(CommandSet):
 
     def describe_read_google_doc(self, p):
         return "Reading a Google document"
+
+    def describe_get_google_drive_file(self, p):
+        return "Fetching a file from Google Drive"
 
     def describe_find_in_google_doc(self, p):
         return "Searching inside a Google document"

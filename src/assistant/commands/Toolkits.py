@@ -234,10 +234,10 @@ CORE_TOOLKITS: tuple[Toolkit, ...] = (
     Toolkit("web", "read a web page or google something; anything that needs current information",
             ("open_url", "google", "google_news"), sections=("web",)),
     Toolkit("browser", "drive a real browser when a page needs clicking, typing or a date picker before it "
-                       "shows the answer; send a screenshot of it",
+                       "shows the answer; take a screenshot of it",
             ("browse_open", "browse_act", "browse_key", "browse_eval", "browse_inspect", "browse_snapshot",
              "browse_wait", "browse_network", "browse_click_at", "browse_extract", "browse_screenshot",
-             "browse_close", "send_screenshot")),
+             "browse_close")),
     Toolkit("email", "list, search, read and move the user's mail; send an email",
             ("latest_email", "search_email", "read_email", "move_email", "list_folders", "send_email"),
             needs=MailSource),
@@ -290,7 +290,7 @@ TOOLKITS: tuple[Toolkit, ...] = assemble(CORE_TOOLKITS, discover(), INDEX_ORDER)
 trace(f"Toolkits: {len(CORE_TOOLKITS)} core, {len(TOOLKITS) - len(CORE_TOOLKITS)} from integration folders")
 
 # Documented in the prompt itself, outside any toolkit.
-CORE_COMMANDS = frozenset({"load_toolkit", "remember", "post_message", "load_watch",
+CORE_COMMANDS = frozenset({"load_toolkit", "remember", "post_message", "load_watch", "view_file", "send_file",
                            "load_procedure", "save_procedure", "delete_procedure",
                            "load_memo", "save_memo", "delete_memo"})
 # The toolkit `load_watch` brings along: its commands are what one loads an item for.
@@ -320,7 +320,7 @@ def names(monitor=None) -> list[str]:
 
 
 def stop_and_wait_commands() -> frozenset[str]:
-    """Every stop-and-wait command there is: the three loads the prompt itself documents and
+    """Every stop-and-wait command there is: the loads and `view_file`, which the prompt itself documents, and
     what each toolkit's section names, whether the toolkit is offered or not — the guard is
     about the shape of a reply, not about what the LLM may use."""
     global _STOP_AND_WAIT
@@ -334,7 +334,7 @@ def stop_and_wait_commands() -> frozenset[str]:
 
 
 # The stop-and-wait commands the prompt documents outside any toolkit (res/prompt.md).
-LOADS = ("load_toolkit", "load_procedure", "load_memo", "load_watch")
+LOADS = ("load_toolkit", "load_procedure", "load_memo", "load_watch", "view_file")
 _STOP_AND_WAIT: frozenset[str] | None = None
 
 

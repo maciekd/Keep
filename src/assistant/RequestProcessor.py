@@ -4,7 +4,6 @@ import queue
 import re
 import threading
 import time
-import uuid
 from collections import Counter
 from typing import TYPE_CHECKING, Callable, Generator, Iterator, Optional
 
@@ -12,6 +11,7 @@ from colorama import Fore
 
 from common.DevelopmentConfig import BYTE_PREFIX_TAIL, prepend_user_query_override
 from assistant.DialogManager import DialogManager
+from assistant.FileShelf import FileShelf
 from assistant.prompt.MessageHistory import MessageHistory
 from assistant.AssistantRequest import RequestContext, SYSTEM_USER
 from common.RequestKilledException import RequestKilledException
@@ -153,10 +153,10 @@ class RequestProcessor:
     # exchange so the next request renders the same bytes. None otherwise.
     turn_timestamp: float | None = None
     time_note: str | None = None
-    # The photos of the request as content blocks and where they were saved, built by
-    # _prepare_llm_context before the note names them (_turn_note).
+    # The photos of the request as content blocks and their labels on the file shelf, built
+    # by _prepare_llm_context before the note names them (_turn_note).
     _image_blocks: list[dict] | None = None
-    _image_paths: list[str] | None = None
+    _image_labels: list[str] | None = None
 
     # Used by _iter_until_killed to poll the kill flag while the TTS producer is blocked.
     KILL_POLL_INTERVAL = 0.5
@@ -694,7 +694,7 @@ class RequestProcessor:
         if byte_prefix_tail:
             self.turn_timestamp = time.time()
         if self.ctx.images:
-            self._image_blocks, self._image_paths = self._build_image_blocks()
+            self._image_blocks, self._image_labels = self._build_image_blocks()
         if byte_prefix_tail or self.ctx.note or self.ctx.images:
             self.time_note = self._turn_note(prompt_manager, byte_prefix_tail)
         self.dialog_manager.messages = prompt_manager.get_messages(extended_thinking=use_prompt_hack,
@@ -778,23 +778,24 @@ class RequestProcessor:
         trace(done_message)
 
     def _build_image_blocks(self) -> tuple[list[dict], list[str]]:
-        """The request's photos as image content blocks, each saved under log/images/ — the
-        blocks go in front of the query text, the paths into the turn note."""
-        request_id = str(uuid.uuid4())[:8]
-        blocks, paths = [], []
-        for i, img in enumerate(self.ctx.images):
-            blocks.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": img.get("media_type", "image/jpeg"),
-                    "data": img["data"],
-                }
-            })
-            path = _save_image_to_log(blocks[-1], request_id, i)
-            if path:
-                paths.append(path)
-        return blocks, paths
+        """The request's photos as image content blocks, each put on the file shelf — the
+        blocks go in front of the query text, the shelf's labels into the turn note. A photo
+        the shelf could not take is sent all the same and has no label."""
+        origin = f"a chat message from {self.ctx.display_name}" + (f" ({self.ctx.source})" if self.ctx.source else "")
+        blocks, labels = [], []
+        for img in self.ctx.images:
+            media_type = img.get("media_type", "image/jpeg")
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": img["data"]}})
+            try:
+                raw = base64.b64decode(img["data"])
+            except Exception as e:
+                trace(f"A photo of the request is not base64 ({e}) — not shelved")
+                continue
+            shelved = FileShelf.shared().put(raw, img.get("name", ""), media_type, origin)
+            if shelved:
+                labels.append(shelved.label())
+        trace(f"The request carries {len(blocks)} photo(s), {len(labels)} on the file shelf")
+        return blocks, labels
 
     def _photo_note(self) -> str:
         """The fact that the message carried photos, for the turn note: the history keeps a
@@ -803,9 +804,9 @@ class RequestProcessor:
         invented (the noscapine retraction, 2026-11-04)."""
         count = len(self.ctx.images)
         photos = "a photo" if count == 1 else f"{count} photos"
-        saved = f", saved as {' and '.join(self._image_paths)}" if self._image_paths else ""
+        kept = f" — {'; '.join(self._image_labels)}" if self._image_labels else ""
         them = "it" if count == 1 else "them"
-        return f"The message carries {photos}{saved}. A past turn keeps {them} only as this note."
+        return f"The message carries {photos}{kept}. A past turn keeps {them} only as this note."
 
     def _turn_note(self, prompt_manager, byte_prefix_tail: bool) -> str | None:
         """The note row sent in front of the query: the clock on a byte-prefix request, and

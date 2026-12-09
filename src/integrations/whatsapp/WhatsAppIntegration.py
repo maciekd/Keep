@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from assistant.FileShelf import FileShelf
 from assistant.integration.Feed import Feed, FeedBatch, FeedEntry
 from assistant.integration.Integration import Integration
 from assistant.PromptInjectionDetector import is_prompt_injection
@@ -349,8 +350,16 @@ class WhatsAppIntegration(Integration, Feed):
         if media.kind == KIND_VIDEO and len(data) > media_analyzer().video_size_limit():
             info(f"WhatsApp: video from {sender_name} is {len(data) / 1024 / 1024:.1f} MB, over the analysis cap")
             return fallback
-        return media_analyzer().describe_bytes(data, mime_type=media.mimetype, fallback=fallback,
-                                               context=f"{label} sent via WhatsApp by {sender_name}")
+        described = media_analyzer().describe_bytes(data, mime_type=media.mimetype, fallback=fallback,
+                                                    context=f"{label} sent via WhatsApp by {sender_name}")
+        # WhatsApp gives a photo or a video a type and no name: the shelf names it after the type
+        shelved = FileShelf.shared().put(data, mime_type=media.mimetype,
+                                         origin=f"a WhatsApp message from {sender_name}")
+        if shelved is None:
+            info(f"WhatsApp: {label.lower()} from {sender_name} could not be kept, its row carries no file id")
+            return described
+        trace(f"WhatsApp: {label.lower()} from {sender_name} is {shelved.ref}")
+        return f"{described} [{shelved.label()}]"
 
     def _is_blacklisted(self, sender_name: str, group_name: Optional[str], recipient_name: Optional[str]) -> bool:
         if not self._blacklist:

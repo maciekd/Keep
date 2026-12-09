@@ -26,6 +26,10 @@ sys.path.insert(0, str(aiserver_dir / "src"))
 import tempfile
 os.environ["KEEP_CONFIG_BACKUP_DIR"] = tempfile.mkdtemp(prefix="keep-config-backups-")
 
+# No unit test puts a file on the install's shelf (cache/shelf): a screenshot, a mail's
+# attachment or a chat's picture a test hands a command is shelved here instead.
+os.environ["KEEP_FILE_SHELF_DIR"] = tempfile.mkdtemp(prefix="keep-file-shelf-")
+
 # No unit test plays or records: importing the real sounddevice initialises PortAudio, and eight
 # workers doing that at once queue up behind coreaudiod (~0.3 s of the wall time). Tests that
 # care about a call patch it where it is used, exactly as they would the real module.
@@ -292,6 +296,24 @@ def first_run_files_stay_out_of_the_tree(tmp_path):
     with patch.object(FirstRun, "STATE_FILE", tmp_path / "first_run.json"), \
             patch.object(FirstRun, "SETUP_ACTIVITY_FILE", tmp_path / "setup_activity.json"):
         yield
+
+
+@pytest.fixture(autouse=True)
+def file_shelf_of_the_test(tmp_path):
+    """Each test has a file shelf of its own, built when something first asks for the
+    process's: an id one test was handed names nothing in the next. (Not through monkeypatch:
+    asked for this early it would be undone after the fixtures a test's own patches rest on.)"""
+    from assistant import FileShelf
+    with patch.dict(os.environ, {FileShelf.FOLDER_ENV: str(tmp_path / "shelf")}), \
+            patch.object(FileShelf.FileShelf, "_shared", None):
+        yield
+
+
+@pytest.fixture
+def shelf(file_shelf_of_the_test):
+    """The test's file shelf — the one every command under test puts into and resolves from."""
+    from assistant.FileShelf import FileShelf
+    return FileShelf.shared()
 
 
 @pytest.fixture(autouse=True)

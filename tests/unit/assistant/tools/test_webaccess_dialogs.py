@@ -107,8 +107,6 @@ class TestScreenshotIsBounded:
         wa._browser = None
         wa._browse_session_url = 'https://example.com'
         wa._browse_pdf_text = None
-        wa._last_screenshot_bytes = None
-        wa._last_screenshot_path = None
         wa._popup_parents = []
         wa._known_page_targets = set()
         wa._pending_target_notes = []

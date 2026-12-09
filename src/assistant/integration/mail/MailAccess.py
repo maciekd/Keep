@@ -90,12 +90,18 @@ class MailAccess:
             trace(f"Mail: sending from {chosen.name}, the first account")
         return chosen
 
-    def send(self, to: str, subject: str, body: str, account_name: str = "") -> str:
+    def send(self, to: str, subject: str, body: str, account_name: str = "", files=()) -> str:
         account = self.sender(account_name)
         if account is None:
             info("Email send skipped: no mail account configured")
             return HINT
-        return account.send(to, subject, body)
+        return account.send(to, subject, body, files) if files else account.send(to, subject, body)
+
+    def files_problem(self, files, account_name: str = "") -> str:
+        """Why the account `send` would send from cannot carry *files*; '' when it can, and
+        without an account — `send` says that."""
+        account = self.sender(account_name)
+        return account.files_problem(files) if account is not None else ""
 
     def send_message(self, msg: Message, recipients: List[str]) -> str:
         account = self.sender()

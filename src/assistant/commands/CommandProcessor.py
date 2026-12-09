@@ -401,8 +401,15 @@ class CommandProcessor:
         # apply (cmd_send_imessage / cmd_send_email), so the approval dialog shows
         # real line breaks rather than literal "\n" — preview must match delivery.
         params_display = normalize_llm_escapes(params_display)
+        refusal = self.commands.refusal(command_name, params)
+        if refusal:
+            error_msg = f"Command {self._label(command_name, params_display)} returned an error: \"{refusal}\"."
+            note(error_msg)
+            self.append_command_reply(error_msg)
+            return True
         title = self.commands.describe(command_name, params) or self._label(command_name, params_display)
-        details = params_display or self.commands.approval_note(command_name)
+        details = (self.commands.approval_details(params, normalize_llm_escapes)
+                   or self.commands.approval_note(command_name))
         info(f"Sensitive command '{command_name}' awaiting user approval: {title}")
         ctx = self._context_for(dialog_manager)
         decision = notifier().request_approval(

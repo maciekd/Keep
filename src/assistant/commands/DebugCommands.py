@@ -20,6 +20,7 @@ A command returns a human-readable string that is relayed back as the reply.
     //first_run [stage <name>|reset] - the first-run pipeline's state; force a stage or delete the state (FTUE testing)
     //toolkits      - the toolkits with their size and whether each is in the LLM's history window
     //toolkit <name> - the reference of one toolkit as the LLM receives it
+    //files         - the file shelf: every file in transit with its id, where it came from and its age
     //voice_discover - run the nightly voice discovery now (the speech interface hands over its run)
     //testcase [comment] - mail the last prompt sent to the LLM, with the reply and your comment, as a test case
 """
@@ -35,7 +36,7 @@ from pathlib import Path
 from typing import Callable
 
 from assistant import FirstRun, Reactivation
-from assistant import Backups
+from assistant import Backups, FileShelf as Shelf
 from assistant.Backups import STATE as WIPE_TARGETS, integration_targets
 from assistant.prompt.PromptManager import CURRENT_PROMPT_FILE
 from common import Backup
@@ -228,6 +229,21 @@ class DebugCommands:
         aam = AutonomousActionManager.current()
         substitute = aam.prompt_manager.render_template if aam and aam.prompt_manager else (lambda text: text)
         return Toolkits.render(toolkit, substitute)
+
+    def cmd_FILES(self, args: str) -> str:
+        """The file shelf: every file kept for passing on, with its id, origin and age."""
+        shelf = Shelf.FileShelf.shared()
+        files = shelf.files()
+        if not files:
+            info("//files: the shelf is empty")
+            return f"The file shelf is empty (files are kept {Shelf.KEEP_DAYS} days)."
+        total = sum(f.size for f in files) / 1024 / 1024
+        lines = [f"File shelf: {len(files)} file(s), {total:.1f} MB, kept {Shelf.KEEP_DAYS} days:"]
+        for file in files:
+            hours = shelf.age(file) / 3600
+            age = f"{hours / 24:.0f} d" if hours >= 48 else f"{hours:.0f} h" if hours >= 1 else f"{hours * 60:.0f} min"
+            lines.append(f"  {file.label()} — {file.origin or 'no origin'}, {age} ago")
+        return "\n".join(lines)
 
     def cmd_FP(self, args: str) -> str:
         """Last conversations were false positives: copy their audio to the false-positive sample folder."""
@@ -615,8 +631,10 @@ class DebugCommands:
         # Deleted with the state and in no backup: the sidecars' content is in the database's
         # copy, and the reactivation clock is a measurement of this install — put back by a
         # restore, it would have the assistant write to an owner who has just been there.
+        # The file shelf is files in transit: gone with the state, and nothing to restore.
         unsaved = [(p, "database sidecar") for p in DATABASE_SIDECARS] + [
-            (Reactivation.STATE_FILE, "when the owner last spoke (the reactivation clock)")]
+            (Reactivation.STATE_FILE, "when the owner last spoke (the reactivation clock)"),
+            (Shelf.folder(), "the file shelf (files in transit)")]
         for path, desc in present + unsaved:
             note = f" — {notes[path]}" if path in notes else ""
             if not path.exists():
@@ -629,6 +647,7 @@ class DebugCommands:
             else:
                 deleted.append(f"  - {self._display(path)}: {desc}{note}")
         Backups.wiped()
+        Shelf.FileShelf.wiped()
 
         threading.Timer(STOP_DELAY_SECONDS, _finish_wipe, args=(wipe_only,)).start()
         info(f"//wipe: done, {len(deleted)} item(s) wiped, {len(failed)} failed, "

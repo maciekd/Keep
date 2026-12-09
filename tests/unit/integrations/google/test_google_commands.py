@@ -13,7 +13,7 @@ from assistant.integration.OAuthPaste import SignIn
 from assistant.prompt.MessageHistory import MessageHistory
 from integrations.google.GoogleAuth import REDIRECT_URI, SCOPE_CALENDAR, SCOPE_DRIVE_READONLY, SCOPE_MAIL, NotSignedIn
 from integrations.google.GoogleDrive import DocHead, DriveFile
-from integrations.google.GoogleDriveFiles import Document
+from integrations.google.GoogleDriveFiles import Document, Download
 
 MODULE = "integrations.google.GoogleCommands"
 URL = "https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&state=st-1"
@@ -264,6 +264,54 @@ class TestReadGoogleDoc:
         with _with(_files(ValueError("«Map» is a Google Drawing; only a Google Doc, Sheet or Slides deck can be read"))):
             reply = commands_instance._owner("read_google_doc")._run_read(FILE, 1)
         assert reply.startswith("read_google_doc failed") and "Google Drawing" in reply
+
+
+@pytest.mark.unit
+class TestGetGoogleDriveFile:
+    SCAN = DocHead("Passport Charlotte.jpg", "image/jpeg", 1_790_000_000.0)
+    BYTES = b"\xff\xd8\xff a passport page"
+
+    def _fetched(self, download):
+        integration = _integration()
+        if isinstance(download, Exception):
+            integration.files.return_value.file.side_effect = download
+        else:
+            integration.files.return_value.file.return_value = download
+        return integration
+
+    def test_the_reference_reaches_the_background_unquoted_and_none_is_refused_at_once(self, commands_instance):
+        with patch.object(commands_instance, "background_command") as bg:
+            assert commands_instance.run("get_google_drive_file", [f'"{FILE}"']) == ""
+        bg.assert_called_once_with(commands_instance._owner("get_google_drive_file")._run_get, (FILE,))
+        assert commands_instance.run("get_google_drive_file", [""]).startswith("get_google_drive_file failed")
+
+    def test_the_result_names_an_id_the_shelf_answers_with_the_files_own_bytes(self, commands_instance, shelf):
+        download = Download("Personal", FILE, self.SCAN, self.BYTES, self.SCAN.name, self.SCAN.mime_type, False)
+        with _with(self._fetched(download)):
+            reply = commands_instance._owner("get_google_drive_file")._run_get(FILE)
+        ref, = shelf.refs(reply)
+        kept = shelf.get(ref)
+        assert kept.data() == self.BYTES and (kept.name, kept.mime_type) == ("Passport Charlotte.jpg", "image/jpeg")
+        assert "Google Drive" in kept.origin and "Personal" in kept.origin
+        assert kept.label() in reply and "exported" not in reply
+
+    def test_an_exported_document_is_kept_as_a_pdf_and_the_result_says_it_was_exported(self, commands_instance, shelf):
+        download = Download("Personal", FILE, DOC, b"%PDF-1.7 the family plan", "Family plan.pdf", "application/pdf", True)
+        with _with(self._fetched(download)):
+            reply = commands_instance._owner("get_google_drive_file")._run_get(FILE)
+        kept = shelf.get(shelf.refs(reply)[0])
+        assert (kept.name, kept.mime_type, kept.data()) == ("Family plan.pdf", "application/pdf", b"%PDF-1.7 the family plan")
+        assert "exported" in reply and "Google Doc" in reply
+
+    def test_a_refusal_and_a_file_the_shelf_does_not_take_are_failures_without_an_id(self, commands_instance, shelf):
+        with _with(self._fetched(ValueError("«Holiday film.mov» is 812 MB, more than the 50 MB a file may be kept at"))):
+            refused = commands_instance._owner("get_google_drive_file")._run_get(FILE)
+        empty_download = Download("Personal", FILE, self.SCAN, b"", self.SCAN.name, self.SCAN.mime_type, False)
+        with _with(self._fetched(empty_download)):
+            empty = commands_instance._owner("get_google_drive_file")._run_get(FILE)
+        for reply, reason in ((refused, "50 MB"), (empty, "Passport Charlotte.jpg")):
+            assert reply.startswith("get_google_drive_file failed") and reason in reply and not shelf.refs(reply)
+        assert not shelf.files()
 
 
 @pytest.mark.unit

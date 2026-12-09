@@ -405,6 +405,29 @@ def test_wipe_takes_the_reactivation_clock_and_leaves_it_out_of_the_backup(wipe_
         assert not any(Reactivation.STATE_FILE.name in name for name in zf.namelist())
 
 
+def test_wipe_takes_the_file_shelf_and_leaves_it_out_of_the_backup(wipe_env, held, shelf):
+    # files in transit: a restore must not bring a mail's attachment back
+    root, stops = wipe_env
+    put = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", origin="the mail PE-AB from alice@example.com")
+    assert put.path.exists()
+
+    DebugCommands().handle("//wipe confirm")
+
+    assert not shelf.directory.exists()
+    assert shelf.get(put.ref) is None and shelf.files() == []
+    with zipfile.ZipFile(next((root / "cache" / "wipe-backups").glob("floxy-wipe-*.zip"))) as zf:
+        assert not any("invoice.pdf" in name for name in zf.namelist())
+
+
+def test_files_lists_the_shelf_with_where_each_file_came_from(shelf):
+    assert "empty" in DebugCommands().handle("//files")
+    invoice = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", origin="the mail PE-AB from alice@example.com")
+    photo = shelf.put(b"\xff\xd8\xff\xe0 the door", "door.jpg")
+    text = DebugCommands().handle("//files")
+    assert invoice.label() in text and "the mail PE-AB from alice@example.com" in text
+    assert photo.label() in text
+
+
 def test_wipe_on_a_fresh_install(wipe_env, held):
     root, stops = wipe_env
     DebugCommands().handle("//wipe confirm")

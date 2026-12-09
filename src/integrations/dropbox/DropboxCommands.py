@@ -1,5 +1,6 @@
-"""The Dropbox commands: a search, a folder listing, a document read in pages and a find inside it, and the sign-in."""
+"""The Dropbox commands: a search, a folder listing, a document read in pages and a find inside it, a file fetched whole onto the file shelf, and the sign-in."""
 from assistant.commands.CommandSet import CommandSet
+from assistant.FileShelf import FileShelf
 from assistant.SystemNote import system_note
 from common.logging import info, trace
 from assistant.integration.DocumentPages import FIND_LIMIT, find, pages
@@ -110,6 +111,12 @@ class DropboxCommands(CommandSet):
             return 'find_in_dropbox_file failed: give the file\'s path and the words to find, e.g. find_in_dropbox_file("/Household/Lease 2024.pdf", "deposit")'
         self.background_command(self._run_find, (path, words))
 
+    def cmd_get_dropbox_file(self, parameter_string: str):
+        path = _argument((parameter_string,), 0)
+        if not path:
+            return 'get_dropbox_file failed: give the file\'s path, e.g. get_dropbox_file("/Household/Lease 2024.pdf")'
+        self.background_command(self._run_get, (path,))
+
     def _run_search(self, query: str, folder: str) -> str:
         integration, problem = self._integration("search_dropbox")
         if integration is None:
@@ -195,6 +202,23 @@ class DropboxCommands(CommandSet):
             lines.append(f"page {hit.page}{marker}: {hit.line}")
         return "\n".join(lines)
 
+    def _run_get(self, path: str) -> str:
+        integration, problem = self._integration("get_dropbox_file")
+        if integration is None:
+            return problem
+        try:
+            download = integration.file(path)
+        except (ValueError, NotSignedIn, DropboxError) as e:
+            return f"get_dropbox_file failed: {e}"
+        entry = download.entry
+        shelved = FileShelf.shared().put(download.data, download.name, origin=f"Dropbox {entry.path}")
+        if shelved is None:
+            info(f"get_dropbox_file: {entry.path} ({human_size(len(download.data))}) was fetched but the shelf did not take it")
+            return f"get_dropbox_file failed: {entry.name} ({human_size(len(download.data))}) could not be kept."
+        info(f"get_dropbox_file: {entry.path} is {shelved.ref}")
+        modified = f", modified {entry.modified_date}" if entry.modified_date else ""
+        return f"{shelved.label()} — {entry.path} in Dropbox{modified}."
+
     # --- descriptions --------------------------------------------------------------------------
 
     def describe_dropbox_login(self, p):
@@ -211,6 +235,9 @@ class DropboxCommands(CommandSet):
 
     def describe_read_dropbox_file(self, p):
         return f"Reading {self.commands.first_argument(p)} from Dropbox"
+
+    def describe_get_dropbox_file(self, p):
+        return f"Fetching {self.commands.first_argument(p)} from Dropbox"
 
     def describe_find_in_dropbox_file(self, p):
         return f"Searching inside {self.commands.first_argument(p)} in Dropbox"

@@ -9,7 +9,10 @@ older files of the id are deleted. A deck is read through the Slides API for its
 markers and a spreadsheet through the Sheets API for every tab under a `[sheet <title>]` line;
 each falls back to the Drive export — the slides run together, the first tab alone — when its
 API is not enabled in the Cloud project. A fallback result is never cached, and a cached text
-without the markers is not served, so enabling the API counts from the next read."""
+without the markers is not served, so enabling the API counts from the next read.
+
+`file` is the bytes instead of the text, for the file shelf: a stored file downloaded as it is,
+a native document exported as a PDF, at every call."""
 import csv
 import io
 import os
@@ -17,12 +20,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from assistant.FileShelf import FILE_MAX_BYTES
 from assistant.integration.Accounts import slug
 from common.Paths import CACHE_DIR
 from common.logging import error, info, trace
 from integrations.google.GoogleAuth import NotSignedIn
-from integrations.google.GoogleDrive import (CSV_MIME_TYPE, ApiDisabled, DocHead, DriveFile, GoogleDrive, GoogleDriveError,
-                                             file_id_of)
+from integrations.google.GoogleDrive import (CSV_MIME_TYPE, EXPORT_MAX_BYTES, PDF_MIME_TYPE, ApiDisabled, DocHead, DriveFile,
+                                             ExportTooLarge, GoogleDrive, GoogleDriveError, file_id_of)
 
 TEXT_CACHE_DIR = CACHE_DIR / "google_drive"
 SECTION_MARKERS = ("[slide 1]", "[sheet ")
@@ -43,6 +47,22 @@ class Document:
         if self.head.is_presentation or self.head.is_spreadsheet:
             return self.text.startswith(SECTION_MARKERS)
         return True
+
+
+@dataclass(frozen=True)
+class Download:
+    """A file's bytes, under the name and type to keep them by."""
+    account: str
+    id: str
+    head: DocHead
+    data: bytes
+    name: str                   # the file's own, or a native document's with .pdf
+    mime_type: str
+    exported: bool              # a native document, as the PDF Google made of it
+
+
+def _megabytes(size: int) -> str:
+    return f"{size / (1024 * 1024):.0f} MB"
 
 
 def csv_rows(text: str) -> str:
@@ -85,6 +105,40 @@ class DriveFiles:
         """The text of the Doc or deck `ref` names (a link or an id), from the cache when its
         modified time is known. ValueError for a reference that is none, a kind that cannot be
         read, or a file no account can open."""
+        drive, file_id, head = self._opened(ref)
+        if not head.readable:
+            info(f"Google Drive: «{head.name}» is a {head.kind}, not read")
+            raise ValueError(f"«{head.name}» is a {head.kind}; only a Google Doc, Sheet or Slides deck can be read")
+        return self._read(drive, file_id, head)
+
+    def file(self, ref: str) -> Download:
+        """The file `ref` names as bytes, never from a cache: one stored in Drive as it is, a
+        native Doc, Sheet, deck or drawing as the PDF Google exports. ValueError for a
+        reference that is none, a file no account can open, a native kind with no export, a
+        stored file over the shelf's size or a document over Google's export limit."""
+        drive, file_id, head = self._opened(ref)
+        if head.exportable:
+            try:
+                data = drive.export_bytes(file_id, PDF_MIME_TYPE)
+            except ExportTooLarge as e:
+                info(f"Google Drive: «{head.name}» is over Google's export limit, no PDF — {e}")
+                raise ValueError(f"«{head.name}» is a {head.kind} whose PDF is over the {_megabytes(EXPORT_MAX_BYTES)} Google exports"
+                                 + ("; read_google_doc still gives its text" if head.readable else "")) from e
+            info(f"Google Drive: «{head.name}» ({head.kind}, {drive.account}) exported as a PDF of {len(data):,} bytes")
+            return Download(drive.account, file_id, head, data, f"{head.name}.pdf", PDF_MIME_TYPE, True)
+        if head.is_native:
+            info(f"Google Drive: «{head.name}» is a {head.kind}, which has no file to fetch")
+            raise ValueError(f"«{head.name}» is a {head.kind}; there is no file to fetch")
+        size = drive.size(file_id)
+        if size > FILE_MAX_BYTES:
+            info(f"Google Drive: «{head.name}» is {size:,} bytes, over the shelf's cap — not fetched")
+            raise ValueError(f"«{head.name}» is {_megabytes(size)}, more than the {_megabytes(FILE_MAX_BYTES)} a file may be kept at")
+        data = drive.download(file_id)
+        info(f"Google Drive: «{head.name}» ({head.kind}, {drive.account}) fetched whole, {len(data):,} bytes")
+        return Download(drive.account, file_id, head, data, head.name, head.mime_type, False)
+
+    def _opened(self, ref: str) -> tuple[GoogleDrive, str, DocHead]:
+        """The first account that sees the file `ref` names, the file's id and its head."""
         file_id = file_id_of(ref)
         if not file_id:
             raise ValueError(f"{ref!r} is not a Google Docs, Slides or Drive link or a file id")
@@ -103,10 +157,7 @@ class DriveFiles:
                 info(f"Google Drive: {drive.account} skipped — {e}")
                 not_signed_in = e
                 continue
-            if not head.readable:
-                info(f"Google Drive: «{head.name}» is a {head.kind}, not read")
-                raise ValueError(f"«{head.name}» is a {head.kind}; only a Google Doc, Sheet or Slides deck can be read")
-            return self._read(drive, file_id, head)
+            return drive, file_id, head
         if not_signed_in is not None:
             raise not_signed_in
         raise ValueError(f"no signed-in Google account ({', '.join(self.accounts())}) can open {file_id} — is it shared with one of them?")

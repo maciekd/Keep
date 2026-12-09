@@ -65,3 +65,30 @@ class FakeLinear:
 
     def sent(self, name: str) -> list[dict]:
         return [variables for operation, variables in self.calls if operation == name]
+
+
+class FakeStorage:
+    """Stands in for Linear's file storage — `LinearClient.upload` and `.asset`: `assets` maps
+    an address to its bytes and content type, `puts` and `fetched` are what was asked, in order.
+    An address it does not hold fails as a file Linear does not have; `refuses` fails every PUT."""
+
+    def __init__(self, assets: dict = None, refuses: bool = False):
+        self.assets = dict(assets or {})
+        self.refuses = refuses
+        self.puts: list[tuple[str, bytes, str, dict]] = []
+        self.fetched: list[str] = []
+
+    def upload(self, url: str, data: bytes, content_type: str, headers=None) -> None:
+        from integrations.linear.LinearClient import LinearError
+        self.puts.append((url, data, content_type, dict(headers or {})))
+        if self.refuses:
+            raise LinearError("Linear's file storage refused the upload (HTTP 403)")
+
+    def asset(self, url: str, limit: int) -> tuple[bytes, str]:
+        from integrations.linear.LinearClient import LinearError, is_asset
+        if not is_asset(url):
+            raise AssertionError(f"asked for an address outside Linear's storage: {url}")
+        self.fetched.append(url)
+        if url not in self.assets:
+            raise LinearError("Linear's file storage answered HTTP 404")
+        return self.assets[url]

@@ -70,8 +70,6 @@ def make_wa(base_tab, browser, grace=0.0):
     wa._browse_frame_sessions = {}
     wa._browse_snapshot_frame_ids = []
     wa._browse_snapshot_labels = []
-    wa._last_screenshot_bytes = None
-    wa._last_screenshot_path = None
     wa._POPUP_BLANK_GRACE = grace
     wa._POPUP_BLANK_POLL = 0.02
     return wa

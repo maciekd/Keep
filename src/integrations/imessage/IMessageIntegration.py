@@ -1,6 +1,7 @@
 import re
 import time
 from typing import List, Optional, Tuple
+from assistant.FileShelf import FileShelf
 from assistant.SystemNote import system_note
 
 from assistant.integration import SatelliteHints
@@ -592,6 +593,13 @@ class IMessageIntegration(Integration, Feed, SmsCodeReader):
         description = media_analyzer().describe_bytes(raw_bytes, mime_type=attachment.mime_type,
                                                       filename=attachment.name,
                                                       context=f"{label} sent via iMessage by {sender_name}")
+        shelved = FileShelf.shared().put(raw_bytes, name=attachment.name, mime_type=attachment.mime_type,
+                                         origin=f"an iMessage from {sender_name}")
+        if shelved is None:
+            info(f"iMessage: {label.lower()} {attachment.name} could not be kept, its row carries no file id")
+        else:
+            trace(f"iMessage: {label.lower()} {attachment.name} is {shelved.ref}")
+            description = f"{description} [{shelved.label()}]"
         self._described[attachment.id] = description
         return description
 

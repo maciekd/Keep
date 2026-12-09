@@ -6,6 +6,7 @@ from unittest.mock import patch, Mock
 
 import pytest
 
+from assistant.FileShelf import FileShelf
 from assistant.integration.Feed import FeedSourceAway
 from common.imessage.MessagesHost import (ENDED_LOGIN, GroupChat, HostHealth, MessageBatch, NO_ACCESS, NO_DATABASE, Recipient,
                                           SendResult)
@@ -376,11 +377,48 @@ class TestAnalyzeMediaAttachment:
             mock_ia = mock_accessor.return_value
             mock_ia.describe_bytes.return_value = "Video description: [A dog] A dog runs."
             result = integration._analyze_media_attachment(photo(41, "clip.MOV", "video/quicktime"), "Alice")
-        assert result == "Video description: [A dog] A dog runs."
+        assert result.startswith("Video description: [A dog] A dog runs.")
         args, kwargs = mock_ia.describe_bytes.call_args
         assert args[0] == b"mov-bytes"
         assert kwargs["mime_type"] == "video/quicktime"
         assert kwargs["context"] == "Video sent via iMessage by Alice"
+
+    def test_a_described_attachment_is_kept_under_its_own_name_and_the_text_names_the_id(self, integration, shelf):
+        integration.host.files[41] = b"mov-bytes"
+        with patch(f'{MODULE}.media_analyzer') as mock_accessor:
+            mock_accessor.return_value.describe_bytes.return_value = "Video description: [A dog] A dog runs."
+            result = integration._analyze_media_attachment(photo(41, "clip.MOV", "video/quicktime"), "Charlotte")
+        (ref,) = shelf.refs(result)
+        kept = shelf.get(ref)
+        assert kept.data() == b"mov-bytes"
+        assert kept.label() in result
+        assert (kept.name, kept.mime_type) == ("clip.MOV", "video/quicktime")
+        assert "Charlotte" in kept.origin
+
+    def test_a_description_given_again_after_the_host_went_away_names_the_same_id(self, integration, shelf):
+        integration.host.files[40] = b"image-bytes"
+        with patch(f'{MODULE}.media_analyzer') as mock_accessor:
+            mock_accessor.return_value.describe_bytes.return_value = "A photo."
+            first = integration._analyze_media_attachment(photo(40), "Alice")
+            del integration.host.files[40]
+            again = integration._analyze_media_attachment(photo(40), "Alice")
+        assert again == first
+        assert len(shelf.refs(again)) == 1 and len(shelf.files()) == 1
+
+    def test_an_attachment_that_could_not_be_kept_is_still_described(self, integration, shelf):
+        integration.host.files[40] = b"image-bytes"
+        with patch(f'{MODULE}.media_analyzer') as mock_accessor, patch.object(FileShelf, "put", return_value=None):
+            mock_accessor.return_value.describe_bytes.return_value = "A photo."
+            result = integration._analyze_media_attachment(photo(40), "Alice")
+        assert result == "A photo."
+
+    def test_an_attachment_met_during_the_backfill_is_not_kept(self, integration, shelf):
+        integration.host.files[40] = b"image-bytes"
+        with patch(f'{MODULE}.media_analyzer') as mock_accessor:
+            _poll(integration, [received(1, None, attachments=[photo(40)])], backfill=True)
+        mock_accessor.return_value.describe_bytes.assert_not_called()
+        assert "[Photo]" in _content(integration)
+        assert shelf.files() == []
 
     def test_unreadable_file_returns_placeholder(self, integration):
         with patch(f'{MODULE}.media_analyzer') as mock_accessor:

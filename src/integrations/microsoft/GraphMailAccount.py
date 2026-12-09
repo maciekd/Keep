@@ -6,7 +6,8 @@ uses are resolved through `/me/mailFolders` (child folders as "Parent/Child"); t
 ones (Inbox, Sent Items, Drafts, Deleted Items, Junk Email, Archive) need no lookup. A send
 goes through `/me/sendMail`, which files the Sent copy itself; the body is taken from the
 `email.message.Message` the base builds (plain text, or the HTML alternative of the nightly
-report). A message or attachment is adapted to the attribute shape the base renders
+report) and its attached files go in the same request (`message_attachments`), which is why
+this account carries less than an SMTP one (`FILES_MAX_BYTES`). A message or attachment is adapted to the attribute shape the base renders
 (`GraphMessage`, `GraphAttachment`). The errors the LLM reads: a lost token says to run
 microsoft_login, anything else carries Graph's own short message."""
 import base64
@@ -91,7 +92,7 @@ def message_body(msg: Message) -> tuple[str, str]:
     alternative when the message has one, the plain text otherwise."""
     html, text = "", ""
     for part in msg.walk():
-        if part.is_multipart():
+        if part.is_multipart() or part.get_content_disposition() == "attachment":
             continue
         payload = part.get_payload(decode=True)
         if payload is None:
@@ -104,8 +105,26 @@ def message_body(msg: Message) -> tuple[str, str]:
     return ("HTML", html) if html else ("Text", text)
 
 
+def message_attachments(msg: Message) -> list[dict]:
+    """The attached files of a prepared message as Graph takes them inside `sendMail`: one
+    `fileAttachment` per part filed as an attachment — its name, type and bytes in base64."""
+    found = []
+    for part in msg.walk():
+        if part.is_multipart() or part.get_content_disposition() != "attachment":
+            continue
+        payload = part.get_payload(decode=True) or b""
+        found.append({"@odata.type": "#microsoft.graph.fileAttachment",
+                      "name": part.get_filename() or "file",
+                      "contentType": part.get_content_type(),
+                      "contentBytes": base64.b64encode(payload).decode("ascii")})
+    return found
+
+
 class GraphMailAccount(MailAccount):
     default_folder = "Inbox"
+    # `sendMail` takes its attachments inside the one JSON request, which Graph caps at 4 MB;
+    # a larger file would need a draft and an upload session, which this account does not do.
+    FILES_MAX_BYTES = 3 * 1024 * 1024
 
     def __init__(self, name: str, id_prefix: str, address: Callable[[], str], client: GraphClient):
         super().__init__()
@@ -215,6 +234,10 @@ class GraphMailAccount(MailAccount):
             },
             "saveToSentItems": True,
         }
+        attachments = message_attachments(msg)
+        if attachments:
+            payload["message"]["attachments"] = attachments
+            trace(f"{self.name}: sending with {len(attachments)} attachment(s) inside the sendMail request")
         try:
             self._client.post("/me/sendMail", payload)
         except NotSignedIn as e:

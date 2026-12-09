@@ -22,6 +22,7 @@ from common.logging import info, error, fine, trace, note
 from .PhotoProcessor import (PhotoProcessor, PHOTOS_SQLITE_PATH, SYNDICATION_SAVED_ASSET_TYPE,
                              ASSET_COLUMNS, APPLE_EPOCH_OFFSET, asset_kind_filter, asset_row,
                              indexed_kinds)
+from .PhotoShelfSource import PhotoShelfSource
 
 POLL_INTERVAL = 10
 FETCH_BATCH_SIZE = 100
@@ -74,9 +75,14 @@ class PhotosIntegration(Integration, Feed):
         self._entries_lock = threading.Lock()
         self._held: set[str] = set()     # uuids the cursor is holding for (no iCloud GUID yet)
         self._last_icloud_check: Optional[float] = None
+        # `photo#42` is a file wherever a command takes one, for as long as this instance is
+        # the integration — the time its commands are offered.
+        self._shelf_source = PhotoShelfSource()
+        self._shelf_source.register()
 
     def _on_reset(self):
         from assistant.integration.FeedRunner import Feeds
+        self._shelf_source.unregister()
         Feeds.get_instance().stop(self.feed_name)
 
     @property

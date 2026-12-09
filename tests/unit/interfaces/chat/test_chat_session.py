@@ -699,14 +699,32 @@ class TestIntake:
                                                  attachments=[Attachment(b"mp4", "video/mp4", "video")]))
         args = va.call_args[0]
         assert args[0] == b"mp4" and args[1] == "video/mp4" and "sent via Fake by Anna" in args[2]
-        assert query == "[User sent a video] Video description: [A dog] A dog runs.\nCaption: What happens here?"
+        headline, caption = query.split("\n")
+        assert headline.startswith("[User sent a video") and headline.endswith("] Video description: [A dog] A dog runs.")
+        assert caption == "Caption: What happens here?"
+
+    def test_a_video_is_on_the_shelf_under_the_id_the_query_names(self, session, hub, transport, shelf):
+        with patch('interfaces.chat.MediaIntake.describe_video', return_value="A dog runs."):
+            _, query = self._submit_and_wait(session, hub, transport,
+                                             msg(kind=KIND_VIDEO, text="", attachments=[Attachment(b"mp4-bytes", "video/mp4", "video")]))
+        (ref,) = shelf.refs(query)
+        file = shelf.get(ref)
+        assert file.data() == b"mp4-bytes" and file.kind == "video"
+        assert "Anna" in file.origin and "Fake" in file.origin
+
+    def test_a_video_the_shelf_did_not_take_is_described_all_the_same(self, session, hub, transport, shelf):
+        with patch('interfaces.chat.MediaIntake.describe_video', return_value="A dog runs."), \
+                patch.object(shelf, "put", return_value=None):
+            _, query = self._submit_and_wait(session, hub, transport,
+                                             msg(kind=KIND_VIDEO, text="", attachments=[Attachment(b"mp4", "video/mp4", "video")]))
+        assert query == "[User sent a video] A dog runs."
 
     @pytest.mark.parametrize("kind,label", [("video_note", "video note"), ("animation", "GIF")])
     def test_video_note_and_gif_labels(self, session, hub, transport, kind, label):
         with patch('interfaces.chat.MediaIntake.describe_video', return_value="desc"):
             _, query = self._submit_and_wait(session, hub, transport,
                                              msg(kind=KIND_VIDEO, text="", attachments=[Attachment(b"mp4", "video/mp4", kind)]))
-        assert query == f"[User sent a {label}] desc"
+        assert query.startswith(f"[User sent a {label}, ") and query.endswith("] desc")
 
     def test_video_analysis_failure_tells_the_user(self, session, hub, transport):
         hub.assistant = FakeAssistant([])
@@ -722,11 +740,20 @@ class TestIntake:
         _, query = self._submit_and_wait(session, hub, transport,
                                          msg(kind=KIND_DOCUMENT, text="Summarise this", attachments=[document]))
         header, caption, *text = query.split("\n")
-        assert "report.txt" in header and "text/plain" in header and caption == "Caption: Summarise this"
+        assert "report.txt" in header and caption == "Caption: Summarise this"
         assert "\n".join(text) == body
         # The transcript (and the log) carry the headline, never the kilobytes of text.
         recorded = hub.transcript[0][4]
         assert recorded == f"{header}\n{caption}"
+
+    def test_a_document_is_on_the_shelf_under_the_id_the_query_names(self, session, hub, transport, shelf):
+        document = Attachment(b"PK\x03\x04 sheet", "application/zip", KIND_DOCUMENT, name="budget.xlsx")
+        _, query = self._submit_and_wait(session, hub, transport,
+                                         msg(kind=KIND_DOCUMENT, text="", attachments=[document]))
+        (ref,) = shelf.refs(query)
+        file = shelf.get(ref)
+        assert file.data() == b"PK\x03\x04 sheet" and file.name == "budget.xlsx"
+        assert "Anna" in file.origin and "Fake" in file.origin
 
     def test_an_undelivered_document_is_still_a_turn(self, session, hub, transport):
         # The transport could not bring the file (over its download cap): the assistant hears

@@ -441,6 +441,22 @@ class TestAUserIsADestination:
         assert sender.pushes == [(IPAD, "notice", "Dinner is ready.", "")]
         assert telegram.sent_texts == []
 
+    def test_a_picture_posted_by_name_is_in_that_users_list_and_on_their_phones(
+            self, hub, transport, sender, marcus, charlotte):
+        register(transport, IPAD)
+        picture = (b"not a real picture", "driveway.jpg", "image/jpeg")
+        assert Destinations.send_files("Charlotte", "The driveway now", [picture]) == ""
+        assert [item["caption"] for item in charlotte.of("media")] == ["The driveway now"]
+        assert marcus.of("media") == []
+        assert sender.pushes == [(IPAD, "notice", "The driveway now", "")]
+
+    def test_a_file_the_list_cannot_show_is_refused_by_name_and_rings_nobody(
+            self, hub, transport, sender, marcus, charlotte):
+        register(transport, IPAD)
+        reason = Destinations.send_files("Charlotte", "The invoice", [(b"%PDF-1.7", "invoice.pdf", "application/pdf")])
+        assert reason.startswith("post_message failed") and "invoice.pdf" in reason
+        assert charlotte.of("media") == [] and sender.pushes == []
+
     def test_a_name_somebody_else_answers_to_is_not_taken_from_them(self, hub, transport):
         elsewhere = []
         Destinations.register(Destinations.Destination("Charlotte", Destinations.KIND_CHAT,

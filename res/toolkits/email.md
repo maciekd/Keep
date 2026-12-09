@@ -19,7 +19,7 @@ listing. Note that a single listing returns at most the 35 newest messages.
 Then you can read the email using:
 `read_email(email_id: str)`
 
-When you read an email, any PDF or image attachments will be included in the response automatically.
+A read email comes with the text of its PDF attachments and a description of its pictures and videos.
 
 To see every available folder/label (so you pick a real destination instead of guessing):
 `list_folders()`
@@ -33,12 +33,12 @@ List the source folder before moving so the email_ids resolve correctly, e.g.
 ### Sending email
 You can send a plain-text email from the user's default mail account using:
 
-`send_email(to: str, subject: str, body: str, account: str = "")`
+`send_email(to: str, subject: str, body: str, account: str = "", files: str = "")`
 
 `to` must be a raw email address (e.g. `someone@example.com`). `account` names the account to send from
 when the user means another than the default (`send_email("alice@example.com", "Hi", "…", "Work")`); the
 default is the account the config names (`mail.send_from`), else the first one. A copy of every sent email is filed in the
-account's Sent folder, so the user finds it in their mail client.
+account's Sent folder, so the user finds it in their mail client. `files` attaches files by their ids, 20 MB in all.
 
 ### Stop-and-wait
 `latest_email`, `search_email`, `read_email`, `move_email`, `list_folders` return data: emit them and stop generating; the result arrives in the next round.

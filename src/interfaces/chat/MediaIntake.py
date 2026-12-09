@@ -3,13 +3,15 @@ chat platform: voice notes are transcribed, videos are described by the video ti
 document (a file sent as an attachment) is read the way a mail attachment is — a PDF through
 `PdfExtractor`, a text file decoded — or, when it cannot be, named with the reason, so the
 assistant can say so instead of leaving the message unanswered. A picture sent as a file is
-the exception: `picture_as_jpeg` makes it a photo for the vision tier."""
+the exception: `picture_as_jpeg` makes it a photo for the vision tier. A document or a video
+goes on the file shelf as it was downloaded, and the text names its id."""
 import codecs
 from datetime import datetime
 
 from common.audio_log import save_audio_file
 from common.logging import error, info, trace
 from common.Paths import LOG_DIR
+from assistant.FileShelf import FileShelf
 from interfaces.chat.ChatTypes import Attachment
 
 # A document's text is capped where a mail attachment's PDF text is.
@@ -95,15 +97,24 @@ def _extension(name: str) -> str:
     return name.rsplit(".", 1)[-1].lower() if "." in name else ""
 
 
-def document_text(att: Attachment, caption: str = "") -> tuple[str, str]:
+def shelved_label(att: Attachment, origin: str = "") -> str:
+    """The file shelf's label for a file the user sent, "" when the shelf did not take it."""
+    shelved = FileShelf.shared().put(att.data, att.name, att.mime_type, origin)
+    return shelved.label() if shelved else ""
+
+
+def document_text(att: Attachment, caption: str = "", origin: str = "") -> tuple[str, str]:
     """(body, headline) for a document: the body is what the assistant reads — a header naming
-    the file, its type and size, the caption, then the file's text, or instead the reason there
+    the file (its label on the file shelf, where *origin* says who sent it; its name, type and
+    size when it is not there), the caption, then the file's text, or instead the reason there
     is none (not downloaded, no reader for its type, a scanned PDF) — and the headline is the
     body without the text, for the log and the transcript."""
     name = att.name or "unnamed"
     size = len(att.data) or att.size
     kind = att.mime_type or "unknown type"
-    headline = f"[User sent a document: {name} ({kind}, {describe_size(size)})]"
+    label = "" if att.undelivered else shelved_label(att, origin)
+    headline = (f"[User sent a document, {label}]" if label
+                else f"[User sent a document: {name} ({kind}, {describe_size(size)})]")
     if caption:
         headline += f"\nCaption: {caption}"
     if att.undelivered:

@@ -1,7 +1,8 @@
 """The destinations: the places the assistant can post a message to, registered by the interfaces.
 
-A turn answers where it was asked; `post_message(destination, text)` says something somewhere
-else — the owner's chats, a Telegram group the bot is in, a room's speakers. The assistant never
+A turn answers where it was asked; `post_message(destination, text, files)` says something somewhere
+else — the owner's chats, a Telegram group the bot is in, a room's speakers — and hands over files
+where the destination takes them (`Destination.send_file`; a room or an iMessage chat takes none). The assistant never
 imports `interfaces.*`, so each interface registers what it can deliver to when it starts (the
 way `set_notifier` hands over the chat hub) and drops it when it stops: the chat hub `owner`,
 the Telegram transport one destination per group on its allow list, the iMessage transport one
@@ -41,6 +42,9 @@ _KIND_LABELS = {KIND_CHAT: "your chats", KIND_GROUP: "Telegram group", KIND_VOIC
 # A destination's `send` answers True when the platform took the text; False, or the reason as
 # a text ("the daily limit of 200 messages to Charlotte is reached"), when it did not.
 NONE_YET = "none yet — no interface has registered one"
+# A text up to this long is the caption of a post's first file (Telegram's limit for one); a
+# longer one goes ahead of the files as a message of its own.
+CAPTION_MAX_CHARS = 1024
 
 
 @dataclass
@@ -63,6 +67,9 @@ class Destination:
     # that turn's RequestContext): a post there is the turn's reply, not a message elsewhere.
     # None for a destination no turn can come from (a room's speakers).
     serves: Callable[..., bool] | None = None
+    # Delivers one file — `(data, name, mime_type, caption)` — and answers as `send` does.
+    # None for a destination that takes no files: a post with files is then refused whole.
+    send_file: Callable[..., bool | str] | None = None
 
     def is_asking(self, sender) -> bool:
         if sender is None or self.serves is None:
@@ -212,6 +219,48 @@ def send(name: str, text: str, sender=None) -> str:
     if not taken:
         return f"post_message failed: {destination.name!r} did not take the message (is it running?)"
     return ""
+
+
+def send_files(name: str, text: str, files: list[tuple[bytes, str, str]], sender=None) -> str:
+    """Deliver *files* — `(data, name, mime_type)` each — to the destination called *name*, with
+    *text* as the caption of the first; a text too long for a caption goes ahead as a message.
+    Returns '' or the reason it failed. A destination that takes no files refuses the post whole,
+    before anything is sent; a file its chat did not take is named in the reason."""
+    destination = find(name)
+    if destination is None:
+        info(f"post_message: no destination answers to {name!r} (registered: {', '.join(names()) or 'none'})")
+        return f"post_message failed: unknown destination {name!r} — available: {describe()}"
+    if destination.send_file is None:
+        info(f"post_message: {destination.name!r} ({destination.kind}) takes no files, nothing sent")
+        return f"post_message failed: {destination.name!r} takes no files — nothing was sent"
+    caption = text.strip()
+    if len(caption) > CAPTION_MAX_CHARS:
+        trace(f"post_message: the text is {len(caption)} chars, too long for a caption — sent ahead of the files")
+        failure = send(name, text, sender=sender)
+        if failure:
+            return failure
+        caption = ""
+    info(f"post_message: {len(files)} file(s) to {destination.name!r} ({destination.kind}), caption of {len(caption)} chars")
+    refused, why = [], ""
+    for data, file_name, mime_type in files:
+        try:
+            taken = destination.send_file(data, file_name, mime_type, caption)
+        except Exception as e:
+            error(f"post_message: {destination.name!r} raised {type(e).__name__} for {file_name!r}: {e}")
+            taken = f"{type(e).__name__}"
+        if taken and not isinstance(taken, str):
+            caption = ""
+            continue
+        refused.append(file_name)
+        if isinstance(taken, str) and taken:
+            why = taken
+    if not refused:
+        return ""
+    info(f"post_message: {destination.name!r} did not take {', '.join(refused)}{': ' + why if why else ''}")
+    sent = len(files) - len(refused)
+    return (f"post_message failed: {destination.name!r} did not take {', '.join(refused)} — "
+            f"{why or 'that chat cannot show the type, or the upload failed'}"
+            + (f" ({sent} other file(s) were delivered)" if sent else ""))
 
 
 def plain_text(text: str) -> str:

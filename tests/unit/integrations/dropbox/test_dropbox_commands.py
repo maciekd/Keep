@@ -11,7 +11,7 @@ from assistant.prompt.MessageHistory import MessageHistory
 from assistant.integration.DocumentPages import FIND_LIMIT
 from integrations.dropbox.DropboxAuth import REDIRECT_URI
 from integrations.dropbox.DropboxClient import DropboxError, Entry, Match
-from integrations.dropbox.DropboxIntegration import Document, DropboxIntegration
+from integrations.dropbox.DropboxIntegration import Document, Download, DropboxIntegration
 
 MODULE = "integrations.dropbox.DropboxCommands"
 URL = "https://www.dropbox.com/oauth2/authorize?client_id=app-key&state=st-1"
@@ -212,6 +212,52 @@ class TestRead:
         with _with(integration):
             reply = owner(commands_instance, "read_dropbox_file")._run_read("/photo.jpg", 1)
         assert reply.startswith("read_dropbox_file failed") and ".jpg" in reply
+
+
+@pytest.mark.unit
+class TestGet:
+    PHOTO = Entry("/Photos/Front door.jpg", "Front door.jpg", False, 4000, 1709373600.0, "c" * 64)
+    BYTES = b"\xff\xd8\xff the front door on a Tuesday"
+
+    def test_the_path_reaches_the_background_unquoted_and_no_path_is_refused_at_once(self, commands_instance):
+        with patch.object(commands_instance, "background_command") as bg:
+            assert commands_instance.run("get_dropbox_file", ['"/Photos/Front door.jpg"']) == ""
+        bg.assert_called_once_with(owner(commands_instance, "get_dropbox_file")._run_get, ("/Photos/Front door.jpg",))
+        assert commands_instance.run("get_dropbox_file", [""]).startswith("get_dropbox_file failed")
+
+    def test_the_result_names_an_id_the_shelf_answers_with_the_files_own_bytes(self, commands_instance, shelf):
+        integration = _integration()
+        integration.file.return_value = Download(self.PHOTO, self.BYTES, self.PHOTO.name)
+        with _with(integration):
+            reply = owner(commands_instance, "get_dropbox_file")._run_get(self.PHOTO.path)
+        ref, = shelf.refs(reply)
+        kept = shelf.get(ref)
+        assert kept.data() == self.BYTES and kept.name == "Front door.jpg"
+        assert self.PHOTO.path in kept.origin and "Dropbox" in kept.origin
+        assert kept.label() in reply
+
+    def test_the_same_file_fetched_twice_is_the_same_id(self, commands_instance, shelf):
+        integration = _integration()
+        integration.file.return_value = Download(self.PHOTO, self.BYTES, self.PHOTO.name)
+        with _with(integration):
+            replies = [owner(commands_instance, "get_dropbox_file")._run_get(self.PHOTO.path) for _ in range(2)]
+        assert shelf.refs(replies[0]) == shelf.refs(replies[1]) and len(shelf.files()) == 1
+
+    def test_a_refusal_and_a_file_the_shelf_does_not_take_are_failures_without_an_id(self, commands_instance, shelf):
+        integration = _integration()
+        integration.file.side_effect = ValueError("/Household is a folder — list_dropbox_folder shows what is in it")
+        with _with(integration):
+            refused = owner(commands_instance, "get_dropbox_file")._run_get("/Household")
+        integration.file.side_effect = DropboxError(409, "path/not_found/..", "nothing at that path")
+        with _with(integration):
+            missing = owner(commands_instance, "get_dropbox_file")._run_get("/gone.pdf")
+        integration.file.side_effect = None
+        integration.file.return_value = Download(self.PHOTO, b"", self.PHOTO.name)
+        with _with(integration):
+            empty = owner(commands_instance, "get_dropbox_file")._run_get(self.PHOTO.path)
+        for reply, reason in ((refused, "folder"), (missing, "nothing at that path"), (empty, "Front door.jpg")):
+            assert reply.startswith("get_dropbox_file failed") and reason in reply and not shelf.refs(reply)
+        assert not shelf.files()
 
 
 @pytest.mark.unit

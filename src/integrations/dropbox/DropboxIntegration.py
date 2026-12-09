@@ -38,18 +38,28 @@ class Document:
     from_cache: bool
 
 
+@dataclass(frozen=True)
+class Download:
+    """A file's bytes as they are stored, under the name to keep them by."""
+    entry: Entry
+    data: bytes
+    name: str                   # the entry's own, or a Paper doc's with the extension of its export
+
+
 class DropboxIntegration(Integration):
     """The files in Dropbox, searched and read, read-only.
 
-    Finds a file in the household's Dropbox, lists a folder, and reads a document page by
-    page — a PDF, a Word or PowerPoint file, a Paper doc, an RTF (a TextEdit .rtfd too), any
-    text file — with a find inside the file that says which page a phrase is on; it never
+    Finds a file in the household's Dropbox, lists a folder, reads a document page by page —
+    a PDF, a Word or PowerPoint file, a Paper doc, an RTF, any text file — with a find that
+    says which page a phrase is on, and fetches any file as it is to pass on; it never
     writes, moves or shares anything.
 
     One account, signed in once with the app's key through the PKCE code flow by paste
     (`DropboxAuth`); `DropboxClient` makes the calls. A read fetches the file once: its text
     is cached in `cache/dropbox/<content_hash>.txt` — Dropbox's content hash is a hash of the
-    bytes, so a hit is exact and an edited file gets a fresh extraction. `dropbox.folders`
+    bytes, so a hit is exact and an edited file gets a fresh extraction. `file` is the bytes
+    themselves, downloaded at every call, for `get_dropbox_file` to put on the file shelf
+    (`assistant/FileShelf.py`). `dropbox.folders`
     confines every search, listing and read to the listed roots (empty: the whole Dropbox, or
     the app folder of an App-folder app); a path outside them is refused before any call.
     The health check is `users/get_current_account`, which also tells the plan the account
@@ -231,6 +241,27 @@ class DropboxIntegration(Integration):
         info(f"Dropbox: {entry.path} ({human_size(entry.size)} {kind}) extracted to {len(text)} chars in {time.time() - started:.1f}s")
         self._cache(key, text)
         return Document(entry, text, kind, False)
+
+    def file(self, path: str) -> Download:
+        """The bytes of the file at `path`, any type, never from a cache. A Paper doc has no
+        bytes of its own and comes as its Markdown export. Raises ValueError with the reason
+        when there is no file to hand out."""
+        if problem := self.refused(path):
+            raise ValueError(problem)
+        entry = self.client.metadata(normalise(path))
+        if entry.is_folder:
+            info(f"Dropbox: {entry.path} is a folder, no file fetched")
+            raise ValueError(f"{entry.path} is a folder — list_dropbox_folder shows what is in it")
+        if entry.size > DOWNLOAD_MAX_BYTES:
+            info(f"Dropbox: {entry.path} is {human_size(entry.size)}, over the cap — not fetched")
+            raise ValueError(f"{entry.name} is {human_size(entry.size)}, more than the {human_size(DOWNLOAD_MAX_BYTES)} that may be fetched")
+        started = time.time()
+        if extension(entry.name) == PAPER_EXTENSION:
+            data, name = self.client.export(entry.path), f"{entry.name.rsplit('.', 1)[0]}.md"
+        else:
+            data, name = self.client.download(entry.path), entry.name
+        info(f"Dropbox: {entry.path} fetched whole, {human_size(len(data))} in {time.time() - started:.1f}s")
+        return Download(entry, data, name)
 
     # --- the text cache ------------------------------------------------------------------------
 

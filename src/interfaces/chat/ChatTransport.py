@@ -20,6 +20,7 @@ marshals onto it itself. `hub.receive()` never blocks, so calling it from a loop
 from abc import ABC, abstractmethod
 from typing import Any, Optional, Protocol
 
+from common.logging import trace
 from interfaces.chat import RichText
 from interfaces.chat.ChatTypes import Progress
 
@@ -111,6 +112,18 @@ class ChatTransport(ABC):
     @abstractmethod
     def send_video(self, conversation, data: bytes, caption: str = "",
                    thumbnail: Optional[bytes] = None) -> bool: ...
+
+    def send_file(self, conversation, data: bytes, name: str, mime_type: str, caption: str = "") -> bool:
+        """A file of any type. Optional: a chat that shows only pictures and videos sends
+        those as it always does and answers False for anything else, so the sender can say
+        that the file did not arrive."""
+        kind = (mime_type or "").split("/")[0].lower()
+        if kind == "image":
+            return self.send_photo(conversation, data, caption)
+        if kind == "video":
+            return self.send_video(conversation, data, caption)
+        trace(f"{self.name} [{conversation}]: cannot show {name!r} ({mime_type or 'no type'}), not sent")
+        return False
 
     # --- the streamed reply ---------------------------------------------------------------
 

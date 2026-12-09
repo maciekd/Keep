@@ -171,67 +171,14 @@ class TestBrowseWaitAndNetwork:
                            (commands_instance.web_access.browse_network, Commands.BROWSER_LANE)]
 
 
-class TestSendScreenshot:
-    def test_voice_mode_refuses(self, commands_instance):
-        commands_instance._current_profile = profile_for("VoiceToVoice")
-        result = commands_instance._run_send_screenshot("look at this")
-        assert "voice mode" in result
-
-    def test_no_screenshot_cached(self, commands_instance):
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(None, None))
-        result = commands_instance._run_send_screenshot("")
-        assert "no screenshot available" in result
-
-    def test_no_notifier_reports_missing_channel(self, commands_instance):
-        # No chat interface installed: the NullNotifier drops the photo and the LLM is told.
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(b"png", "/tmp/x.png"))
-        with patch('assistant.tools.ImageAnalyzer.resize_to_jpeg', return_value=b"jpeg"):
-            result = commands_instance._run_send_screenshot("")
-        assert "nothing was delivered" in result
-
-    def test_notifier_send_failure_reports_missing_channel(self, commands_instance):
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(b"png", "/tmp/x.png"))
-        bot = Mock()
-        bot.send_photo.return_value = False
-        with patch('assistant.Notifier._notifier', bot), \
-             patch('assistant.tools.ImageAnalyzer.resize_to_jpeg', return_value=b"jpeg"):
-            result = commands_instance._run_send_screenshot("")
-        assert "nothing was delivered" in result
-
-    def test_happy_path_sends_jpeg_with_caption(self, commands_instance):
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(b"png_bytes", "/tmp/x.png"))
-        mock_telegram = Mock()
-        with patch('assistant.Notifier._notifier', mock_telegram), \
-             patch('assistant.tools.ImageAnalyzer.resize_to_jpeg', return_value=b"jpeg_bytes") as mock_resize:
-            result = commands_instance._run_send_screenshot("  here you go  ")
-        mock_resize.assert_called_once_with(b"png_bytes", max_dim=2048)
-        mock_telegram.send_photo.assert_called_once_with(b"jpeg_bytes", caption="here you go")
-        assert result == ""
-
-    def test_the_photo_answers_the_chat_the_request_came_from(self, commands_instance):
-        """The route is captured at dispatch and travels with the background command, so
-        the photo lands in the requester's chat and not on the proactive notification route."""
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(b"png_bytes", "/tmp/x.png"))
+class TestRequestRoute:
+    def test_the_route_is_the_chat_the_request_came_from(self, commands_instance):
         commands_instance._current_context = Mock(source="TextChat", conversation=222)
-        route = commands_instance._request_route()
-        assert route == {"source": "TextChat", "conversation": 222}
-        mock_telegram = Mock()
-        with patch('assistant.Notifier._notifier', mock_telegram), \
-             patch('assistant.tools.ImageAnalyzer.resize_to_jpeg', return_value=b"jpeg_bytes"):
-            assert commands_instance._run_send_screenshot("cap", route=route) == ""
-        mock_telegram.send_photo.assert_called_once_with(b"jpeg_bytes", caption="cap", source="TextChat", conversation=222)
+        assert commands_instance._request_route() == {"source": "TextChat", "conversation": 222}
 
     def test_no_request_means_no_route(self, commands_instance):
         commands_instance._current_context = None
         assert commands_instance._request_route() is None
-
-    def test_resize_failure_falls_back_to_png(self, commands_instance):
-        commands_instance.web_access.get_last_screenshot = Mock(return_value=(b"png_bytes", "/tmp/x.png"))
-        mock_telegram = Mock()
-        with patch('assistant.Notifier._notifier', mock_telegram), \
-             patch('assistant.tools.ImageAnalyzer.resize_to_jpeg', return_value=None):
-            commands_instance._run_send_screenshot("")
-        mock_telegram.send_photo.assert_called_once_with(b"png_bytes", caption="")
 
 # ---------------------------------------------------------------------------
 # TestBackgroundCommand
@@ -480,7 +427,6 @@ class TestBackgroundLanes:
             commands_instance.cmd_browse_act("3")
             commands_instance.cmd_browse_extract("")
             commands_instance.cmd_browse_screenshot("")
-            commands_instance.cmd_send_screenshot("caption")
         for call in bg.call_args_list:
             assert call.kwargs.get("lane") == Commands.BROWSER_LANE, call
 
@@ -1584,6 +1530,46 @@ class TestCmdFetchCameraImages:
             result = Commands._fetch_all_camera_images(["pool"])
         assert "pool" in result and "reachable" in result
         assert "The cameras:" not in result
+
+    @staticmethod
+    def _still(camera, data, line=None):
+        import base64
+        return [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                             "data": base64.b64encode(data).decode()}},
+                {"type": "text", "text": line or f"Camera: {camera}"}]
+
+    def test_each_still_is_on_the_shelf_under_the_id_its_camera_line_names(self, shelf):
+        arlo = self._provider("Arlo", self._still("Backyard", b"\xff\xd8 backyard"))
+        ring = self._provider("Ring", self._still("Front Door", b"\xff\xd8 front door")
+                              + [{"type": "text", "text": "Camera 'Garage': error - offline"}])
+        with patch("assistant.commands.Commands.cameras.active", return_value=[arlo, ring]):
+            result = Commands._fetch_all_camera_images(None)
+        lines = [b["text"] for b in result if b.get("type") == "text" and b["text"].startswith("Camera: ")]
+        named = {line: shelf.get(shelf.refs(line)[0]) for line in lines}
+        assert {line.split(" — ")[0]: file.data() for line, file in named.items()} == {
+            "Camera: Backyard": b"\xff\xd8 backyard", "Camera: Front Door": b"\xff\xd8 front door"}
+        assert all(file.kind == "image" for file in named.values())
+        assert sorted(file.origin for file in named.values()) == ["the Backyard camera", "the Front Door camera"]
+        # A camera that failed has a line and no image: nothing of it is shelved.
+        assert len(shelf.files()) == 2
+
+    def test_a_stale_stills_warning_stays_behind_its_id(self, shelf):
+        line = "Camera: Backyard ⚠️ image is STALE (cached frame), do NOT trust it."
+        arlo = self._provider("Arlo", self._still("Backyard", b"\xff\xd8 old frame", line))
+        with patch("assistant.commands.Commands.cameras.active", return_value=[arlo]):
+            result = Commands._fetch_all_camera_images(None)
+        text = result[2]["text"]
+        (ref,) = shelf.refs(text)
+        assert text.index(ref) < text.index("STALE") and text.endswith(line[len("Camera: Backyard"):])
+        assert shelf.get(ref).origin == "the Backyard camera"
+
+    def test_stills_the_shelf_did_not_take_come_back_as_the_providers_made_them(self, shelf):
+        blocks = self._still("Backyard", b"\xff\xd8 backyard")
+        arlo = self._provider("Arlo", [dict(b) for b in blocks])
+        with patch("assistant.commands.Commands.cameras.active", return_value=[arlo]), \
+                patch.object(shelf, "put", return_value=None):
+            result = Commands._fetch_all_camera_images(None)
+        assert result[1:] == blocks
 
     def test_the_command_hands_the_trimmed_names_to_the_background_fetch(self, commands_instance):
         """background_command splats a list/tuple parameter (`function(*params)`), so the

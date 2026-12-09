@@ -206,7 +206,8 @@ class ChatHub(SingletonMixin):
 
     def _register_owner_destination(self):
         Destinations.register(Destinations.Destination(
-            self.OWNER_DESTINATION, Destinations.KIND_CHAT, lambda text: self.send_message(text)))
+            self.OWNER_DESTINATION, Destinations.KIND_CHAT, lambda text: self.send_message(text),
+            send_file=lambda data, name, mime_type, caption: self.send_file(data, name, mime_type, caption)))
 
     # --- transcript -----------------------------------------------------------------------
 
@@ -456,6 +457,11 @@ class ChatHub(SingletonMixin):
                    source: Optional[str] = None, conversation: Any = None) -> bool:
         return self._fan_out("send_video", lambda t, c: t.send_video(c, video_bytes, caption, thumbnail),
                              source, conversation, stands_for=caption or "Video")
+
+    def send_file(self, data: bytes, name: str, mime_type: str, caption: str = "",
+                  source: Optional[str] = None, conversation: Any = None) -> bool:
+        return self._fan_out("send_file", lambda t, c: t.send_file(c, data, name, mime_type, caption),
+                             source, conversation, stands_for=caption or name or "File")
 
     def _fan_out(self, what: str, send, source: Optional[str] = None, conversation: Any = None,
                  stands_for: str = "") -> bool:

@@ -100,8 +100,21 @@ class TestPictureFiles:
 
 @pytest.mark.unit
 class TestDocumentText:
-    def test_the_body_names_the_file_its_type_and_size_then_the_caption_then_the_text(self):
-        body, headline = document_text(document(b"a,b\n1,2\n", "text/csv", "sales.csv"), "Which sold more?")
+    def test_the_body_names_the_file_on_the_shelf_then_the_caption_then_the_text(self, shelf):
+        data = b"a,b\n1,2\n"
+        body, headline = document_text(document(data, "text/csv", "sales.csv"), "Which sold more?",
+                                       "a chat message from Marcus (Telegram)")
+        header, caption, text = body.split("\n", 2)
+        (ref,) = shelf.refs(header)
+        file = shelf.get(ref)
+        assert file.data() == data and file.origin == "a chat message from Marcus (Telegram)"
+        assert file.label() in header
+        assert caption == "Caption: Which sold more?" and text == "a,b\n1,2\n"
+        assert headline == f"{header}\n{caption}"
+
+    def test_a_file_the_shelf_did_not_take_is_named_with_its_type_and_size(self, shelf):
+        with patch.object(shelf, "put", return_value=None):
+            body, headline = document_text(document(b"a,b\n1,2\n", "text/csv", "sales.csv"), "Which sold more?")
         assert body == ("[User sent a document: sales.csv (text/csv, 8 bytes)]\n"
                         "Caption: Which sold more?\n"
                         "a,b\n1,2\n")
@@ -109,8 +122,19 @@ class TestDocumentText:
 
     def test_no_caption_means_no_caption_line(self):
         body, headline = document_text(document(b"hi", "text/plain", "a.txt"))
-        assert body.split("\n") == ["[User sent a document: a.txt (text/plain, 2 bytes)]", "hi"]
-        assert headline == body.split("\n")[0]
+        header, text = body.split("\n")
+        assert "a.txt" in header and text == "hi"
+        assert headline == header
+
+    def test_an_undelivered_file_is_not_shelved(self, shelf):
+        att = document(b"", "video/quicktime", "film.mov", size=25 * 1024 * 1024, undelivered="it is over the cap")
+        _, headline = document_text(att)
+        assert shelf.files() == [] and shelf.refs(headline) == []
+
+    def test_a_file_with_no_reader_is_on_the_shelf_to_be_passed_on(self, shelf):
+        body, headline = document_text(document(b"PK\x03\x04", "application/zip", "photos.zip"))
+        (ref,) = shelf.refs(headline)
+        assert shelf.get(ref).data() == b"PK\x03\x04" and "could not be read" in body
 
     def test_an_undelivered_file_is_described_by_the_size_the_platform_reported(self):
         att = document(b"", "video/quicktime", "film.mov", size=25 * 1024 * 1024, undelivered="it is over the cap")
@@ -123,8 +147,11 @@ class TestDocumentText:
         assert body.startswith(headline)
         assert "could not be read (no reader for application/zip)" in body and "unknown" in body
 
-    def test_a_nameless_file_with_no_type_still_gets_a_header(self):
+    def test_a_nameless_file_with_no_type_still_gets_a_header(self, shelf):
         body, _ = document_text(document(b"text", "", ""))
+        assert body.startswith("[User sent a document") and len(shelf.refs(body.split("\n")[0])) == 1
+        with patch.object(shelf, "put", return_value=None):
+            body, _ = document_text(document(b"text", "", ""))
         assert body.startswith("[User sent a document: unnamed (unknown type, 4 bytes)]")
 
 

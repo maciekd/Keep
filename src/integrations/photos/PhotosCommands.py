@@ -141,7 +141,12 @@ class PhotosCommands(CommandSet):
     # Telegram's bot upload limit; the 720p iCloud rendition of a clip under ~2 min fits.
     TELEGRAM_VIDEO_MAX_BYTES = 50 * 1024 * 1024
 
-    def _prepare_photo_send_payload(self, photo_id: int, cursor=None) -> tuple[MediaPayload | None, str | None]:
+    @classmethod
+    def _prepare_photo_send_payload(cls, photo_id: int, cursor=None,
+                                    poster: bool = True) -> tuple[MediaPayload | None, str | None]:
+        """Library asset *photo_id* exported for sending, or why not. A classmethod: the file
+        shelf's source (`PhotoShelfSource`) exports through it too, with no request behind it
+        and no use for a video's poster frame."""
         from integrations.photos.PhotoProcessor import PhotoProcessor
         from integrations.photos.ICloudPhotoDownloader import (
             ICloudPhotoDownloader, NoVideoRenditionError, PhotoNotInCloudError, VideoTooLargeError)
@@ -158,21 +163,21 @@ class PhotosCommands(CommandSet):
         own_cursor = cursor
         try:
             if own_cursor is None:
-                own_connection = self._open_photos_db_connection()
+                own_connection = cls._open_photos_db_connection()
                 own_cursor = own_connection.cursor()
 
-            row = self._fetch_photo_asset_row(own_cursor, asset_guid)
+            row = cls._fetch_photo_asset_row(own_cursor, asset_guid)
             if not row:
                 return None, f"guid_not_found:{asset_guid}"
 
             uuid, filename, directory, cloud_master_guid, cloud_asset_guid, library_scope = row
             caption = photo.get("short_description", "")
 
-            if self._is_video(photo):
+            if cls._is_video(photo):
                 record_name = cloud_master_guid or cloud_asset_guid
                 try:
                     downloaded = ICloudPhotoDownloader.get_instance().download_video_bytes(
-                        record_name, library_scope or 0, max_bytes=self.TELEGRAM_VIDEO_MAX_BYTES,
+                        record_name, library_scope or 0, max_bytes=cls.TELEGRAM_VIDEO_MAX_BYTES,
                         cloud_asset_guid=cloud_asset_guid)
                 except VideoTooLargeError as e:
                     info(f"show_photo: video {photo_id} not sent, {e}")
@@ -183,7 +188,7 @@ class PhotosCommands(CommandSet):
                 if not downloaded:
                     return None, "video_extract_failed"
                 return MediaPayload(downloaded[0], caption, uuid, "video",
-                                    thumbnail=self._video_poster(record_name, library_scope or 0)), None
+                                    thumbnail=cls._video_poster(record_name, library_scope or 0) if poster else None), None
 
             jpeg_bytes = PhotoProcessor._get_image_bytes(
                 directory,

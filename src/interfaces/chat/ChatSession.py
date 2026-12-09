@@ -430,7 +430,8 @@ class ChatSession:
                 info(f"{prefix}: {label} could not be analyzed, telling the user")
                 self._transport.send_text(self._conversation, "Sorry, I couldn't analyze that video.")
                 return None
-            user_text = f"[User sent a {label}] {description}"
+            shelved = MediaIntake.shelved_label(att, self._origin(msg))
+            user_text = f"[User sent a {label}{', ' + shelved if shelved else ''}] {description}"
             if msg.text:
                 user_text += f"\nCaption: {msg.text}"
         elif msg.kind == KIND_DOCUMENT:
@@ -438,7 +439,7 @@ class ChatSession:
             # a PDF's text runs to a hundred thousand characters.
             att = (msg.attachments[0] if msg.attachments
                    else Attachment(b"", "", KIND_DOCUMENT, undelivered="the transport brought no file"))
-            user_text, shown = MediaIntake.document_text(att, msg.text)
+            user_text, shown = MediaIntake.document_text(att, msg.text, self._origin(msg))
         else:
             user_text = msg.text
 
@@ -457,6 +458,10 @@ class ChatSession:
         info(f"{prefix}: {shown}")
         self._hub.record(self._transport, self._conversation, "user", shown)
         return query, images, False
+
+    def _origin(self, msg: IncomingMessage) -> str:
+        """Where a file of *msg* came from, as the file shelf words it."""
+        return f"a chat message from {msg.sender} ({self._transport.name})"
 
     NO_TAIL = 'reply with "NO" if there is nothing to say.'
     # A group message nobody addressed to her (IncomingMessage.overheard): silence is the default.

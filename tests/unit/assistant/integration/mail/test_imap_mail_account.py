@@ -366,6 +366,18 @@ class TestSend:
         parsed = email_pkg.message_from_string(payload)
         assert parsed["From"] == "m@mlab.test" and parsed["Subject"] == "Hi"
 
+    def test_a_mail_with_files_goes_over_smtp_as_one_multipart_message(self, icloud, mock_smtp, mock_mailbox, shelf):
+        import email as email_pkg
+        invoice = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", "application/pdf")
+
+        assert icloud.send("alice@example.com", "The invoice", "Here it is.", [invoice]) == ""
+
+        payload = mock_smtp[1].sendmail.call_args[0][2]
+        text, attached = email_pkg.message_from_string(payload).get_payload()
+        assert text.get_payload(decode=True).decode("utf-8") == "Here it is."
+        assert (attached.get_filename(), attached.get_content_type()) == ("invoice.pdf", "application/pdf")
+        assert attached.get_payload(decode=True) == invoice.data()
+
     def test_the_configured_smtp_server_is_a_contract_with_email_smtp_host_and_email_smtp_port(self, mock_smtp):
         account = ImapMailAccount("Gmail", "GM", lambda: ("marcus@example.com", "pw"), preset="gmail",
                                   smtp_host="smtp.mail.example", smtp_port="2525")

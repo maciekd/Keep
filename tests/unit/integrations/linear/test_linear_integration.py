@@ -6,18 +6,22 @@ from integrations.linear import LinearIntegration as module
 from integrations.linear.LinearClient import LinearClient, LinearError
 from integrations.linear.LinearIntegration import LinearIntegration
 from integrations.linear.LinearModel import UnknownName
-from tests.unit.integrations.linear.linear_fakes import ENG, OPS, FakeLinear, issue, team, state, workspace
+from tests.unit.integrations.linear.linear_fakes import ENG, OPS, FakeLinear, FakeStorage, issue, team, state, workspace
 
 WRITTEN = {"identifier": "ENG-45", "title": "Login redirect loops", "url": "https://linear.example/ENG-45", "priority": 2,
            "priorityLabel": "High", "dueDate": None, "state": {"name": "Backlog"}, "assignee": None,
            "team": {"key": "ENG", "name": "Engineering"}}
 
 
-def linear(api: FakeLinear, default_team: str = "") -> LinearIntegration:
-    """An integration of its own (never the singleton) over the fake API; the patches last for the test."""
+def linear(api: FakeLinear, default_team: str = "", storage: FakeStorage = None) -> LinearIntegration:
+    """An integration of its own (never the singleton) over the fake API and the fake file
+    storage; the patches last for the test."""
     values = {"linear.api_key": "lin_api_fictional0000", "linear.default_team": default_team}
+    storage = storage or FakeStorage()
     patch.object(module.config, "get", side_effect=lambda key, default=None: values.get(key, default)).start()
     patch.object(LinearClient, "run", side_effect=api).start()
+    patch.object(LinearClient, "upload", side_effect=storage.upload).start()
+    patch.object(LinearClient, "asset", side_effect=storage.asset).start()
     return LinearIntegration()
 
 

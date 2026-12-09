@@ -1,3 +1,4 @@
+import base64
 import inspect
 import io
 import os
@@ -29,6 +30,7 @@ from common import Backup, BrowseFillMask, ConfigSchema, ConfigStore, FullDiskAc
 from common.ConfigStore import ConfigStoreError
 from common.DevelopmentConfig import PREPEND_USER_QUERY_KEY
 from assistant.ChannelProfile import AUTONOMOUS
+from assistant.FileShelf import FileShelf, ShelfFile, KIND_IMAGE, KIND_PDF, KIND_TEXT, KIND_VIDEO
 from assistant.Notifier import SecretRejected, notifier
 from assistant.SystemNote import system_note
 from assistant.Telemetry import Telemetry
@@ -160,7 +162,7 @@ class Commands:
         "load_procedure", "save_procedure", "delete_procedure", "load_memo", "save_memo", "delete_memo",
         "post_message", "name_voice",
         "create_event", "delete_event", "move_event", "load_calendar", "fetch_camera_images", "car_navigate",
-        "play_music",
+        "play_music", "view_file", "send_file",
     })
     # Side-effect-free commands that the prompt test suite still runs: a toolkit the LLM
     # never receives would fail every expectation that depends on its reference.
@@ -588,11 +590,6 @@ class Commands:
     def cmd_browse_screenshot(self, parameter_string: str):
         self.background_command(self.web_access.browse_screenshot, parameter_string, lane=self.BROWSER_LANE)
 
-    def cmd_send_screenshot(self, parameter_string: str):
-        route = self._request_route()
-        self.background_command(lambda caption: self._run_send_screenshot(caption, route=route),
-                                parameter_string, lane=self.BROWSER_LANE)
-
     def _request_route(self) -> Optional[dict]:
         """The chat a request-driven send answers to, as the notifier's source/conversation
         kwargs; None when no request is being processed (the autonomous check), which the
@@ -604,26 +601,141 @@ class Commands:
             return None
         return {"source": source, "conversation": getattr(ctx, "conversation", None)}
 
-    def _run_send_screenshot(self, caption: str, route: Optional[dict] = None) -> str:
-        if not self._current_profile.screenshot_allowed:
-            return "send_screenshot failed: not available in voice mode (user has no screen to view it on)."
+    # --- files: what the shelf holds, shown to the model or sent to the chat ---
 
-        png_bytes, path = self.web_access.get_last_screenshot()
-        if not png_bytes:
-            return "send_screenshot failed: no screenshot available. Call browse_screenshot() first."
+    # A picture goes to a chat at this size, as a screenshot always did; the model's copy is smaller.
+    SENT_PICTURE_MAX_DIMENSION = 2048
+    VIEWED_TEXT_MAX_CHARS = 100_000
+    # Telegram's limit for one album, which every other chat takes too.
+    ALBUM_SIZE = 10
 
+    def cmd_view_file(self, *args: str):
+        self.background_command(self._view_files, (" ".join(a.strip() for a in args if a and a.strip()),))
+
+    @staticmethod
+    def _view_files(argument: str) -> object:
+        """The files of *argument* for the model: a text, or blocks when a picture is among them."""
+        files, problem = FileShelf.shared().resolve(argument)
+        if problem:
+            info(f"view_file: {problem}")
+            return f"view_file failed: {problem}"
+        blocks = [block for file in files for block in Commands._viewed(file)]
+        info(f"view_file: {len(files)} file(s), {sum(1 for b in blocks if b['type'] == 'image')} as a picture")
+        if all(block["type"] == "text" for block in blocks):
+            return "\n\n".join(block["text"] for block in blocks)
+        return blocks
+
+    @staticmethod
+    def _viewed(file: ShelfFile) -> list[dict]:
+        """One file as the model can take it: a picture as itself, anything else as text."""
+        label = file.label()
+        try:
+            data = file.data()
+        except OSError as e:
+            error(f"view_file: {file.ref} could not be read from the shelf: {e}")
+            return [{"type": "text", "text": f"{label}: could not be read."}]
+        if file.kind == KIND_IMAGE:
+            from assistant.tools.ImageAnalyzer import MAX_DIMENSION
+            jpeg = Commands._as_jpeg(data, MAX_DIMENSION)
+            if jpeg is None:
+                info(f"view_file: {file.ref} does not decode as a picture")
+                return [{"type": "text", "text": f"{label}: could not be read as a picture; it can still be sent."}]
+            return [{"type": "text", "text": label},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                 "data": base64.b64encode(jpeg).decode("ascii")}}]
+        if file.kind == KIND_PDF:
+            from assistant.tools import PdfExtractor
+            return [{"type": "text", "text": f"{label}\n{PdfExtractor.extract_text(data)}"}]
+        if file.kind == KIND_TEXT:
+            text = data.decode("utf-8", errors="replace")
+            limit = Commands.VIEWED_TEXT_MAX_CHARS
+            cut = f"\n[cut after {limit} characters]" if len(text) > limit else ""
+            return [{"type": "text", "text": f"{label}\n{text[:limit]}{cut}"}]
+        if file.kind == KIND_VIDEO:
+            from assistant.tools.MediaAnalyzer import media_analyzer
+            described = media_analyzer().describe_bytes(data, mime_type=file.mime_type, filename=file.name, fallback="")
+            return [{"type": "text", "text": f"{label}\n{described}" if described
+                     else f"{label}: no description could be made of the video; it can still be sent."}]
+        trace(f"view_file: no reader for {file.ref} ({file.mime_type or 'no type'})")
+        return [{"type": "text", "text": f"{label}: no reader for this type; it can still be sent."}]
+
+    @staticmethod
+    def _as_jpeg(data: bytes, max_dim: int) -> Optional[bytes]:
+        """A shelved picture as a JPEG of at most *max_dim*; None for one that does not decode
+        (a truncated one included, which the resize raises for)."""
         from assistant.tools.ImageAnalyzer import resize_to_jpeg
-        jpeg_bytes = resize_to_jpeg(png_bytes, max_dim=2048)
-        if jpeg_bytes is None:
-            note("send_screenshot: resize failed, sending original PNG")
-            jpeg_bytes = png_bytes
+        try:
+            return resize_to_jpeg(data, max_dim=max_dim)
+        except Exception as e:
+            info(f"A shelved picture of {len(data)} bytes could not be converted: {e}")
+            return None
 
+    def cmd_send_file(self, *args: str):
+        route = self._request_route()
+        files, caption = self._files_and_caption(args)
+        self.background_command(lambda f, c: self._run_send_file(f, c, route=route), (files, caption))
+
+    @staticmethod
+    def _files_and_caption(args: tuple) -> tuple[str, str]:
+        """`send_file`'s arguments as the ids and the caption: the first argument and every one
+        after it that is nothing but ids are the files, the rest is the caption — under-quoted,
+        it arrives split at its commas."""
+        args = [a.strip() for a in args if a and a.strip()]
+        shelf = FileShelf.shared()
+        files = args[:1]
+        rest = args[1:]
+        while rest and shelf.is_refs(rest[0]):
+            files.append(rest.pop(0))
+        return " ".join(files), ", ".join(rest)
+
+    def _run_send_file(self, argument: str, caption: str = "", route: Optional[dict] = None) -> str:
+        if not self._current_profile.screenshot_allowed:
+            return "send_file failed: not available in voice mode (user has no screen to view it on)."
+        files, problem = FileShelf.shared().resolve(argument)
+        if problem:
+            info(f"send_file: {problem}")
+            return f"send_file failed: {problem}"
+
+        route = route or {}
         caption = caption.strip()
-        if not notifier().send_photo(jpeg_bytes, caption=caption, **(route or {})):
-            info(f"send_screenshot: no chat took the screenshot ({path}, {len(jpeg_bytes)} bytes)")
-            return f"send_screenshot {MEDIA_NOT_DELIVERED}"
-        info(f"Sent screenshot ({path}, {len(jpeg_bytes)} bytes) to notifier with caption: {caption!r}")
-        return ""
+        pictures = [f for f in files if f.kind == KIND_IMAGE]
+        refused = []
+        if len(pictures) > 1:
+            album = [(self._picture_to_send(f)[0], "") for f in pictures]
+            for start in range(0, len(album), self.ALBUM_SIZE):
+                group = album[start:start + self.ALBUM_SIZE]
+                group[0] = (group[0][0], caption)
+                caption = ""
+                if notifier().send_photo_album(group, **route):
+                    info(f"send_file: sent an album of {len(group)} pictures")
+                else:
+                    refused += pictures[start:start + self.ALBUM_SIZE]
+            files = [f for f in files if f.kind != KIND_IMAGE]
+        for file in files:
+            data, name, mime_type = self._picture_to_send(file) if file.kind == KIND_IMAGE \
+                else (file.data(), file.name, file.mime_type)
+            if notifier().send_file(data, name, mime_type, caption=caption, **route):
+                info(f"send_file: sent {file.label()} ({len(data)} bytes) with caption {caption!r}")
+            else:
+                refused.append(file)
+            caption = ""
+        if not refused:
+            return ""
+        info(f"send_file: no chat took {', '.join(f.ref for f in refused)}")
+        if all(f.kind in (KIND_IMAGE, KIND_VIDEO) for f in refused):
+            return f"send_file {MEDIA_NOT_DELIVERED}"
+        return (f"send_file failed: no chat took {', '.join(f.described() for f in refused)} — this chat shows "
+                f"pictures and videos only, or the upload failed. Not delivered to the user.")
+
+    def _picture_to_send(self, file: ShelfFile) -> tuple[bytes, str, str]:
+        """A picture as a chat gets it: a JPEG of at most SENT_PICTURE_MAX_DIMENSION, or the
+        file as it is when it does not convert."""
+        data = file.data()
+        jpeg = self._as_jpeg(data, self.SENT_PICTURE_MAX_DIMENSION)
+        if jpeg is None:
+            note(f"send_file: {file.ref} could not be resized, sending it as it is")
+            return data, file.name, file.mime_type
+        return jpeg, f"{os.path.splitext(file.name)[0]}.jpg", "image/jpeg"
 
     def cmd_browse_close(self, parameter_string: str):
         self.fire_and_forget(self.web_access.browse_close, parameter_string)
@@ -864,26 +976,59 @@ class Commands:
         return "\n".join(lines)
 
     def cmd_send_email(self, *args: str) -> str:
-        if len(args) < 3:
-            return "send_email failed: expected 'to, subject, body' parameters"
-        access = self._email_provider
-        args = list(args)
-        account_name = ""
-        # A fourth argument is the sending account — but only when it names one: anything else
-        # is the tail of an under-quoted body, which the re-join below puts back.
-        if len(args) > 3 and access.named(args[-1]) is not None:
-            account_name = args.pop().strip().strip("'\"")
-            trace(f"send_email: sending from the named account {account_name!r}")
-        to = args[0].strip()
-        subject = args[1].strip()
-        # Re-join trailing tokens so an under-quoted body with commas survives.
-        body = ", ".join(a for a in args[2:]).strip()
+        to, subject, body, account_name, files_argument = self._mail_arguments(args)
         if not to or not subject or not body:
             return "send_email failed: expected 'to, subject, body' parameters"
+        files = []
+        if files_argument:
+            files, problem = FileShelf.shared().resolve(files_argument)
+            if problem:
+                info(f"send_email: {problem}")
+                return f"send_email failed: {problem}"
+            info(f"send_email: attaching {', '.join(f.label() for f in files)}")
+            return self._email_provider.send(to, subject, body, account_name, files=files)
+        return self._email_provider.send(to, subject, body, account_name)
 
+    def _mail_arguments(self, args: tuple) -> tuple[str, str, str, str, str]:
+        """`send_email`'s arguments as `(to, subject, body, account, files)`. The files and the
+        account are taken from the tail by what they are — ids of files, the name of an account —
+        in either order, an optional argument left empty in front of them skipped; whatever is
+        left after the subject is the body, an under-quoted one put back together."""
+        access = self._email_provider
+        shelf = FileShelf.shared()
+        args = list(args)
+        account_name = files = ""
+        while len(args) > 3:
+            tail = args[-1].strip()
+            if not tail:
+                args.pop()
+            elif not files and shelf.is_refs(tail):
+                files = args.pop().strip().strip("'\"")
+                trace(f"send_email: files {files!r} taken from the tail of the arguments")
+            elif not account_name and access.named(tail) is not None:
+                account_name = args.pop().strip().strip("'\"")
+                trace(f"send_email: sending from the named account {account_name!r}")
+            else:
+                break
+        if len(args) < 3:
+            return "", "", "", account_name, files
         # LLM emits literal "\n" escape sequences — turn them into real newlines.
-        body = normalize_llm_escapes(body)
-        return access.send(to, subject, body, account_name)
+        body = normalize_llm_escapes(", ".join(args[2:]).strip())
+        return args[0].strip(), args[1].strip(), body, account_name, files
+
+    def refuse_send_email(self, *args: str) -> str:
+        """Why the mail cannot go, asked before the owner is shown its card: a file that is not
+        kept, or files heavier than the sending account carries. '' when nothing stands in the way."""
+        _to, _subject, _body, account_name, files_argument = self._mail_arguments(args)
+        if not files_argument:
+            return ""
+        files, problem = FileShelf.shared().resolve(files_argument)
+        if not problem:
+            problem = self._email_provider.files_problem(files, account_name)
+        if problem:
+            info(f"send_email refused before its approval: {problem}")
+            return f"send_email failed: {problem}"
+        return ""
 
     def cmd_fetch_camera_images(self, *names: str):
         """Stills from every camera of every enabled camera integration, or from the cameras
@@ -901,6 +1046,34 @@ class Commands:
         except Exception as e:
             error(f"Cameras: {provider.name} snapshot fetch failed: {e}")
             return []
+
+    CAMERA_LINE = "Camera: "
+
+    @staticmethod
+    def _shelve_stills(blocks: list) -> list:
+        """Each still on the file shelf, its label added to the `Camera:` line the provider put
+        after the image — in front of a warning that line may end in. The providers are
+        untouched, and a still the shelf did not take keeps its line as it came."""
+        shelved_count = 0
+        for image, line in zip(blocks, blocks[1:]):
+            text = line.get("text", "") if line.get("type") == "text" else ""
+            if image.get("type") != "image" or not text.startswith(Commands.CAMERA_LINE):
+                continue
+            name, mark, warning = text[len(Commands.CAMERA_LINE):].partition(" ⚠️")
+            source = image.get("source") or {}
+            media_type = source.get("media_type", "image/jpeg")
+            try:
+                raw = base64.b64decode(source.get("data", ""))
+            except Exception as e:
+                trace(f"Cameras: the still of {name} is not base64 ({e}) — not shelved")
+                continue
+            filename = f"{name.strip().replace('/', '-')}{'.png' if 'png' in media_type else '.jpg'}"
+            shelved = FileShelf.shared().put(raw, filename, media_type, origin=f"the {name.strip()} camera")
+            if shelved is not None:
+                line["text"] = f"{Commands.CAMERA_LINE}{name} — {shelved.label()}{mark}{warning}"
+                shelved_count += 1
+        trace(f"Cameras: {shelved_count} still(s) on the file shelf")
+        return blocks
 
     @staticmethod
     def _fetch_all_camera_images(only) -> object:
@@ -921,6 +1094,7 @@ class Commands:
                         else f"No camera matches {', '.join(only)}, and no camera is reachable right now.")
             return "No camera images available."
 
+        Commands._shelve_stills(results)
         results.insert(0, {"type": "text", "text": "Here are the current camera images from around the house:"})
         return results
 
@@ -2193,19 +2367,39 @@ class Commands:
         chat is the audit trail, and a result would cost the model another round; a failure
         comes back as the error so the model can correct the destination in the same turn.
         The text is vault-redacted first: a group or a speaker is not the owner's eyes, and
-        VaultLLM may have restored a real value in the reply."""
+        VaultLLM may have restored a real value in the reply. A last argument that is nothing
+        but file ids is the files of the post: the text is then the caption, and may be empty."""
         destination = destination.strip().strip("\"'`")
+        parts = [part.strip() for part in text_parts if part.strip()]
+        files_argument = ""
+        if parts and FileShelf.shared().is_refs(parts[-1]):
+            files_argument = parts.pop().strip("\"'")
+            trace(f"post_message: files {files_argument!r} taken from the tail of the arguments")
         # An under-quoted text with commas arrives in pieces: put it back together.
-        text = ", ".join(part.strip() for part in text_parts if part.strip())
-        if not destination or not text:
+        text = ", ".join(parts)
+        if not destination or not (text or files_argument):
             return "post_message failed: expected 'destination, text' — available destinations: " + Destinations.describe()
+        files = []
+        if files_argument:
+            files, problem = FileShelf.shared().resolve(files_argument)
+            if problem:
+                info(f"post_message: {problem}")
+                return f"post_message failed: {problem}"
         redacted = redact_for_storage(text)
         if redacted != text:
             trace(f"post_message: {len(text) - len(redacted)} chars of vault values redacted before sending")
         # The room's speakers must not wait for the very turn that is posting (a spoken
         # "tell the kitchen…" would wait on itself): the context says which turn that is.
         sender = self._current_context
-        failure = Destinations.send(destination, redacted, sender=sender)
+        if files:
+            try:
+                to_post = self._files_to_post(files)
+            except OSError as e:
+                error(f"post_message: a file could not be read from the shelf: {e}")
+                return "post_message failed: a file could not be read from the shelf — nothing was sent"
+            failure = Destinations.send_files(destination, redacted, to_post, sender=sender)
+        else:
+            failure = Destinations.send(destination, redacted, sender=sender)
         if failure:
             return failure
         reached = Destinations.find(destination)
@@ -2215,6 +2409,11 @@ class Commands:
             info(f"post_message: {reached.name!r} is the asking conversation — the post is the turn's reply")
             sender.answered_by_post = True
         return None
+
+    def _files_to_post(self, files: list) -> list[tuple[bytes, str, str]]:
+        """The files of a post as a destination takes them: a picture as `send_file` sends one."""
+        return [self._picture_to_send(file) if file.kind == KIND_IMAGE else (file.data(), file.name, file.mime_type)
+                for file in files]
 
     # The watch list, the procedures and the memos: the argument handling lives with the stores
     # (the memory curator's command block runs the same commands through them).
@@ -2555,6 +2754,43 @@ class Commands:
     def approval_note(self, command_name: str) -> str:
         return self._owner(command_name).APPROVAL_NOTES.get(command_name, "")
 
+    def refusal(self, command_name: str, params) -> str:
+        """Why a command that needs approval cannot run whatever the owner answers — its owner's
+        `refuse_<name>(*params)` — so the card is never shown for it. '' when it can, and for
+        a command without the hook."""
+        f = getattr(self._owner(command_name), "refuse_" + command_name, None)
+        if f is None:
+            return ""
+        try:
+            return f(*(params if isinstance(params, list) else [params])) or ""
+        except Exception as e:
+            error(f"refuse_{command_name} raised: {e}")
+            return ""
+
+    @staticmethod
+    def approval_details(params, plain=str) -> str:
+        """The arguments of a command as its approval card shows them, *plain* applied to the
+        written ones. An argument that is nothing but ids of files that are kept is shown as
+        the files themselves, each on a line of its own with where it came from — the id says
+        nothing to the owner, and a file an outsider sent may be about to leave again. Without
+        such an argument the card shows the arguments joined, as it always did."""
+        if not isinstance(params, list):
+            return plain(str(params))
+        shelf = FileShelf.shared()
+        written, files = [], []
+        for param in params:
+            found = shelf.resolve(param)[0] if shelf.is_refs(param) else []
+            if found:
+                files += found
+            else:
+                written.append(param)
+        if not files:
+            return plain(", ".join(params))
+        lines = [f"{file.described()}, from {file.origin}" if file.origin else file.described() for file in files]
+        trace(f"Approval card: {len(files)} file id(s) shown as the files they name")
+        return (plain(", ".join(part for part in written if part.strip()))
+                + f"\n\n{'Files' if len(files) > 1 else 'File'}:\n" + "\n".join(lines))
+
     def is_pure(self, command_name: str) -> bool:
         return command_name in self._owner(command_name).PURE_COMMANDS
 
@@ -2751,7 +2987,10 @@ class Commands:
         timeout = max(1.0, min(timeout, WebAccess._WAIT_MAX_S))
         return f"Waiting up to {timeout:.0f}s for '{pattern}'" if pattern else "Waiting for the page"
     def describe_browse_screenshot(self, p):      return "Taking a screenshot"
-    def describe_send_screenshot(self, p):        return "Sending screenshot"
+    def describe_view_file(self, p):              return f"Looking at {p.strip()}" if p.strip() else "Looking at a file"
+    def describe_send_file(self, p, params=None):
+        files, _caption = self._files_and_caption(tuple(params) if params else (p,))
+        return f"Sending {files}" if files else "Sending a file"
     def describe_browse_close(self, p):           return "Closing browser"
     def describe_latest_email(self, p):
         parts = [x.strip().strip('"').strip("'") for x in p.split(",")] if p else []

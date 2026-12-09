@@ -60,6 +60,12 @@ class Notifier(Protocol):
         """*thumbnail* is an optional small JPEG poster frame shown before the clip is loaded."""
         ...
 
+    def send_file(self, data: bytes, name: str, mime_type: str, caption: str = "",
+                  source: Optional[str] = None, conversation: Any = None) -> bool:
+        """A file of any type, routed as a photo is. False when no chat took it — none is
+        running, the upload failed, or the chat it was for cannot show a file of that type."""
+        ...
+
     def request_approval(self, title: str, details: str = "", timeout: Optional[float] = None,
                          source: Optional[str] = None, conversation: Any = None,
                          cancelled: Optional[Callable[[], bool]] = None) -> str:
@@ -144,6 +150,11 @@ class NullNotifier:
     def send_video(self, video_bytes: bytes, caption: str = "", thumbnail: Optional[bytes] = None,
                    source: Optional[str] = None, conversation: Any = None) -> bool:
         info(f"no notifier configured — video dropped ({len(video_bytes)} bytes, caption {caption[:80]!r})")
+        return False
+
+    def send_file(self, data: bytes, name: str, mime_type: str, caption: str = "",
+                  source: Optional[str] = None, conversation: Any = None) -> bool:
+        info(f"no notifier configured — file {name!r} dropped ({len(data)} bytes, caption {caption[:80]!r})")
         return False
 
     def request_approval(self, title: str, details: str = "", timeout: Optional[float] = None,

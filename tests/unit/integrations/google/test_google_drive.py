@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from integrations.google.GoogleAuth import NotSignedIn
-from integrations.google.GoogleDrive import (BASE_URL, SHEETS_URL, SLIDES_URL, ApiDisabled, DriveFile, GoogleDrive,
+from integrations.google.GoogleDrive import (BASE_URL, SHEETS_URL, SLIDES_URL, ApiDisabled, DriveFile, ExportTooLarge, GoogleDrive,
                                              GoogleDriveError, Revision, file_id_of, kind_of, rfc3339_ts)
 
 from .google_fakes import Call, FakeGoogle, FakeResponse, StubAuth
@@ -272,6 +272,44 @@ class TestSheets:
         api.route("GET", f"/files/{FILE}/export", response)
         assert drive.export(FILE, mime_type="text/csv") == "Item,Cost\nRent,12000"
         assert api.sent("GET", f"/files/{FILE}/export")[0].params["mimeType"] == "text/csv"
+
+
+def _raw(data: bytes) -> FakeResponse:
+    response = FakeResponse(200)
+    response.content = data
+    return response
+
+
+@pytest.mark.unit
+class TestTheFileItself:
+    def test_a_stored_file_is_asked_for_as_media_and_comes_back_byte_for_byte(self, api, drive):
+        api.route("GET", f"/files/{FILE}", lambda params, json: _raw(b"\xff\xd8\xff\x00 not utf-8") if params.get("alt") == "media"
+                  else FakeResponse(200, {"size": "4000"}))
+        assert drive.size(FILE) == 4000, "Drive sends the size as a string"
+        assert drive.download(FILE) == b"\xff\xd8\xff\x00 not utf-8"
+        sized, fetched = api.sent("GET", f"/files/{FILE}")
+        assert sized.params == {"fields": "size"} and fetched.params == {"alt": "media"}, "a contract with the Drive API"
+
+    def test_a_native_document_has_no_size_of_its_own(self, api, drive):
+        api.route("GET", f"/files/{FILE}", {})
+        assert drive.size(FILE) == 0
+
+    def test_a_document_is_exported_as_a_pdf_unless_another_format_is_named(self, api, drive):
+        api.route("GET", f"/files/{FILE}/export", _raw(b"%PDF-1.7\n\xe2\xe3"))
+        assert drive.export_bytes(FILE) == b"%PDF-1.7\n\xe2\xe3"
+        assert api.sent("GET", f"/files/{FILE}/export")[0].params == {"mimeType": "application/pdf"}
+
+    def test_a_document_over_googles_export_limit_is_a_verdict_of_its_own_and_not_retried(self, api, drive):
+        api.route("GET", f"/files/{FILE}/export", _error(403, "This file is too large to be exported.", "exportSizeLimitExceeded"))
+        with pytest.raises(ExportTooLarge, match="too large"):
+            drive.export_bytes(FILE)
+        assert len(api.calls) == 1
+        api.sleep.assert_not_called()
+
+    def test_a_rate_limited_download_is_tried_once_more(self, api, drive):
+        api.route("GET", f"/files/{FILE}", _answers(_error(429, "Too many requests"), _raw(b"the lease")))
+        assert drive.download(FILE) == b"the lease"
+        assert [c.params for c in api.calls] == [{"alt": "media"}, {"alt": "media"}]
 
 
 def test_rfc3339_ts_reads_googles_utc_stamps_with_milliseconds():

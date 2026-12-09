@@ -157,7 +157,7 @@ class TestCommandProcessorReadsProfile:
 
 
 class TestCommandsReadProfile:
-    """send_screenshot / show_photo key off screenshot_allowed / photo_target."""
+    """send_file / show_photo key off screenshot_allowed / photo_target."""
 
     @pytest.fixture
     def commands(self):
@@ -168,10 +168,9 @@ class TestCommandsReadProfile:
             yield Commands(cp)
 
     @pytest.mark.parametrize("source", ["VoiceToVoice", "TextChat", "Telegram", "autonomous"])
-    def test_send_screenshot_refused_iff_not_allowed(self, commands, source):
+    def test_send_file_refused_iff_not_allowed(self, commands, source):
         commands._current_profile = profile_for(source)
-        commands.web_access.get_last_screenshot = Mock(return_value=(None, None))
-        result = commands._run_send_screenshot("look")
+        result = commands._run_send_file("file#1", "look")
         if profile_for(source).screenshot_allowed:
             assert "voice mode" not in result
         else:

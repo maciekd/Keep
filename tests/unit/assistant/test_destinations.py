@@ -159,6 +159,66 @@ class TestSend:
         assert "RuntimeError" in reason
 
 
+def taking_files(name, kind=KIND_CHAT, accept=lambda mime_type: True):
+    """A destination that takes files: what it was sent as text and as `(name, caption)` files."""
+    texts, files = [], []
+
+    def send_file(data, file_name, mime_type, caption):
+        answer = accept(mime_type)
+        if answer is True:
+            files.append((file_name, caption))
+        return answer
+    Destinations.register(Destination(name, kind, lambda text: texts.append(text) or True, send_file=send_file))
+    return texts, files
+
+
+PDF = (b"%PDF-1.7", "invoice.pdf", "application/pdf")
+ZIP = (b"PK\x03\x04", "photos.zip", "application/zip")
+
+
+@pytest.mark.unit
+class TestSendFiles:
+    def test_the_text_rides_on_the_first_file_as_its_caption(self):
+        texts, files = taking_files("owner")
+        assert Destinations.send_files("owner", "Both, as promised", [PDF, ZIP]) == ""
+        assert files == [("invoice.pdf", "Both, as promised"), ("photos.zip", "")]
+        assert texts == []
+
+    def test_a_text_over_the_caption_limit_is_a_message_of_its_own_in_front(self):
+        texts, files = taking_files("owner")
+        long = "x" * (Destinations.CAPTION_MAX_CHARS + 1)
+        assert Destinations.send_files("owner", long, [PDF]) == ""
+        assert texts == [long] and files == [("invoice.pdf", "")]
+
+    def test_a_destination_without_a_file_sender_is_sent_nothing_at_all(self):
+        said = recording("kitchen", KIND_VOICE)
+        reason = Destinations.send_files("kitchen", "The invoice is here", [PDF])
+        assert reason.startswith("post_message failed") and "kitchen" in reason
+        assert said == []
+
+    def test_an_unknown_destination_fails_naming_the_ones_that_exist(self):
+        taking_files("owner")
+        reason = Destinations.send_files("garage", "hi", [PDF])
+        assert "garage" in reason and "owner" in reason
+
+    def test_a_file_the_chat_did_not_take_is_named_and_the_caption_moves_to_the_next(self):
+        _, files = taking_files("owner", accept=lambda mime_type: mime_type != "application/pdf")
+        reason = Destinations.send_files("owner", "Two files", [PDF, ZIP])
+        assert reason.startswith("post_message failed") and "invoice.pdf" in reason and "photos.zip" not in reason
+        assert files == [("photos.zip", "Two files")], "the words are not lost with the file that carried them"
+
+    def test_a_reason_the_destination_gives_is_the_reason_the_model_reads(self):
+        taking_files("Charlotte", accept=lambda mime_type: "the daily limit of 200 messages to Charlotte is reached")
+        assert "daily limit of 200" in Destinations.send_files("Charlotte", "hi", [PDF])
+
+    def test_a_file_sender_that_raises_is_a_failure_not_an_exception(self):
+        def boom(data, name, mime_type, caption):
+            raise RuntimeError("socket closed")
+        Destinations.register(Destination("owner", KIND_CHAT, lambda text: True, send_file=boom))
+        reason = Destinations.send_files("owner", "hi", [PDF])
+        assert "RuntimeError" in reason and "invoice.pdf" in reason
+
+
 @pytest.mark.unit
 class TestDescribe:
     def test_nothing_registered_says_so_instead_of_an_empty_line(self):
