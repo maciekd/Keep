@@ -1,4 +1,7 @@
 import gc
+import itertools
+import re
+import shutil
 import pytest
 from unittest.mock import patch
 import sys
@@ -298,15 +301,60 @@ def first_run_files_stay_out_of_the_tree(tmp_path):
         yield
 
 
+_tmp_numbers = itertools.count()
+
+
+@pytest.fixture
+def tmp_path(request, tmp_path_factory):
+    """The test's scratch folder, in place of pytest's own: that one finds each folder's number
+    by listing the worker's whole base folder three times over and then moves a `current`
+    symlink, and since the fixtures below ask for a folder for every test, a worker listed some
+    thousand entries per test — a third of the suite's time, most of it in the kernel. One mkdir
+    under a counter of the process's does the same. The folder of a test that passed is removed
+    with it (pytest's `failed` retention): left for the end, the 36 000 entries of a run were
+    three seconds of deleting after the summary line, in the one process that prints it. A failed
+    test's folder stays in pytest's base folder, kept for three runs."""
+    name = re.sub(r"\W", "_", request.node.name)[:30]
+    path = tmp_path_factory.getbasetemp() / f"{name}{next(_tmp_numbers)}"
+    path.mkdir(mode=0o700)
+    yield path
+    if request.node.stash.get(_FAILED, False):
+        return
+    try:
+        path.rmdir()
+    except OSError:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+_FAILED = pytest.StashKey[bool]()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    if report.failed:
+        item.stash[_FAILED] = True
+    return report
+
+
 @pytest.fixture(autouse=True)
 def file_shelf_of_the_test(tmp_path):
     """Each test has a file shelf of its own, built when something first asks for the
     process's: an id one test was handed names nothing in the next. (Not through monkeypatch:
-    asked for this early it would be undone after the fixtures a test's own patches rest on.)"""
+    asked for this early it would be undone after the fixtures a test's own patches rest on.
+    Nor through `patch.dict`, which clears and refills the whole environment, two system calls
+    a variable, for every test.)"""
     from assistant import FileShelf
-    with patch.dict(os.environ, {FileShelf.FOLDER_ENV: str(tmp_path / "shelf")}), \
-            patch.object(FileShelf.FileShelf, "_shared", None):
-        yield
+    before = os.environ.get(FileShelf.FOLDER_ENV)
+    os.environ[FileShelf.FOLDER_ENV] = str(tmp_path / "shelf")
+    try:
+        with patch.object(FileShelf.FileShelf, "_shared", None):
+            yield
+    finally:
+        if before is None:
+            os.environ.pop(FileShelf.FOLDER_ENV, None)
+        else:
+            os.environ[FileShelf.FOLDER_ENV] = before
 
 
 @pytest.fixture
@@ -669,7 +717,12 @@ def pytest_collection_finish(session):
 
 
 def pytest_runtest_logreport(report):
-    _durations[report.nodeid] = _durations.get(report.nodeid, 0.0) + report.duration
+    """Only the test's own time counts as slow, never its setup: the setup of the first test of a
+    module is the module's shared fixture (a node run, 0.12 s), and a test moved away from its
+    module for it pays the fixture again where it lands — until every test of the push relay's
+    file was "slow" and each started a node of its own."""
+    if report.when == "call":
+        _durations[report.nodeid] = report.duration
 
 
 def pytest_sessionfinish(session):
