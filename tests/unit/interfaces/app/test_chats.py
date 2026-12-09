@@ -1,11 +1,16 @@
 """One user's chats in the app (`docs/plans/APP_CHATS_PLAN.md`): when one starts — by the
-clock, by the button, by what the idle pass answered — which are archived, and what the apps
-are told of them. Over a clock of the test's own; no transcript, no transport."""
+clock, by the button, by what the idle pass answered — which are archived, what the apps
+are told of them, and what a search finds in them. Over a clock of the test's own; no
+transcript, no transport."""
+import json
+
 import pytest
 
+from interfaces.app import ChatArchive as archive_module
 from interfaces.app import Chats as chats_module
 from interfaces.app.Chats import (QUIET_SECONDS, SETTLE_SECONDS, TITLE_CHARS, UNANSWERED_SECONDS, Arrival, Chats,
                                   Refused, Stale)
+from interfaces.app.ChatSearch import Query
 
 HOUR = 3600.0
 SOON = QUIET_SECONDS / 4    # a pause well inside the quiet that starts a chat
@@ -449,7 +454,7 @@ class TestTheArchive:
 
     @pytest.fixture
     def archived(self, log, chats, clock):
-        """A closed chat in its file, and the chat in progress after it."""
+        """A closed chat in the archive, and the chat in progress after it."""
         log.user("Is the car charged?")
         log.reply()
         clock.now += SETTLE_SECONDS
@@ -460,7 +465,7 @@ class TestTheArchive:
         assert chats.archive(chat_id, items)
         return chat_id, items
 
-    def test_an_archived_chat_is_read_from_its_file(self, chats, archived):
+    def test_an_archived_chat_is_read_from_the_archive(self, chats, archived):
         chat_id, items = archived
         assert chats.archived_items(chat_id) == items
         assert chats.find(chat_id)[3] is True
@@ -496,10 +501,19 @@ class TestTheArchive:
         assert again.before() == chats.before()
         assert again.find(chat_id)[3] is True and again.archived_items(chat_id) == items
 
-    def test_an_id_that_is_no_chats_reads_no_file(self, chats, archived, tmp_path):
-        (tmp_path / "chats" / "secret.json").write_text('{"items": ["not a chat"]}')
-        assert chats.archived_items("secret") is None
-        assert chats.archived_items("../chats/secret") is None
+    def test_a_chat_the_archive_does_not_hold_has_no_archived_items(self, log, chats, archived):
+        assert chats.archived_items("0" * 32) is None
+        assert chats.archived_items(log.all()[-1]["id"]) is None, "the chat in progress is in the log alone"
+
+    def test_a_chat_that_cannot_be_written_stays_as_it_is(self, log, chats, clock, tmp_path):
+        log.user("Is the car charged?")
+        clock.now += SETTLE_SECONDS
+        log.user("And the door?")
+        (chat_id, start, _), = chats.due()
+        (tmp_path / "chats").mkdir()
+        (tmp_path / "chats" / archive_module.FILE_NAME).write_bytes(b"no database at all, " * 100)
+        assert chats.archive(chat_id, [{"id": "bubble-1", "kind": "user", "order": start}]) is False
+        assert chats.find(chat_id)[3] is False and [due[0] for due in chats.due()] == [chat_id]
 
     def test_chats_kept_nowhere_archive_nothing(self, clock):
         chats = Chats(None, clock)
@@ -529,6 +543,251 @@ class TestTheArchive:
         (tmp_path / "chats" / chats_module.INDEX_NAME).write_text("{not json")
         again = Chats(tmp_path / "chats", clock)
         assert again.fresh and again.before() == ([], False)
+
+
+def text_of(item: dict) -> str:
+    """What a search reads of an item in these tests: a message's text."""
+    return item.get("text", "")
+
+
+def message(order: int, at: float, text: str) -> dict:
+    return {"id": f"bubble-{order}", "kind": "user", "order": order, "at": at, "text": text}
+
+
+class TestFromBeforeTheArchive:
+    """An install from before `chats.db` kept each archived chat in `<chat id>.json`."""
+
+    @pytest.fixture
+    def old(self, log, chats, clock, tmp_path):
+        """An old install's folder: the index naming an archived chat, its items in a file of
+        the chat's own and no archive. (the folder, the chat's id, its items)"""
+        first = log.user("Is the car charged?")
+        log.reply()
+        clock.now += SETTLE_SECONDS
+        log.user("And the door?")
+        (chat_id, start, _), = chats.due()
+        items = [message(first, 1_000_000.0, "Is the car charged?"),
+                 {"id": "reply-1", "kind": "assistant", "order": start + 1, "html": "78 %.", "final": True}]
+        assert chats.archive(chat_id, items)
+        chats.flush()
+        folder = tmp_path / "chats"
+        (folder / archive_module.FILE_NAME).unlink()
+        (folder / f"{chat_id}.json").write_text(json.dumps({"chat": chats.find(chat_id)[0], "items": items}))
+        return folder, chat_id, items
+
+    def test_an_archived_chats_file_is_taken_into_the_archive_and_gone(self, old, clock):
+        folder, chat_id, items = old
+        again = Chats(folder, clock, said=text_of)
+        assert again.archived_items(chat_id) == items
+        assert not (folder / f"{chat_id}.json").exists()
+        assert (folder / archive_module.FILE_NAME).is_file()
+
+    def test_what_it_held_is_found_by_a_search_from_then_on(self, old, clock):
+        folder, chat_id, items = old
+        again = Chats(folder, clock, said=text_of)
+        (hit,), more = again.search(Query("charged"), [])
+        assert (hit["item"], hit["chat"]["id"], more) == (items[0]["id"], chat_id, False)
+
+    def test_the_start_after_that_finds_nothing_left_to_take_in(self, old, clock):
+        folder, chat_id, items = old
+        Chats(folder, clock)
+        again = Chats(folder, clock)
+        assert again.archived_items(chat_id) == items
+        assert sorted(path.name for path in folder.iterdir()) == sorted([archive_module.FILE_NAME, chats_module.INDEX_NAME])
+
+    def test_the_file_of_a_chat_the_index_does_not_call_archived_is_left(self, old, log, clock):
+        folder, _, _ = old
+        current = log.all()[-1]["id"]
+        (folder / f"{current}.json").write_text(json.dumps({"items": [{"id": "stray", "kind": "user", "order": 99}]}))
+        again = Chats(folder, clock)
+        assert (folder / f"{current}.json").is_file()
+        assert again.archived_items(current) is None and again.find(current)[3] is False
+
+    def test_a_file_that_cannot_be_read_is_left_where_it_is(self, old, clock):
+        folder, chat_id, _ = old
+        (folder / f"{chat_id}.json").write_text("{not json")
+        again = Chats(folder, clock)
+        assert (folder / f"{chat_id}.json").read_text() == "{not json"
+        assert again.archived_items(chat_id) is None
+
+    def test_a_file_that_is_no_chats_is_not_looked_at(self, old, clock):
+        folder, chat_id, _ = old
+        (folder / "notes.json").write_text('{"items": ["not a chat"]}')
+        Chats(folder, clock)
+        assert (folder / "notes.json").is_file() and not (folder / f"{chat_id}.json").exists()
+
+    def test_a_file_stays_while_the_archive_cannot_take_it(self, old, clock):
+        folder, chat_id, items = old
+        (folder / archive_module.FILE_NAME).write_bytes(b"no database at all, " * 100)
+        again = Chats(folder, clock)
+        assert json.loads((folder / f"{chat_id}.json").read_text())["items"] == items
+        assert again.archived_items(chat_id) is None
+
+    def test_the_orders_do_not_start_over_when_the_index_is_lost_and_the_archive_is_there(self, log, chats, clock, tmp_path):
+        """An archived item holds its order for good: a list that counted from one again would
+        write a new chat over it."""
+        first = log.user("Is the car charged?")
+        clock.now += SETTLE_SECONDS
+        log.user("And the door?")
+        (chat_id, _, _), = chats.due()
+        chats.archive(chat_id, [message(first, clock.now, "Is the car charged?"),
+                                message(first + 40, clock.now, "a late item of the same chat")])
+        (tmp_path / "chats" / chats_module.INDEX_NAME).unlink()
+        again = Chats(tmp_path / "chats", clock)
+        assert again.fresh and again.top == first + 40
+        assert again.new_chat()["start"] > first + 40
+
+
+class TestSearch:
+    """`Chats.search`: the archived chats through their index, the items still in the log as
+    they are handed over, and the titles (`docs/plans/APP_CHATS_PLAN.md`)."""
+
+    @pytest.fixture
+    def chats(self, tmp_path, clock):
+        return Chats(tmp_path / "chats", clock, said=text_of)
+
+    def chat(self, log, clock, *texts, title=None) -> list[dict]:
+        """A chat of the user's messages, the next one a day later: its items."""
+        items = []
+        for number, text in enumerate(texts):
+            order = log.user(title if title is not None and number == 0 else text)
+            items.append(message(order, clock.now, text))
+            clock.now += 60
+        clock.now += SETTLE_SECONDS
+        return items
+
+    def archive_closed(self, chats, items: list[dict]) -> None:
+        for chat_id, start, end in chats.due():
+            assert chats.archive(chat_id, [item for item in items if start <= item["order"] < end])
+
+    def answering(self, query: Query, items: list[dict]) -> list[tuple[dict, str]]:
+        """The items the transcript would hand over: the ones in the log that answer."""
+        return [(item, item["text"]) for item in items if query.finds(item["text"])]
+
+    @pytest.fixture
+    def three(self, log, chats, clock):
+        """Two archived chats and the one in progress. (archived items, items in the log)"""
+        archived = self.chat(log, clock, "Is the car charged?", "Charge it to 80 % then")
+        archived += self.chat(log, clock, "Book the car service", "And the dentist for Ingeborg")
+        live = self.chat(log, clock, "Where is the car now?")
+        self.archive_closed(chats, archived)
+        assert chats.archived() == 2
+        return archived, live
+
+    def test_the_hits_are_newest_first_whether_archived_or_still_in_the_log(self, chats, three):
+        archived, live = three
+        query = Query("car")
+        hits, more = chats.search(query, self.answering(query, live))
+        assert [hit["order"] for hit in hits] == [live[0]["order"], archived[2]["order"], archived[0]["order"]]
+        assert more is False
+
+    def test_a_hit_names_the_chat_its_item_is_in(self, log, chats, three):
+        archived, live = three
+        query = Query("car")
+        hits, _ = chats.search(query, self.answering(query, live))
+        assert [hit["chat"]["id"] for hit in hits] == [chat["id"] for chat in log.all()[::-1]]
+        assert [hit["item"] for hit in hits] == [live[0]["id"], archived[2]["id"], archived[0]["id"]]
+
+    def test_every_word_has_to_be_in_the_one_message(self, chats, three):
+        archived, _ = three
+        hits, _ = chats.search(Query("ingeborg dentist"), [])
+        assert [hit["item"] for hit in hits] == [archived[3]["id"]]
+        assert chats.search(Query("dentist charged"), []) == ([], False)
+
+    def test_limit_and_before_page_through_the_hits(self, chats, three):
+        archived, live = three
+        query = Query("car")
+        handed = self.answering(query, live)
+        newest, more = chats.search(query, handed, limit=2)
+        assert [hit["order"] for hit in newest] == [live[0]["order"], archived[2]["order"]] and more is True
+        older, more = chats.search(query, handed, before=newest[-1]["order"], limit=2)
+        assert [hit["order"] for hit in older] == [archived[0]["order"]] and more is False
+        assert chats.search(query, handed, before=older[-1]["order"]) == ([], False)
+
+    def test_a_page_is_never_longer_than_the_most_a_search_hands_over(self, log, chats, clock, monkeypatch):
+        monkeypatch.setattr(chats_module, "MAX_SEARCH_PAGE", 3)
+        items = self.chat(log, clock, *["Is the car charged?"] * 5)
+        query = Query("car")
+        hits, more = chats.search(query, self.answering(query, items), limit=50)
+        assert len(hits) == 3 and more is True
+
+    def test_a_hits_fields_are_a_contract_with_the_apps(self, chats, three):
+        archived, live = three
+        query = Query("car")
+        hits, _ = chats.search(query, self.answering(query, live))
+        for hit, item in zip(hits, [live[0], archived[2], archived[0]]):
+            assert set(hit) == {"chat", "item", "order", "at", "kind", "snippet"}
+            assert set(hit["chat"]) == {"id", "title", "start", "at", "last"}
+            assert (hit["item"], hit["order"], hit["at"], hit["kind"]) == (item["id"], item["order"], item["at"], "user")
+            assert "".join(span["text"] for span in hit["snippet"]) == item["text"]
+            assert [span["text"] for span in hit["snippet"] if span.get("hit")] == ["car"]
+
+    def test_a_chat_whose_title_answers_and_none_of_whose_items_does_is_a_hit_itself(self, log, chats, clock):
+        """Kind `chat`, no item, at the chat's start: a contract with the apps."""
+        items = self.chat(log, clock, "Byt till vinterdäck på lördag", title="Winter tyres")
+        items += self.chat(log, clock, "What is for dinner?")
+        self.archive_closed(chats, items)
+        first = log.all()[0]
+        (hit,), more = chats.search(Query("tyres"), [])
+        assert set(hit) == {"chat", "item", "order", "at", "kind", "snippet"}
+        assert (hit["kind"], hit["item"], hit["order"], hit["at"]) == ("chat", None, first["start"], first["at"])
+        assert hit["chat"] == first and more is False
+        assert [span["text"] for span in hit["snippet"] if span.get("hit")] == ["tyres"]
+
+    def test_a_chat_with_an_item_that_answers_is_not_a_hit_for_its_title_as_well(self, log, chats, clock):
+        items = self.chat(log, clock, "Winter tyres on Saturday?", "Yes, the tyres are booked")
+        items += self.chat(log, clock, "What is for dinner?")
+        self.archive_closed(chats, items)
+        assert log.titles()[0] == "Winter tyres on Saturday?"
+        hits, _ = chats.search(Query("tyres"), [])
+        assert [(hit["kind"], hit["item"]) for hit in hits] == [("user", items[1]["id"]), ("user", items[0]["id"])]
+
+    def test_the_chat_in_progress_is_a_hit_for_its_title_too_unless_an_item_of_it_answers(self, log, chats, clock):
+        items = self.chat(log, clock, "Byt till vinterdäck på lördag", title="Winter tyres")
+        (only,) = log.all()
+        (hit,), _ = chats.search(Query("winter"), [])
+        assert (hit["kind"], hit["chat"]["id"], hit["order"]) == ("chat", only["id"], only["start"])
+        (hit,), _ = chats.search(Query("vinter"), self.answering(Query("vinter"), items))
+        assert (hit["kind"], hit["item"]) == ("user", items[0]["id"])
+
+    def test_titles_and_items_are_one_list_newest_first(self, log, chats, clock):
+        items = self.chat(log, clock, "Is the car charged?")
+        items += self.chat(log, clock, "Boka service på lördag", title="The car service")
+        items += self.chat(log, clock, "Where is the car now?")
+        self.archive_closed(chats, items)
+        query = Query("car")
+        hits, _ = chats.search(query, self.answering(query, items[2:]))
+        assert [hit["kind"] for hit in hits] == ["user", "chat", "user"]
+        assert [hit["order"] for hit in hits] == sorted((hit["order"] for hit in hits), reverse=True)
+        older, _ = chats.search(query, self.answering(query, items[2:]), before=hits[0]["order"], limit=1)
+        assert [hit["kind"] for hit in older] == ["chat"]
+
+    def test_chats_kept_nowhere_are_searched_in_what_the_log_holds(self, clock):
+        chats = Chats(None, clock, said=text_of)
+        log = Log(chats, clock)
+        items = self.chat(log, clock, "Is the car charged?", "And the door?")
+        query = Query("door")
+        (hit,), more = chats.search(query, self.answering(query, items))
+        assert (hit["item"], hit["chat"]["id"], more) == (items[1]["id"], log.all()[0]["id"], False)
+        (hit,), _ = chats.search(Query("charged"), [])
+        assert hit["kind"] == "chat", "the title is the chats' own, whatever the log handed over"
+
+    def test_a_list_with_no_chat_has_nothing_to_find(self, chats):
+        assert chats.search(Query("car"), []) == ([], False)
+
+    def test_the_log_is_read_from_the_first_chat_that_is_not_archived(self, log, chats, three):
+        assert chats.live_from() == log.starts()[-1]
+
+    def test_a_list_with_no_chat_has_nothing_of_the_log_to_read(self, chats):
+        assert chats.live_from() is None
+
+    def test_wiped_no_item_of_an_archived_chat_is_found_any_more(self, chats, three):
+        """The chats stay in memory for whoever is listening, so their titles still answer."""
+        _, live = three
+        chats.wiped()
+        query = Query("car")
+        hits, _ = chats.search(query, self.answering(query, live))
+        assert [hit["item"] for hit in hits if hit["kind"] != "chat"] == [live[0]["id"]]
 
 
 class TestAgainstTheLogAtStart:

@@ -20,13 +20,13 @@ class AppInterface(Interface):
         from assistant import Backups, Dashboard
         from assistant.Notifier import set_notifier
         from interfaces.app import routes
-        from interfaces.app.AppTransport import AppTransport
+        from interfaces.app.AppTransport import AppTransport, said
         from interfaces.app.Devices import Devices
         from interfaces.app.Transcript import Transcript
         from interfaces.app.Users import Users
         from interfaces.chat.ChatHub import ChatHub
 
-        self.transport = AppTransport(Transcript(CACHE_DIR), Devices(CACHE_DIR), users=Users(CACHE_DIR))
+        self.transport = AppTransport(Transcript(CACHE_DIR, said=said), Devices(CACHE_DIR), users=Users(CACHE_DIR))
         self.hub = ChatHub.get_instance()
         self.hub.attach(assistant)
         self.hub.register(self.transport)

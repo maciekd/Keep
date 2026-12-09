@@ -20,6 +20,9 @@ archived to a file of its own (`archive_chats`), and only then may the log let g
 it is trimmed a whole archived chat at a time, so the cap (`CAP_ITEMS`, `MAX_AGE_SECONDS`) is
 what it aims at and the chat in progress is always whole. The files the items name stay.
 
+A list is searched through `search`: the chats still in the log are read here, by what the
+transport says an item's words are (`said`), the archived ones by their index (`Chats.search`).
+
 Each user of the app has a log of their own (`docs/plans/APP_USERS_PLAN.md`): the first
 owner's is the file above, another user's `<directory>/app_chat_users/<id>.json`
 (`for_user`). The media folder is one for all of them — its file names cannot be guessed,
@@ -38,6 +41,7 @@ from typing import Callable, Optional
 from common.logging import error, info, trace
 from interfaces.app import Chats as chats_module
 from interfaces.app.Chats import Chats
+from interfaces.app.ChatSearch import Query
 
 CAP_ITEMS = 500
 MAX_AGE_SECONDS = 7 * 24 * 3600
@@ -87,8 +91,9 @@ class Transcript:
     chats it is cut into, a cap and a file."""
 
     def __init__(self, directory: Path, autosave: bool = True, clock: Callable[[], float] = time.time,
-                 file: Optional[Path] = None):
+                 file: Optional[Path] = None, said: Callable[[dict], str] = lambda item: ""):
         self._directory = Path(directory)
+        self._said = said       # the words of an item, for a search: the items' fields are the transport's
         self._path = Path(file) if file is not None else self._directory / FILE_NAME
         self._media = self._directory / MEDIA_FOLDER
         self._name = "App transcript" if file is None else f"App transcript [{self._path.stem[:8]}]"
@@ -108,7 +113,7 @@ class Transcript:
         self._dropped = False       # the user this log was of has left: nothing is written any more
         self.chats = Chats(self._directory / chats_module.FOLDER / (chats_module.OWNER_FOLDER if file is None
                                                                     else self._path.stem),
-                           clock, self._lock, self._name.replace("transcript", "chats"))
+                           clock, self._lock, self._name.replace("transcript", "chats"), said)
         self.chats.changed = self._chats_changed
         # What a new item means for the chats; the transport's, which knows a message from a reply.
         self.on_new: Callable[[dict], None] = lambda item: self.chats.added(item["order"], item["at"])
@@ -121,7 +126,7 @@ class Transcript:
     def for_user(self, user_id: str) -> "Transcript":
         """The log of another user of the same chat, kept beside this one and sharing its media."""
         return Transcript(self._directory, self._autosave, self._clock,
-                          file=self._directory / USERS_FOLDER / f"{user_id}.json")
+                          file=self._directory / USERS_FOLDER / f"{user_id}.json", said=self._said)
 
     # --- items --------------------------------------------------------------------------------
 
@@ -226,7 +231,7 @@ class Transcript:
             return archived
 
     def chat(self, chat_id: str) -> Optional[dict]:
-        """A chat and its items, in order: from its file when it is archived, from the log
+        """A chat and its items, in order: from the archive when it is archived, from the log
         before. None for an id that is no chat's."""
         with self._lock:
             found = self.chats.find(chat_id)
@@ -235,6 +240,23 @@ class Transcript:
             chat, start, end, archived = found
             items = self.chats.archived_items(chat_id) if archived else None
             return {"chat": chat, "items": items if items is not None else self.between(start, end)}
+
+    def search(self, text: str, before: Optional[int] = None, limit: int = 0) -> tuple[list[dict], bool]:
+        """What *text* finds in this list — its chats' items and titles —, newest first, and
+        whether there are older hits than these (`Chats.search`). Nothing for a question too
+        short to ask."""
+        query = Query(text)
+        if not query:
+            trace(f"{self._name}: a search too short to ask")
+            return [], False
+        with self._lock:
+            start = self.chats.live_from()
+            live = []
+            for item in (self.between(start) if start is not None else []):
+                said = self._said(item)
+                if said and query.finds(said):
+                    live.append((item, said))
+            return self.chats.search(query, live, before, limit or chats_module.SEARCH_PAGE)
 
     def _chats_line(self) -> dict:
         # Caller holds _lock.

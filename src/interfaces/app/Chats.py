@@ -16,10 +16,15 @@ stretch written since its last run (`stretch`) and hands back where the subjects
 (`recut`). A closed chat is archived (`due`, `archive`): its items are written once to a file
 of its own and nothing of it changes again, so the transcript may drop them.
 
+A list is searched here (`search`): the archived chats through the index their file keeps
+(`ChatArchive`), the items of the chats still in the log as the transcript hands them over,
+and the titles — a chat whose title answers and none of whose items does is a hit itself.
+
 No Quart, no hub and no transcript in here, and the clock is handed in. The lock is the
 transcript's own when it is given one, since each calls the other. `<directory>/index.json`
-holds the chats and the block starts not yet archived, `<directory>/<chat id>.json` an
-archived chat's items."""
+holds the chats and the block starts not yet archived, `<directory>/chats.db` the archived
+chats' items (`ChatArchive`; an install from before it kept each in `<chat id>.json`, taken in
+at the first start)."""
 import json
 import os
 import re
@@ -31,6 +36,9 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 from common.logging import error, info, trace
+from interfaces.app import ChatArchive as archive_module
+from interfaces.app.ChatArchive import ChatArchive
+from interfaces.app.ChatSearch import Query
 
 QUIET_SECONDS = 30 * 60         # after the user's last message, the next block start opens a chat;
                                 # after a chat's last item, the app coming on screen does
@@ -40,6 +48,9 @@ SETTLE_SECONDS = 24 * 3600      # after its last item, a closed chat is archived
 TITLE_CHARS = 60
 PAGE = 50                       # the chats of one answer to "which came before"
 MAX_PAGE = 200
+SEARCH_PAGE = 30                # the hits of one answer to a search
+MAX_SEARCH_PAGE = 100
+KIND_CHAT = "chat"              # of a hit: the chat's title answered, none of its items did
 FOLDER = "app_chats"
 OWNER_FOLDER = "owner"
 INDEX_NAME = "index.json"
@@ -84,11 +95,14 @@ class Chats:
     """The chats of one user's transcript, their index file and their archive."""
 
     def __init__(self, directory: Optional[Path], clock: Callable[[], float] = time.time, lock=None,
-                 name: str = "App chats"):
+                 name: str = "App chats", said: Callable[[dict], str] = lambda item: ""):
         self._directory = Path(directory) if directory is not None else None    # None: kept nowhere
         self._clock = clock
         self._lock = lock if lock is not None else threading.RLock()
         self._name = name
+        self._said = said       # the words of an item, which a search reads: the transport's to say
+        self._archive = (ChatArchive(self._directory / archive_module.FILE_NAME, said, name.replace("chats", "chat archive"))
+                         if self._directory is not None else None)
         self._chats: list[dict] = []    # oldest first, the archived ones included
         self._blocks: list[dict] = []   # the block starts of the chats not yet archived
         self._top = 0                   # the highest order seen
@@ -99,6 +113,10 @@ class Chats:
         self.changed: Callable[[], None] = lambda: None     # a chat started, went, or got a title
         self.began: Callable[[str], None] = lambda origin: None
         self._load()
+        if self._archive is not None:
+            self._take_in_files()
+            # The orders never start over, whatever became of the index: an archived item holds one for good.
+            self._top = max(self._top, self._archive.top())
 
     @property
     def top(self) -> int:
@@ -297,22 +315,22 @@ class Chats:
             return found
 
     def archive(self, chat_id: str, items: list[dict]) -> bool:
-        """Writes a chat's items to its file and closes it for good. False when the file
+        """Writes a chat's items to the archive and closes it for good. False when they
         could not be written: the chat then stays as it is."""
         with self._lock:
             index = next((i for i, chat in enumerate(self._chats) if chat["id"] == chat_id), None)
-            if index is None or self._directory is None or self._end(index) is None:
+            if index is None or self._archive is None or self._end(index) is None:
                 trace(f"{self._name}: chat {chat_id[:8]} is not one to archive")
                 return False
             chat = self._chats[index]
-            if not self._write(self._directory / f"{chat_id}.json", {"chat": self._wire(chat), "items": items}):
+            if not self._archive.add(chat_id, items):
                 return False
             chat["archived"] = True
             end = self._end(index)
             self._blocks = [block for block in self._blocks if block["order"] >= end]
             self._version += 1
             self._dirty = True
-            self.flush()    # before the transcript drops the items: the index never says less than the files
+            self.flush()    # before the transcript drops the items: the index never says less than the archive
             info(f"{self._name}: chat {chat_id[:8]} ({chat['title'] or 'untitled'}) archived with {len(items)} item(s)")
             return True
 
@@ -328,14 +346,14 @@ class Chats:
             return any(chat["wrote"] is not None for chat in self._chats)
 
     def archived_items(self, chat_id: str) -> Optional[list[dict]]:
-        """The items of an archived chat, from its file; None when it cannot be read."""
-        if self._directory is None or not _CHAT_ID.match(chat_id):
+        """The items of an archived chat, from the archive; None when it holds no such chat
+        or cannot be read."""
+        if self._archive is None:
             return None
-        try:
-            return json.loads((self._directory / f"{chat_id}.json").read_text(encoding="utf-8"))["items"]
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            error(f"{self._name}: the file of chat {chat_id[:8]} is unreadable ({e!r})")
-            return None
+        items = self._archive.items(chat_id)
+        if items is None:
+            trace(f"{self._name}: the archive holds no chat {chat_id[:8]}")
+        return items
 
     def archived_span(self, order: int) -> Optional[tuple[int, float]]:
         """For the transcript's trim: where the chat *order* is in ends and when its last
@@ -348,6 +366,79 @@ class Chats:
             if not chat["archived"] or self._end(index) is None:
                 return None
             return self._end(index), chat["last"] if chat["last"] is not None else chat["at"]
+
+    def _take_in_files(self) -> None:
+        """An install from before the archive kept each archived chat in `<chat id>.json`:
+        each is written to the archive, read back, and only then deleted."""
+        files = [path for path in sorted(self._directory.glob("*.json")) if _CHAT_ID.match(path.stem)]
+        if not files:
+            return
+        archived = {chat["id"] for chat in self._chats if chat["archived"]}
+        taken = 0
+        for path in files:
+            chat_id = path.stem
+            if chat_id not in archived:
+                info(f"{self._name}: {path.name} is the file of no archived chat, left as it is")
+                continue
+            try:
+                items = json.loads(path.read_text(encoding="utf-8"))["items"]
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                error(f"{self._name}: the file of chat {chat_id[:8]} is unreadable ({e!r}), left as it is")
+                continue
+            if not self._archive.add(chat_id, items) or self._archive.items(chat_id) != items:
+                error(f"{self._name}: chat {chat_id[:8]} did not reach the archive whole, its file stays")
+                continue
+            path.unlink(missing_ok=True)
+            taken += 1
+        info(f"{self._name}: {taken} of {len(files)} chat file(s) from before the archive taken into it")
+
+    # --- the search -------------------------------------------------------------------------------
+
+    def live_from(self) -> Optional[int]:
+        """The order the chats not yet archived start at: from there on a search reads the
+        transcript's items, before it the archive. None when every chat is archived."""
+        with self._lock:
+            tail = self._tail()
+            return self._chats[tail]["start"] if tail < len(self._chats) else None
+
+    def search(self, query: Query, live: list[tuple[dict, str]], before: Optional[int] = None,
+               limit: int = SEARCH_PAGE) -> tuple[list[dict], bool]:
+        """What *query* finds in this list, newest first, *limit* hits at most with an order
+        under *before* (None: from the newest), and whether there are older ones. *live* are
+        the items of the chats not yet archived that answer it, each with its words; the
+        archived ones are found here. A hit names its chat, its item (None when it is the
+        chat's title that answered), the item's `order`, `at` and `kind`, and a `snippet`."""
+        with self._lock:
+            if not query or not self._chats:
+                trace(f"{self._name}: nothing asked or a list with no chat, nothing found")
+                return [], False
+            limit = max(1, min(MAX_SEARCH_PAGE, limit))
+            fresh = {item["order"]: (item, said) for item, said in live}
+            orders = set(self._archive.find(query) if self._archive is not None else []) | set(fresh)
+            holding = {self._chats[self._holder(order)]["id"] for order in orders}
+            titled = {chat["start"]: chat for chat in self._chats
+                      if chat["id"] not in holding and query.finds(chat["title"])}
+            found = sorted((order for order in orders | set(titled) if before is None or order < before), reverse=True)
+            page = found[:limit]
+            kept = (self._archive.at([order for order in page if order not in fresh and order not in titled])
+                    if self._archive is not None else {})
+            hits = []
+            for order in page:
+                if order in titled:
+                    chat = titled[order]
+                    hits.append({"chat": self._wire(chat), "item": None, "order": order, "at": chat["at"],
+                                 "kind": KIND_CHAT, "snippet": query.snippet(chat["title"])})
+                    continue
+                item, said = fresh.get(order) or (kept.get(order), None)
+                if item is None:
+                    trace(f"{self._name}: the index names an item at {order} the archive does not hold")
+                    continue
+                hits.append({"chat": self._wire(self._chats[self._holder(order)]), "item": item["id"], "order": order,
+                             "at": item.get("at"), "kind": item["kind"],
+                             "snippet": query.snippet(said if said is not None else self._said(item))})
+            trace(f"{self._name}: {len(orders)} item(s) and {len(titled)} title(s) answer {query.words}, "
+                  f"{len(hits)} handed over" + (", older ones left" if len(found) > limit else ""))
+            return hits, len(found) > limit
 
     # --- the idle pass ----------------------------------------------------------------------------
 
@@ -493,20 +584,17 @@ class Chats:
         with self._lock:
             if self._directory is not None:
                 shutil.rmtree(self._directory, ignore_errors=True)
-                self._directory = None
+                self._directory = self._archive = None
                 info(f"{self._name}: wiped, nothing of them is kept on disk until the next start")
 
     def drop(self) -> list[dict]:
         """The user has left: the folder goes. Hands back the items of every archived chat,
         for the files they name."""
         with self._lock:
-            items = []
-            for chat in self._chats:
-                if chat["archived"]:
-                    items += self.archived_items(chat["id"]) or []
+            items = self._archive.all_items() if self._archive is not None else []
             if self._directory is not None:
                 shutil.rmtree(self._directory, ignore_errors=True)
-                self._directory = None
+                self._directory = self._archive = None
             info(f"{self._name}: dropped with {len(self._chats)} chat(s), their user has left")
             self._chats, self._blocks = [], []
             return items

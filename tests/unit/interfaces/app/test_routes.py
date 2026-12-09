@@ -16,7 +16,7 @@ from assistant.AssistantEvents import Done, RoundEnd, Token
 from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
 from interfaces.app import routes
-from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of
+from interfaces.app.AppTransport import CONVERSATION, AppTransport, conversation_of, said
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
 from tests.unit.assistant.dashboard_fakes import GB, install, needs_mac, prompt_manager, reading, status
@@ -844,6 +844,88 @@ class TestChats:
         ids = self.three_chats(app, transport)
         assert get(app, f"/app/chat/{ids[0]}?device={IPAD}")[0] == 404
         assert get(app, f"/app/chat/{ids[0]}")[0] == 200
+
+
+class TestSearch:
+    """`GET /app/search`: what a question finds in the chats of the device's user
+    (`docs/plans/APP_CHATS_PLAN.md`)."""
+
+    @pytest.fixture
+    def transport(self, tmp_path):
+        """As the interface builds it: the transcript reads an item's words as the transport says them."""
+        return AppTransport(Transcript(tmp_path, autosave=False, said=said))
+
+    @pytest.fixture
+    def hers(self, app, transport):
+        """Charlotte's conversation, her iPad linked to her."""
+        read_events(app, f"/app/events?device={IPAD}&user=Charlotte", lambda line: "live" in line)
+        return conversation_of(transport.users.resolve("Charlotte"))
+
+    def wrote(self, transport, item_id, text, conversation=CONVERSATION):
+        transport.transcript_of(conversation).upsert(item_id, "user", text=text, images=[])
+
+    def test_the_answer_is_the_hits_and_whether_there_are_older_ones_a_contract_with_the_apps(self, app, transport):
+        self.wrote(transport, "bubble-1", "Is the car charged?")
+        transport.send_text(CONVERSATION, "The <b>car</b> is at 78 %.")
+        status, answer = get(app, "/app/search?q=car")
+        assert status == 200 and set(answer) == {"hits", "more"} and answer["more"] is False
+        newest, oldest = answer["hits"]
+        assert all(set(hit) == {"chat", "item", "order", "at", "kind", "snippet"} for hit in answer["hits"])
+        assert all(set(hit["chat"]) == {"id", "title", "start", "at", "last"} for hit in answer["hits"])
+        assert (oldest["item"], oldest["kind"]) == ("bubble-1", "user")
+        assert oldest["order"] == transport.transcript.item("bubble-1")["order"] < newest["order"]
+        assert newest["kind"] == "notice"
+        assert newest["snippet"] == [{"text": "The "}, {"text": "car", "hit": True}, {"text": " is at 78 %."}]
+
+    def test_the_question_is_q_and_is_asked_whatever_its_case_and_accents(self, app, transport):
+        self.wrote(transport, "bubble-1", "Försäkringen är betald")
+        _, answer = get(app, "/app/search?q=FORSAK%20betald")
+        assert [hit["item"] for hit in answer["hits"]] == ["bubble-1"]
+        _, answer = get(app, "/app/search?q=f%C3%B6rs%C3%A4kring")
+        assert [hit["item"] for hit in answer["hits"]] == ["bubble-1"]
+
+    @pytest.mark.parametrize("query", ["", "q=", "q=a", "limit=5"])
+    def test_no_question_or_one_too_short_is_answered_with_no_hits(self, app, transport, query):
+        self.wrote(transport, "bubble-1", "a car")
+        assert get(app, f"/app/search?{query}") == (200, {"hits": [], "more": False})
+
+    def test_before_and_limit_page_through_the_hits_a_contract_with_the_apps(self, app, transport):
+        for number in (1, 2, 3):
+            self.wrote(transport, f"bubble-{number}", f"Is car {number} charged?")
+        _, newest = get(app, "/app/search?q=car&limit=2")
+        assert [hit["item"] for hit in newest["hits"]] == ["bubble-3", "bubble-2"] and newest["more"] is True
+        _, older = get(app, f"/app/search?q=car&limit=2&before={newest['hits'][-1]['order']}")
+        assert [hit["item"] for hit in older["hits"]] == ["bubble-1"] and older["more"] is False
+
+    @pytest.mark.parametrize("query", ["before=yesterday", "limit=many", "before=3&limit=1.5"])
+    def test_a_before_or_a_limit_that_is_no_number_is_refused(self, app, query):
+        status, answer = get(app, f"/app/search?q=car&{query}")
+        assert status == 400 and answer["error"]
+
+    def test_a_chat_the_log_no_longer_holds_is_searched_in_its_archive(self, app, transport, monkeypatch):
+        monkeypatch.setattr(chats_module, "SETTLE_SECONDS", 0)
+        monkeypatch.setattr(transcript_module, "CAP_ITEMS", 1)
+        self.wrote(transport, "bubble-1", "Is the car charged?")
+        post(app, "/app/chat", {})
+        self.wrote(transport, "bubble-2", "What is for dinner?")
+        post(app, "/app/chat", {})
+        self.wrote(transport, "bubble-3", "When is the dentist?")
+        assert [item["id"] for item in transport.transcript.items()] == ["bubble-3"]
+        _, answer = get(app, "/app/search?q=charged")
+        (hit,) = answer["hits"]
+        assert hit["item"] == "bubble-1"
+        assert get(app, f"/app/chat/{hit['chat']['id']}")[1]["items"][0]["id"] == "bubble-1", "the hit's chat opens on it"
+
+    def test_the_list_searched_is_the_one_of_the_device_that_asks(self, app, transport, hers):
+        self.wrote(transport, "bubble-1", "Is the car charged?")
+        self.wrote(transport, "bubble-2", "Take the car to the dentist", hers)
+        self.wrote(transport, "bubble-3", "What is for dinner?", hers)
+        _, hers_found = get(app, f"/app/search?q=car&device={IPAD}")
+        _, owners_found = get(app, "/app/search?q=car")
+        assert [hit["item"] for hit in hers_found["hits"]] == ["bubble-2"]
+        assert [hit["item"] for hit in owners_found["hits"]] == ["bubble-1"]
+        assert get(app, "/app/search?q=dinner")[1]["hits"] == []
+        assert [hit["item"] for hit in get(app, f"/app/search?q=dinner&device={IPAD}")[1]["hits"]] == ["bubble-3"]
 
 
 class TestDashboard:

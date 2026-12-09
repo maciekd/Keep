@@ -8,6 +8,13 @@ The idle pass ran once on the real `smart` tier over a made-up list: it cut at t
 subject and joined a follow-up written five hours later to its chat. Not yet seen: a tap on a
 row or on the button, a phone, a Mac, and any of it against a running Keep.
 
+The search (2026-12-09, "Searched" below), seen in an iPhone and an iPad simulator against the
+real `/app` routes over a made-up list with six archived chats: the round button right of the
+tabs on both, the hits with what was found marked, an archived chat fetched and the pane gone
+to the message found, which is marked. Opened by a launch hook, since the simulator takes no
+touches: not yet seen are a tap on the button or a hit, typing, the phone's keyboard under the
+system's field, a Mac, and the first start of a real install taking its chat files in.
+
 The return (2026-12-09), seen in an iPhone simulator against the real `/app` routes over a
 made-up list: launched over a chat five hours old the app opened on an empty pane and the
 server started the chat; launched over the same with a message of Keep's waiting, it showed the
@@ -151,7 +158,7 @@ Chats are kept for good:
 - **A chat is archived** once it is closed (not the last one) and nothing of it is unfinished,
   and either the pass has been over the chat after it — its one chance to join the two — or
   `SETTLE_SECONDS` (24 hours) have passed since its last item. Its items are then written once
-  to a file of its own and never change again: no cut, no title, no item. In order: a chat
+  to the list's archive and never change again: no cut, no title, no item. In order: a chat
   waits for the ones before it.
 - **The log is trimmed a whole chat at a time, and only of archived chats.** So the log always
   begins at a chat's start, nothing is dropped that no archive holds, and the cap (500 items,
@@ -162,9 +169,35 @@ Chats are kept for good:
 `cache/app_chats/<owner|user id>/index.json` is a user's chats — each one's `id`, `start`, `at`,
 `last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`, `return`) and whether it is
 archived, with the block starts of the stretch not yet archived, how far the pass has read and
-the highest `order` seen — and `<chat id>.json` an archived chat's items. `Backups.py` lists
-the folder for `//wipe` and the backup. The orders never start over: a transcript whose file
-was lost goes on counting from the index's highest.
+the highest `order` seen — and `chats.db` beside it the archived chats' items (`ChatArchive.py`:
+a SQLite file per list, each item under its `order`, with the index a search reads; until
+2026-12-09 a `<chat id>.json` per chat, which the first start takes in — written, read back
+and only then deleted). `Backups.py` lists the folder for `//wipe` and the backup. The orders
+never start over: a transcript whose file was lost goes on counting from the highest the index
+or the archive holds.
+
+## Searched
+
+The app has a search field (2026-12-09): what is typed there is asked of `GET /app/search`,
+and the answer is the messages and the chat titles of that user's list that have it — the
+archived chats included, which the app does not hold.
+
+- **What is read** of an item is what somebody wrote (`AppTransport.said`): the user's message,
+  Keep's reply or notice, a picture's caption. Not the thinking, the commands, nor a question's
+  card — and so never a secret's.
+- **What answers**: every word of the question has to begin a word of the text, whatever the
+  case and the accents ("forsak" finds "Försäkringen"). A question under two letters asks
+  nothing. Newest first — a search field is not asked what is most relevant.
+- **A chat's title** is a hit of its own (`kind` `chat`, no item) only while none of the chat's
+  items answers: a title is usually the first line of its first message.
+- **Where it is found**: the archived chats through an FTS5 index in `chats.db`, written in the
+  same step as the chat; the chats still in the log by reading their items (`Query.finds`).
+  Both read a text through one folding (`ChatSearch.words`), so a message is found alike
+  before and after its chat is archived. The dialog history's own index (`history_fts`) is not
+  used: it is one for the household, mostly feeds, holds a reply as the model wrote it, and
+  knows of no chat.
+- **A hit** is an item's id inside a chat's: the app opens the chat (`GET /app/chat/<id>`, as
+  for any earlier chat) and goes to the item.
 
 **The first start** on a log from before chats cuts it by the clock rule, replayed over the
 items' times, and leaves the titles to the first pass.
@@ -196,7 +229,8 @@ and the button and the tab's list once it has had one.
 | `POST /app/chat` | `device`. Starts a chat at the end of that device's user's list: 200 with `{"chat": {…}}`; 409 while a reply is being written. With `"returning": true` it is the app coming on screen and never refused: 200 with the chat in progress — a new, empty one when the last was quiet — or `{"chat": null}` for a list with none |
 | `POST /app/send` | `returning` (`true`), from an app that came on screen and has not heard yet: the return's rule is applied before the message is added |
 | `GET /app/chats?device=…&before=<start>&limit=<n>` | `{"chats": […], "more": bool}`: the chats that start before `before`, newest first, and whether there are older ones — the tab's older pages (50 a page, 200 at most). The app asks from the oldest chat the stream gave it, so everything it is handed is archived and may be kept for good |
-| `GET /app/chat/<id>?device=…` | `{"chat": {…}, "items": […]}`: the chat and its items, in order — from its file when archived, from the log before. 404 for an id that is none of that user's |
+| `GET /app/chat/<id>?device=…` | `{"chat": {…}, "items": […]}`: the chat and its items, in order — from the archive when archived, from the log before. 404 for an id that is none of that user's |
+| `GET /app/search?device=…&q=<words>&before=<order>&limit=<n>` | `{"hits": […], "more": bool}`: what `q` finds in that user's chats, newest first — 30 a page, 100 at most; `before` is the `order` of the last hit of the page before. A hit is `{"chat": {…}, "item": <id> or null, "order", "at", "kind", "snippet"}`: the chat as above, the item found (null: the chat's title answered, `kind` is then `chat` and `order` the chat's `start`), and the stretch of its words around the first hit as spans in order, `{"text": …}` with `"hit": true` on what a word of the question found. A server from before the search answers 404 |
 
 A thumb needs its item in the log (`/app/reaction` answers 410 otherwise, as today), so the app
 offers it only in the current chat, not on an earlier chat's page. A reply to a message carries
@@ -238,6 +272,19 @@ In the app's repository (`Keep-Apple`, `Floxy AI/Classes/`).
 | `interfaces/app/AppTransport.py` | a timer per list, set again by every message of its user's, and at start for a list with a stretch waiting |
 | `assistant/Telemetry.py` | `app_chats_pass` — its outcome, the blocks read, the chats made |
 
+### Step 4 — the search (2026-12-09)
+
+| File | Change |
+|---|---|
+| `interfaces/app/ChatSearch.py` (new) | a question's words, whether a text has them, the snippet |
+| `interfaces/app/ChatArchive.py` (new) | the archived chats of a list in `chats.db`, with the index |
+| `interfaces/app/Chats.py` | archives into it, takes the old files in, `search` |
+| `interfaces/app/Transcript.py`, `AppTransport.py`, `routes.py` | built with `said`; `search`; the route |
+| app: `ChatSearch.swift` (new) | the question, asked a moment after the last key, and the hits |
+| app: `MenuScreen.swift` | the round search button right of the tabs: on a phone the system's search tab, whose page is the chat list; in the menu's own bar (iPad, Mac) a field in the tabs' place |
+| app: `ChatsTab.swift` | the hits in place of the chats while something is asked |
+| app: `ChatScreen.swift`, `AppModel.swift`, `ChatModel.swift` | a hit's chat in the pane, gone to the message, which is marked for a moment |
+
 ### Tests
 
 `Chats` over a clock of the test's; the timer's body run by the test, never waited for; the pass
@@ -271,7 +318,10 @@ When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT
   a new one, or a pull past the top that brings it in. Since the return (2026-12-09) the chat
   is gone from the screen already when the app opens, and an empty chat names the one before
   it as a first answer: one tap, for reading.
-- Renaming and deleting a chat by hand; searching them.
+- Renaming and deleting a chat by hand.
+- The live log in the database too: a chat would be a range of rows and "archive before trim"
+  would go. Left as files on 2026-12-09: memory has to be the truth for an item that streams
+  whatever the store, and nothing hurts today.
 - What the pictures, videos and command results of years take on disk, and what of an old chat
   may go first.
 - An away user's one chat growing without end: it is never archived while it is the last.

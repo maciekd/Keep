@@ -12,6 +12,8 @@ the first line of its event stream, so the app shows it no Memory tab.
 `POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
 screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
+`GET /app/search` is what a question finds in a user's chats, the archived ones included: the
+messages and the chat titles that have every word of it, newest first.
 
 Each user of the app has a list of their own (`docs/plans/APP_USERS_PLAN.md`). The event
 stream says who is listening — `device`, the app's own id of the device, and `user`, the
@@ -231,6 +233,19 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         trace(f"App chat: serving chat {chat_id[:8]} with {len(found['items'])} item(s)")
         return found, 200, {"Cache-Control": "no-store"}
 
+    @bp.route('/search')
+    async def search():
+        try:
+            before = int(request.args['before']) if request.args.get('before') else None
+            limit = int(request.args.get('limit') or 0)
+        except ValueError:
+            return {"error": "before and limit must be numbers"}, 400
+        # The archive is a file: off the event loop.
+        hits, more = await asyncio.to_thread(transport.search, request.args.get('device', ''),
+                                             request.args.get('q', ''), before, limit)
+        trace(f"App chat: a search answered with {len(hits)} hit(s)" + (", older ones left" if more else ""))
+        return {"hits": hits, "more": more}, 200, {"Cache-Control": "no-store"}
+
     @bp.route('/media/<media_id>')
     async def media(media_id: str):
         # One media folder for every user's list: the owner's transcript serves it all.
@@ -285,4 +300,4 @@ def register(app, transport: AppTransport, dashboard: Callable[[], dict], memory
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/chat, /app/chats).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/chat, /app/chats, /app/search).")

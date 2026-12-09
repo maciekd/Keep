@@ -30,7 +30,8 @@ user's message, or what Keep puts in the list while no reply is being written th
 one for the app's button (`new_chat`) and for an app that comes on screen over a chat long
 quiet (`returned`), archives the chats that are closed, and
 `IDLE_SECONDS` after a user's last message lets the idle pass (`ChatSplitter`) read what
-they wrote.
+they wrote. A search of a list (`search`) reads of each item what `said` says its words are,
+which the transcript is built with.
 
 The item kinds and their fields are a contract with the apps (`docs/plans/APP_CHAT_PLAN.md`).
 """
@@ -430,6 +431,11 @@ class AppTransport(ChatTransport):
     def chat(self, device: str, chat_id: str) -> Optional[dict]:
         """A chat of *device*'s user with its items; None for an id that is none of theirs."""
         return self.transcript_of(conversation_of(self.users.of(device))).chat(chat_id)
+
+    def search(self, device: str, text: str, before: Optional[int] = None, limit: int = 0) -> tuple[list[dict], bool]:
+        """What *text* finds in the chats of *device*'s user, newest first, and whether there
+        are older hits (`Transcript.search`)."""
+        return self.transcript_of(conversation_of(self.users.of(device))).search(text, before, limit)
 
     def _await_pass(self, conversation: str, delay: float = IDLE_SECONDS) -> None:
         """The idle pass over a list is due *delay* from now, and no sooner whatever was set before."""

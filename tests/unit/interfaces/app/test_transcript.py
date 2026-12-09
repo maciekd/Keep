@@ -1,5 +1,5 @@
 """The app chat's item log: sequence numbers, replay from a cursor, the chats it is cut into and
-the cap that follows them, listeners, the file."""
+the cap that follows them, the search of them, listeners, the file."""
 import json
 import threading
 from types import SimpleNamespace
@@ -215,7 +215,7 @@ class TestChats:
         assert [item["id"] for item in transcript.between(orders["b"], orders["d"])] == ["b", "c"]
         assert [item["id"] for item in transcript.between(orders["c"])] == ["c", "d"]
 
-    def test_a_chat_is_served_from_the_log_until_it_is_archived_and_from_its_file_after(self, transcript, clock):
+    def test_a_chat_is_served_from_the_log_until_it_is_archived_and_from_the_archive_after(self, transcript, clock):
         a_message_may_start_a_chat(transcript)
         transcript.upsert("a", "user", text="is the car charged?")
         transcript.upsert("b", "assistant", html="78 %.", final=True)
@@ -269,6 +269,126 @@ class TestChats:
         again.upsert("d", "user", text="after the loss")
         assert again.item("d")["order"] > top
         assert [item["id"] for item in again.chat(chat_ids(again)[-1])["items"]] == ["d"]
+
+
+def spoken(item: dict) -> str:
+    """What a search reads of an item in these tests — the transport's to say, so a reading of
+    the tests' own: a message's text and a reply's words, nothing of a command."""
+    return {"user": item.get("text", ""), "assistant": item.get("html", "")}.get(item["kind"], "")
+
+
+class TestSearch:
+    """A list is searched in the chats the log still holds and in the archived ones alike
+    (`docs/plans/APP_CHATS_PLAN.md`)."""
+
+    @pytest.fixture
+    def transcript(self, tmp_path, clock):
+        transcript = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        a_message_may_start_a_chat(transcript)
+        return transcript
+
+    @pytest.fixture
+    def two_chats(self, transcript, clock):
+        """A chat the log has let go of — it is in the archive alone — and the one in progress."""
+        transcript.upsert("a", "user", text="Is the car charged?")
+        transcript.upsert("b", "assistant", html="The car is at 78 %.", final=True)
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        transcript.upsert("c", "user", text="Where is the car now?")
+        assert transcript.archive_chats(finished) == 1
+        assert [item["id"] for item in transcript.items()] == ["c"]
+        return chat_ids(transcript)
+
+    def found(self, transcript, text, **page) -> list[str]:
+        return [hit["item"] for hit in transcript.search(text, **page)[0]]
+
+    def test_the_log_and_the_archive_are_searched_as_one_list_newest_first(self, transcript, two_chats):
+        old, current = two_chats
+        hits, more = transcript.search("car")
+        assert [hit["item"] for hit in hits] == ["c", "b", "a"] and more is False
+        assert [hit["chat"]["id"] for hit in hits] == [current, old, old]
+
+    def test_a_message_is_found_alike_before_and_after_its_chat_is_archived(self, transcript, clock):
+        transcript.upsert("a", "user", text="Försäkringen för bilen")
+        transcript.upsert("b", "assistant", html="Betald i maj.", final=True)
+        before = transcript.search("forsak bil")
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        transcript.upsert("c", "user", text="Where is the car now?")
+        transcript.archive_chats(finished)
+        assert transcript.item("a") is None
+        after = transcript.search("forsak bil")
+        assert [hit["item"] for hit in before[0]] == ["a"]
+        assert [(hit["item"], hit["order"], hit["kind"], hit["snippet"]) for hit in after[0]] == [
+            (hit["item"], hit["order"], hit["kind"], hit["snippet"]) for hit in before[0]]
+
+    def test_an_item_that_is_archived_and_still_in_the_log_is_one_hit(self, transcript, clock):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        clock.now += SETTLE_SECONDS
+        transcript.upsert("b", "user", text="And the door?")
+        assert transcript.archive_chats(finished) == 1
+        assert [item["id"] for item in transcript.items()] == ["a", "b"], "archived, and not yet let go of"
+        assert self.found(transcript, "charged") == ["a"]
+
+    def test_what_the_archive_holds_of_an_item_is_what_is_found_once_it_is_archived(self, transcript, clock):
+        """Nothing of an archived chat changes again: the log's copy of an item no longer counts."""
+        transcript.upsert("a", "user", text="Is the car charged?")
+        clock.now += SETTLE_SECONDS
+        transcript.upsert("b", "user", text="And the door?")
+        transcript.archive_chats(finished)
+        transcript.upsert("a", "user", text="Is the bike charged?")
+        assert self.found(transcript, "car") == ["a"] and self.found(transcript, "bike") == []
+
+    def test_what_is_read_of_an_item_is_the_transports_to_say(self, transcript, two_chats):
+        transcript.upsert("line", "command", text="get_car_status", state="done")
+        transcript.upsert("note", "notice", html="The car is home.")
+        assert self.found(transcript, "get_car_status") == []
+        assert self.found(transcript, "home") == []
+
+    def test_a_transcript_told_nothing_of_its_items_finds_no_item(self, tmp_path, clock):
+        transcript = Transcript(tmp_path, autosave=False, clock=clock)
+        transcript.upsert("a", "user", text="Is the car charged?")
+        assert self.found(transcript, "car") == []
+
+    def test_a_reply_still_being_written_is_found_as_far_as_it_is(self, transcript):
+        transcript.upsert("a", "user", text="What is for dinner?")
+        transcript.upsert("b", "assistant", html="Pasta with", final=False)
+        assert self.found(transcript, "pasta") == ["b"] and self.found(transcript, "pesto") == []
+        transcript.upsert("b", "assistant", html="Pasta with pesto.", final=True)
+        assert self.found(transcript, "pesto") == ["b"]
+
+    @pytest.mark.parametrize("text", ["", "a", " ? "])
+    def test_a_question_too_short_to_ask_finds_nothing(self, transcript, two_chats, text):
+        assert transcript.search(text) == ([], False)
+
+    def test_before_and_limit_page_across_the_log_and_the_archive(self, transcript, two_chats):
+        newest, more = transcript.search("car", limit=2)
+        assert [hit["item"] for hit in newest] == ["c", "b"] and more is True
+        assert transcript.search("car", before=newest[-1]["order"], limit=2)[1] is False
+        assert self.found(transcript, "car", before=newest[-1]["order"], limit=2) == ["a"]
+
+    def test_without_a_limit_a_page_is_as_long_as_the_server_makes_one(self, transcript, monkeypatch):
+        monkeypatch.setattr(chats_module, "SEARCH_PAGE", 2)
+        for name in "abc":
+            transcript.upsert(name, "user", text="Is the car charged?")
+        hits, more = transcript.search("car")
+        assert [hit["item"] for hit in hits] == ["c", "b"] and more is True
+
+    def test_it_is_found_again_after_a_restart(self, transcript, two_chats, tmp_path, clock):
+        transcript.flush(closed=True)
+        again = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        assert self.found(again, "car") == ["c", "b", "a"]
+
+    def test_the_orders_go_on_rising_when_only_the_archive_is_left(self, transcript, two_chats, tmp_path, clock):
+        """The index and the log lost, a new item still takes no order an archived one holds —
+        it would be written over it when its chat is archived."""
+        top = transcript.item("c")["order"]
+        archived = transcript.chat(two_chats[0])["items"]
+        transcript.flush(closed=True)
+        (tmp_path / transcript_module.FILE_NAME).unlink()
+        (tmp_path / chats_module.FOLDER / chats_module.OWNER_FOLDER / chats_module.INDEX_NAME).unlink()
+        again = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        again.upsert("d", "user", text="after the loss")
+        assert again.item("d")["order"] > max(item["order"] for item in archived)
+        assert top > max(item["order"] for item in archived)
 
 
 class TestCap:
@@ -340,7 +460,7 @@ class TestCap:
         transcript.archive_chats(finished)
         (line,) = subscription.drain()
         assert [chat["id"] for chat in line["chats"]] == [new]
-        assert [item["id"] for item in transcript.chat(old)["items"]] == ["old"], "its file still serves it"
+        assert [item["id"] for item in transcript.chat(old)["items"]] == ["old"], "the archive still serves it"
 
     def test_a_chat_that_leaves_the_log_keeps_the_files_its_items_name(self, transcript, clock):
         """The archive names them for good: a photo, a message's pictures, a command's result."""
@@ -358,7 +478,7 @@ class TestCap:
         for address in (photo, sent, result):
             assert transcript.media(address.rsplit("/", 1)[1]) is not None
 
-    def test_a_chat_whose_file_cannot_be_written_stays_in_the_log(self, transcript, clock, tmp_path):
+    def test_a_chat_the_archive_cannot_be_written_for_stays_in_the_log(self, transcript, clock, tmp_path):
         a_message_may_start_a_chat(transcript)
         transcript.upsert("old", "user", text="long ago")
         clock.now += transcript_module.MAX_AGE_SECONDS + 1
@@ -629,6 +749,23 @@ class TestAUsersLog:
         folders = {path.name for path in (tmp_path / chats_module.FOLDER).iterdir()}
         assert folders == {chats_module.OWNER_FOLDER, self.USER}
         assert chat_ids(other) != chat_ids(transcript)
+
+    def test_it_is_searched_with_the_owners_reading_of_an_item_and_finds_nothing_of_the_owners(self, tmp_path, clock):
+        owner = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        other = owner.for_user(self.USER)
+        a_message_may_start_a_chat(owner)
+        a_message_may_start_a_chat(other)
+        owner.upsert("a", "user", text="Is the car charged?")
+        other.upsert("b", "user", text="What is for dinner?")
+        other.upsert("c", "assistant", html="Pasta, and the car is home.", final=True)
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        owner.upsert("d", "user", text="Where is the car now?")
+        other.upsert("e", "user", text="Dinner at seven?")
+        assert (owner.archive_chats(finished), other.archive_chats(finished)) == (1, 1)
+        assert [hit["item"] for hit in other.search("dinner")[0]] == ["e", "b"], "in her log and in her archive"
+        assert [hit["item"] for hit in other.search("car")[0]] == ["c"]
+        assert [hit["item"] for hit in owner.search("car")[0]] == ["d", "a"]
+        assert owner.search("dinner") == ([], False)
 
     def test_dropped_it_takes_the_media_of_its_archived_chats_along_and_its_chats(self, transcript, clock, tmp_path):
         """A chat the log let go of long ago still names files: they leave with the user."""

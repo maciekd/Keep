@@ -63,5 +63,14 @@ def test_stop_takes_the_transport_off_the_hub_and_leaves_the_log_for_the_next_st
     assert [item["html"] for item in Transcript(tmp_path, autosave=False).items()] == ["The washing machine is done"]
 
 
+def test_the_list_it_keeps_is_one_a_search_can_read(started):
+    """The transcript is built with the transport's reading of an item, or nothing typed into
+    the app's search field would ever be found."""
+    interface, _, _ = started
+    interface.transport.send_text("app", "The washing machine is done")
+    hits, _ = interface.transport.search("", "washing")
+    assert [hit["kind"] for hit in hits] == ["notice"]
+
+
 def test_stop_before_any_start_does_nothing():
     AppInterface().stop()
