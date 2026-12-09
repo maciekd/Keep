@@ -2791,3 +2791,43 @@ class TestOpenPins:
         with patch.object(CodeQualityMaintainer, '_run_claude', side_effect=RuntimeError("claude down")):
             assert CodeQualityMaintainer._step_open_pins() == ""
 
+
+
+class TestTheNightTakesTheCheckout:
+    """The nightly run and the nightly update move the checkout as a PR job does: one at a time."""
+
+    @pytest.fixture(autouse=True)
+    def no_trial(self):
+        with patch.object(CodeQualityMaintainer, "trial_skip_reason", return_value=None):
+            yield
+
+    @pytest.mark.parametrize("entry, body", [("_execute_nightly_run", "_nightly_run"),
+                                             ("_try_nightly_update", "_nightly_update")])
+    def test_the_night_waits_for_a_job_that_has_the_checkout(self, maintainer, entry, body):
+        import assistant.agents.CodeQualityMaintainer as cqm_module
+        queued, real_info = threading.Event(), cqm_module.info
+        with patch.object(maintainer, body, return_value=True) as ran, \
+                patch.object(cqm_module, "info", side_effect=lambda m: (queued.set() if "queued" in m else None,
+                                                                         real_info(m))):
+            night = threading.Thread(target=getattr(maintainer, entry), daemon=True)
+            with cqm_module.checkout_job("a PR job"):
+                night.start()
+                assert queued.wait(FAILURE_BOUND)
+                ran.assert_not_called()
+            night.join(FAILURE_BOUND)
+            assert not night.is_alive()
+            ran.assert_called_once()
+        assert not cqm_module._checkout_lock.locked()
+
+    def test_a_nightly_update_that_raises_leaves_the_checkout_to_the_night(self, maintainer):
+        import assistant.agents.CodeQualityMaintainer as cqm_module
+        with patch.object(maintainer, "_nightly_update", side_effect=subprocess.TimeoutExpired("git", GIT_TIMEOUT)):
+            assert maintainer._try_nightly_update() is False
+        assert not cqm_module._checkout_lock.locked()
+
+    def test_a_nightly_run_that_raises_leaves_the_checkout_and_the_night_free(self, maintainer):
+        import assistant.agents.CodeQualityMaintainer as cqm_module
+        with patch.object(maintainer, "_nightly_run", side_effect=RuntimeError("claude is gone")):
+            with pytest.raises(RuntimeError):
+                maintainer._execute_nightly_run()
+        assert not cqm_module._checkout_lock.locked() and not cqm_module._nightly_lock.locked()

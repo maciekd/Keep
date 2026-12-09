@@ -19,6 +19,8 @@ NAMES = ["turn_on", "turn_off", "dim", "play", "sonos_enqueue_and_play", "stop",
 
 LAMP = 'turn_on("Kitchen lamp")'
 RUNS = [("turn_on", ["Kitchen lamp"])]
+# Longer than the parser keeps of a line: it goes on with the line's two ends.
+LONG = "The hall has been lit since the early evening and nobody has been in there for hours as far as the sensors can tell"
 
 MEANT = {
     "first thing in the reply": LAMP,
@@ -35,6 +37,7 @@ MEANT = {
     "behind a line break tag after a sentence in bold": f"**On it.**<br/>{LAMP}",
     "behind a line break tag on the line under a list": f"- The hall is lit.\nOn it.<br>{LAMP}",
     "behind two line break tags": f"On it.<br><br>{LAMP}",
+    "behind a line break tag after a long sentence that ended": f"{LONG}.<br>{LAMP}",
 }
 
 MENTIONED = {
@@ -56,6 +59,9 @@ MENTIONED = {
     "behind a line break tag inside a sentence": f"The docs say<br>{LAMP} turns it on.",
     "in a paragraph tag inside a sentence": f"The docs say <p>{LAMP}</p> turns it on.",
     "behind two line break tags in a list item": f"- Try this.<br><br>{LAMP}",
+    "behind a line break tag after a long line that did not end": f"{LONG}<br>{LAMP}",
+    "behind a line break tag in a long list item": f"- {LONG}.<br>{LAMP}",
+    "behind a line break tag in a long table row whose one bar is in its middle": f"{LONG[:50]} | {LONG[50:]}.<br>{LAMP}",
 }
 
 
@@ -194,6 +200,11 @@ class TestTheStream:
     ])
     def test_text_held_as_the_start_of_a_line_tag_is_shown_whole_and_in_order(self, processor, size, reply):
         assert stream(processor, reply, size) == reply and processor.calls == []
+
+    def test_calls_behind_line_tags_of_their_own_all_run(self, processor, size):
+        """The call in front is no sentence that ended, and still the tag behind it starts a line."""
+        stream(processor, f'On it.<br>{LAMP}<br>turn_off("Porch")<br>Both done.', size)
+        assert processor.calls == RUNS + [("turn_off", ["Porch"])]
 
     def test_a_call_behind_a_line_tag_runs_once_and_the_tags_around_it_stay(self, processor, size):
         shown = stream(processor, f"On it.<br/>`{LAMP}`<br/>Done.", size)
