@@ -307,7 +307,7 @@ class AppTransport(ChatTransport):
         for user in self.users.all():
             transcript = self.transcript_of(conversation_of(user.id))
             # What they wrote long ago is in their archived chats, no longer in the log.
-            wrote = any(item["kind"] == KIND_USER for item in transcript.items()) or transcript.chats.archived() > 0
+            wrote = any(item["kind"] == KIND_USER for item in transcript.items()) or transcript.chats.written()
             if not wrote and not self.users.linked(user.id):
                 # A name typed once and corrected leaves nothing behind.
                 self.users.drop(user.id, "they never wrote and no device is theirs")

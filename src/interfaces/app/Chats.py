@@ -9,7 +9,8 @@ one may begin at (`Arrival.block`: the user's message, or what Keep sends while 
 being written), so no cut falls between a message and its reply.
 
 A chat begins by the clock — the first block start after its user has been quiet for
-`QUIET_SECONDS` —, by the app's button (`new_chat`) and by the idle pass, which reads the
+`QUIET_SECONDS`, or what Keep sends `UNANSWERED_SECONDS` into a chat its user has not written
+in —, by the app's button (`new_chat`) and by the idle pass, which reads the
 stretch written since its last run (`stretch`) and hands back where the subjects part
 (`recut`). A closed chat is archived (`due`, `archive`): its items are written once to a file
 of its own and nothing of it changes again, so the transcript may drop them.
@@ -31,6 +32,7 @@ from typing import Callable, NamedTuple, Optional
 from common.logging import error, info, trace
 
 QUIET_SECONDS = 4 * 3600        # after the user's last message, the next block start opens a chat
+UNANSWERED_SECONDS = 24 * 3600  # into a chat its user has not written in, what Keep sends opens the next
 IDLE_SECONDS = 10 * 60          # after the user's last message, the idle pass reads what they wrote
 SETTLE_SECONDS = 24 * 3600      # after its last item, a closed chat is archived without the pass
 TITLE_CHARS = 60
@@ -103,7 +105,10 @@ class Chats:
 
     def added(self, order: int, at: float, arrival: Arrival = Arrival()) -> None:
         """A new item of the transcript: it opens a chat when it is the list's first, or a
-        block start after the user has been quiet for `QUIET_SECONDS`; else it joins the last."""
+        block start after the user has been quiet for `QUIET_SECONDS`; else it joins the last.
+        A chat the user has not written in takes what Keep sends for `UNANSWERED_SECONDS` and
+        their answer whenever it comes: a list nobody writes in is still cut into chats that
+        close, are archived and leave the log."""
         with self._lock:
             self._top = max(self._top, order)
             self._dirty = True
@@ -119,6 +124,11 @@ class Chats:
                 opened = True
             elif arrival.block and current["wrote"] is not None and at - current["wrote"] >= QUIET_SECONDS:
                 info(f"{self._name}: quiet for {(at - current['wrote']) / 3600:.1f} h, a chat starts at {order}")
+                current, opened = self._open(order, at, CLOCK), True
+            elif (arrival.block and not arrival.wrote and current["wrote"] is None
+                  and at - current["at"] >= UNANSWERED_SECONDS):
+                info(f"{self._name}: nothing written for {(at - current['at']) / 3600:.1f} h in the chat in "
+                     f"progress, a chat starts at {order}")
                 current, opened = self._open(order, at, CLOCK), True
             if arrival.block or opened:
                 self._blocks.append({"order": order, "at": at, "user": arrival.wrote})
@@ -275,9 +285,15 @@ class Chats:
             return True
 
     def archived(self) -> int:
-        """How many chats are archived — each one somebody wrote in."""
+        """How many chats are archived."""
         with self._lock:
             return self._tail()
+
+    def written(self) -> bool:
+        """Whether the user wrote in any chat, the archived ones included. An archived chat
+        alone says nothing: one that held only what Keep sent closes and is archived too."""
+        with self._lock:
+            return any(chat["wrote"] is not None for chat in self._chats)
 
     def archived_items(self, chat_id: str) -> Optional[list[dict]]:
         """The items of an archived chat, from its file; None when it cannot be read."""

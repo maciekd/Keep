@@ -293,6 +293,22 @@ class TestCap:
         assert transcript.archive_chats(finished) == 1
         assert [item["id"] for item in transcript.items()] == ["new"]
 
+    def test_a_list_its_user_only_reads_stays_within_what_the_log_keeps(self, transcript, clock):
+        """What Keep sends on its own lands in the app's list of an owner who writes elsewhere:
+        with nobody writing there the chats still close, so the trim has something to let go of."""
+        def told(item):     # as the transport does: what Keep sends is a block start, and each item archives what is due
+            transcript.chats.added(item["order"], item["at"], Arrival(block=True, words=item["html"]))
+            transcript.archive_chats(finished)
+        transcript.on_new = told
+        a_day, sent, days = 24 * 3600, 25, 40
+        for number in range(days * sent):
+            clock.now += a_day / sent
+            transcript.upsert(f"notice-{number}", "notice", html="The washing machine is done.")
+        items = transcript.items()
+        assert len(items) <= transcript_module.CAP_ITEMS
+        assert clock.now - items[0]["at"] <= transcript_module.MAX_AGE_SECONDS + 3 * a_day
+        assert transcript.chats.archived() >= days - 10
+
     def test_an_archived_chat_younger_than_the_cap_stays_in_the_log(self, transcript, clock):
         a_message_may_start_a_chat(transcript)
         transcript.upsert("old", "user", text="yesterday")
