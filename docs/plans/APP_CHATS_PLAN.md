@@ -284,7 +284,7 @@ In the app's repository (`Keep-Apple`, `Floxy AI/Classes/`).
 | `interfaces/app/Chats.py` | archives into it, takes the old files in, `search` |
 | `interfaces/app/Transcript.py`, `AppTransport.py`, `routes.py` | built with `said`; `search`; the route |
 | app: `ChatSearch.swift` (new) | the question, asked a moment after the last key, and the hits |
-| app: `MenuScreen.swift` | the round search button right of the tabs: on a phone the system's search tab, whose page is the chat list; in the menu's own bar (iPad, Mac) a field in the tabs' place |
+| app: `MenuScreen.swift` | the round search button right of the tabs: on a phone the system's search tab, whose page is the chat list; in the menu's own bar (iPad, Mac) a field in the tabs' place. Since 2026-12-10 the round button right of the tabs starts a new chat, and the search is a magnifying glass on the chat list's first heading: its field takes the tabs' place on every device |
 | app: `ChatsTab.swift` | the hits in place of the chats while something is asked |
 | app: `ChatScreen.swift`, `AppModel.swift`, `ChatModel.swift` | a hit's chat in the pane, gone to the message, which is marked for a moment |
 
