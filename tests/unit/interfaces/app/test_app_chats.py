@@ -151,6 +151,14 @@ class TestTheNewChatButton:
         assert second["id"] == chat["id"] and ids(transport, second)[0] == message
         assert message not in ids(transport, first)
 
+    def test_a_chat_the_restart_notice_opened_is_called_by_what_keep_says_next(self, transport):
+        turn(transport, "Is the car charged?")
+        transport.new_chat()
+        transport.send_text(CONVERSATION, "Server is up again.", silent=True)
+        assert chats_of(transport)[-1]["title"] == "Server is up again."
+        transport.send_text(CONVERSATION, "The washing machine is done.")
+        assert chats_of(transport)[-1]["title"] == "The washing machine is done."
+
     def test_pressed_twice_it_is_one_chat(self, transport):
         turn(transport, "Is the car charged?")
         assert transport.new_chat() == transport.new_chat()

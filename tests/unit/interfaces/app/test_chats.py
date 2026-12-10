@@ -45,6 +45,10 @@ class Log:
         """What Keep sends while no reply is being written."""
         return self._add(Arrival(block=True, wrote=False, words=words))
 
+    def routine(self, words: str = "Server is up again.") -> int:
+        """What the server says of itself, sent quietly."""
+        return self._add(Arrival(block=True, wrote=False, words=words, routine=True))
+
     def reply(self) -> int:
         """An item of a reply: no chat may start at it."""
         return self._add(Arrival())
@@ -216,6 +220,30 @@ class TestTitles:
         log.keep("The washing machine is done.")
         log.user("thanks")
         assert log.titles() == ["hello", "The washing machine is done."]
+
+    def test_a_routine_notice_names_a_chat_only_until_something_else_is_said(self, log, chats):
+        log.user("hello")
+        chats.new_chat()
+        log.routine("Server is up again.")
+        assert log.titles() == ["hello", "Server is up again."]
+        log.routine("Server is up again, once more.")
+        assert log.titles() == ["hello", "Server is up again."]
+        log.keep("The washing machine is done.")
+        log.keep("The dryer is done.")
+        assert log.titles() == ["hello", "The washing machine is done."]
+
+    def test_a_routine_notice_leaves_the_name_a_message_gave(self, log):
+        log.user("Is the car charged?")
+        log.routine()
+        log.keep("The washing machine is done.")
+        assert log.titles() == ["Is the car charged?"]
+
+    def test_a_chat_named_by_a_routine_notice_is_still_renamed_after_a_restart(self, log, chats, tmp_path, clock):
+        log.routine("Server is up again.")
+        chats.flush()
+        again = Chats(tmp_path / "chats", clock)
+        again.added(log.order + 1, clock.now, Arrival(block=True, words="The washing machine is done."))
+        assert [chat["title"] for chat in again.before()[0]] == ["The washing machine is done."]
 
 
 class TestTheButton:

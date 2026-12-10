@@ -51,7 +51,9 @@ and what was said by voice or in Telegram is in no chat.
 - **An earlier chat is for reading.** What is sent from its page lands in the current chat, and
   the screen goes there with it.
 - **A title** is the first line of the chat's first message until the server has read the chat,
-  and a few words about its subject after. A chat with nothing in it is "New chat".
+  and a few words about its subject after. A chat with nothing in it is "New chat". The server's
+  notice that it is up again is a title only while nothing else is said in the chat: the first
+  message after it takes its place.
 
 ## What a chat is
 

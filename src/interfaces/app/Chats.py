@@ -68,6 +68,7 @@ class Arrival(NamedTuple):
     block: bool = False     # a chat may start at it
     wrote: bool = False     # it is the user's own message
     words: str = ""         # what it says, for the title of a chat that has none yet
+    routine: bool = False   # the server's word about itself (a restart): a title only until something else is said
 
 
 class Stretch(NamedTuple):
@@ -165,8 +166,11 @@ class Chats:
             if arrival.wrote:
                 current["wrote"] = at
             current["last"] = at
-            if arrival.block and arrival.words and not current["title"] and not current["titled"]:
-                current["title"] = first_line(arrival.words)
+            stands_in = bool(current.get("routine")) and not arrival.routine
+            if arrival.block and arrival.words and not current["titled"] and (not current["title"] or stands_in):
+                if stands_in:
+                    trace(f"{self._name}: the chat in progress was titled by a routine notice, the item at {order} titles it")
+                current["title"], current["routine"] = first_line(arrival.words), arrival.routine
                 told = True
             if told or opened:
                 self.changed()
@@ -683,7 +687,7 @@ class Chats:
             state = json.loads(path.read_text(encoding="utf-8"))
             chats = [{key: chat[key] for key in ("id", "start", "at", "last", "title", "origin", "titled", "wrote",
                                                 "archived")}
-                     | {key: chat[key] for key in ("said", "by") if key in chat} for chat in state["chats"]]
+                     | {key: chat[key] for key in ("said", "by", "routine") if key in chat} for chat in state["chats"]]
             blocks = [{"order": int(block["order"]), "at": block["at"], "user": bool(block["user"])}
                       for block in state["blocks"]]
             self._top, self._read = int(state["top"]), int(state["read"])

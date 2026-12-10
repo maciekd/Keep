@@ -154,12 +154,13 @@ def said(item: dict) -> str:
     return ""
 
 
-def arrival(item: dict, replying: bool) -> Arrival:
+def arrival(item: dict, replying: bool, routine: bool = False) -> Arrival:
     """What a new item means for the chats: one may start at the user's message, and at
-    what Keep puts in the list while no reply is being written there."""
+    what Keep puts in the list while no reply is being written there. *routine* is a notice
+    the server sent quietly, about itself."""
     user = item["kind"] == KIND_USER
     block = user or not replying
-    return Arrival(block=block, wrote=user, words=said(item) if block else "")
+    return Arrival(block=block, wrote=user, words=said(item) if block else "", routine=routine)
 
 
 def arrivals(items: list[dict]) -> list[tuple[int, float, Arrival]]:
@@ -297,6 +298,7 @@ class AppTransport(ChatTransport):
         self._passes: dict[str, threading.Timer] = {}   # per conversation, the idle pass that waits for its hour
         # Per conversation, whose reply is being written; guarded by _turns.
         self._turns = threading.Lock()
+        self._routine: set[str] = set()     # the ids of the notices sent quietly, until the chats are told of them
         self._state: dict[str, _Turns] = {}
         self._adopt(CONVERSATION, transcript)
 
@@ -385,7 +387,9 @@ class AppTransport(ChatTransport):
         # Called by the transcript for an item that is new, under its lock.
         with self._turns:
             replying = self._turns_of(conversation).replying > 0
-        transcript.chats.added(item["order"], item["at"], arrival(item, replying))
+        routine = item["id"] in self._routine
+        self._routine.discard(item["id"])
+        transcript.chats.added(item["order"], item["at"], arrival(item, replying, routine))
         transcript.archive_chats(lambda item: unfinished(item) is None)
 
     def new_chat(self, device: str = "") -> dict:
@@ -829,7 +833,11 @@ class AppTransport(ChatTransport):
         if not html.strip():
             trace("App chat: empty text not shown")
             return False
-        self.transcript_of(conversation).upsert(new_id(), KIND_NOTICE, html=html)
+        item_id = new_id()
+        if silent:
+            # Sent quietly is the server saying it is up again: no title for a chat that says more.
+            self._routine.add(item_id)
+        self.transcript_of(conversation).upsert(item_id, KIND_NOTICE, html=html)
         return True
 
     def send_photo(self, conversation, data: bytes, caption: str = "") -> bool:
