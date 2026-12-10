@@ -129,7 +129,7 @@ class TestSendFile:
         assert chat.mock_calls == []
 
     def test_a_picture_goes_out_as_a_jpeg_at_the_sending_size_with_its_caption(self, commands, shelf, chat):
-        put = shelf.put(picture(4000, 2000), "garden.png", "image/png")
+        put = shelf.put(picture(2100, 30), "garden.png", "image/png")
         assert commands._run_send_file(put.ref, "  here you go  ") == ""
         data, name, mime_type = chat.send_file.call_args.args
         assert chat.send_file.call_args.kwargs == {"caption": "here you go"}
