@@ -25,6 +25,8 @@ CLEAR = ("none", "clear", "no")
 DESCRIPTION_LIMIT = 4000
 COMMENT_LIMIT = 1000
 _IDENTIFIER_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]*-\d+)\b")
+# In a link the id stands after /issue/ — the workspace's name in front of it may read as one too.
+_LINKED_RE = re.compile(r"/issue/([A-Za-z][A-Za-z0-9]*-\d+)\b")
 
 
 class UnknownName(LinearError):
@@ -224,7 +226,8 @@ def parse_due(asked: str) -> Optional[str]:
 
 def identifier(text: str) -> str:
     """The issue identifier in what the LLM passed — `eng-12`, or the issue's link — as Linear writes it."""
-    match = _IDENTIFIER_RE.search(str(text or ""))
+    text = str(text or "")
+    match = _LINKED_RE.search(text) or _IDENTIFIER_RE.search(text)
     if not match:
         raise LinearError(f"Not a Linear issue id: {text!r} — an id is a team key and a number, like ENG-123")
     return match.group(1).upper()

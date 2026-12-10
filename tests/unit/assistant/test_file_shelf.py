@@ -319,9 +319,6 @@ class TestAnIndexOfAnotherShape:
     WHOLE = {"name": "invoice.pdf", "type": "application/pdf", "size": 5, "origin": "", "put": 1_800_000_000.0,
              "hash": "0" * 64, "stored": "1-invoice.pdf"}
 
-    @pytest.mark.xfail(strict=True, reason="FileShelf._load checks the index's outer shape only: an entry that is no "
-                                           "dict or lacks `stored` or `put` raises out of the constructor — which "
-                                           "Assistant.__init__ calls —, and one that lacks `hash` makes every later put fail")
     @pytest.mark.parametrize("entry", [
         "invoice.pdf",
         {key: value for key, value in WHOLE.items() if key != "stored"},

@@ -48,6 +48,8 @@ _TEXT_EXTENSIONS = (".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".l
 _UNTYPED = "application/octet-stream"
 _REF = re.compile(r"(?<![\w#])([A-Za-z]+)#(\d+)\b")
 _SEPARATORS = re.compile(r"[\s,;]+")
+# What the shelf reads of an index entry, and as what.
+_ENTRY = {"name": str, "type": str, "size": int, "origin": str, "put": (int, float), "hash": str, "stored": str}
 # What could end a bracket, a link or a line in the text a label stands in.
 _LABEL_UNSAFE = re.compile(r"[\x00-\x1f\x7f()\[\]<>`\"]+")
 _DISK_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -395,7 +397,7 @@ class FileShelf:
         return dropped
 
     def _load(self) -> bool:
-        """Reads the index; False when there was none to read or it could not be."""
+        """Reads the index; False when there was none to read or not all of it could be."""
         index = self._folder / INDEX_NAME
         if not index.is_file():
             self._counter = self._highest_on_disk()
@@ -404,7 +406,7 @@ class FileShelf:
         try:
             stored = json.loads(index.read_text())
             self._counter = int(stored["counter"])
-            self._files = {int(number): entry for number, entry in stored["files"].items()}
+            listed = dict(stored["files"].items())
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             # An id must never be handed out twice: the counter starts above every file there is.
             self._files = {}
@@ -412,8 +414,22 @@ class FileShelf:
             error(f"File shelf: the index could not be read ({type(e).__name__}: {e}); the shelf starts empty "
                   f"at {self._counter}")
             return False
+        self._files = {int(number): entry for number, entry in listed.items() if self._whole(number, entry)}
+        if len(self._files) < len(listed):
+            # Their files go as strays with the next clean: the counter stays above those too.
+            self._counter = max(self._counter, self._highest_on_disk(), *self._files)
+            error(f"File shelf: {len(listed) - len(self._files)} index entry(ies) of another shape left out, "
+                  f"{len(self._files)} file(s) kept, the next id is {PREFIX}#{self._counter + 1}")
+            return False
         info(f"File shelf: {len(self._files)} file(s) in {self._folder}, the next id is {PREFIX}#{self._counter + 1}")
         return True
+
+    @staticmethod
+    def _whole(number: str, entry) -> bool:
+        """Whether an index entry is one the shelf wrote: its fields, and a file of the folder's own."""
+        return (number.isdecimal() and isinstance(entry, dict)
+                and all(isinstance(entry.get(key), kind) for key, kind in _ENTRY.items())
+                and entry["stored"] == Path(entry["stored"]).name != "")
 
     def _highest_on_disk(self) -> int:
         if not self._folder.is_dir():

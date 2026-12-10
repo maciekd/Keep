@@ -180,9 +180,6 @@ class TestRendering:
 
 
 class TestAnIssuesLink:
-    @pytest.mark.xfail(strict=True, reason="LinearModel.identifier takes the first key-and-number in the text: in a "
-                                           "link whose workspace name ends in a number (linear.app/studio-54/issue/"
-                                           "ENG-12/…) that is the workspace, read as the issue STUDIO-54")
     def test_a_workspace_named_with_a_number_is_not_the_issue(self):
         assert model.identifier("https://linear.app/studio-54/issue/ENG-12/login-redirect-loops") == "ENG-12"
 

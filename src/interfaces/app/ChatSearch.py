@@ -21,7 +21,8 @@ _PLAIN = str.maketrans("łøđ", "lod")
 
 def fold(text: str) -> str:
     """*text* as it is compared: lower case, without its accents."""
-    apart = unicodedata.normalize("NFKD", text.lower())
+    # Lowered once the letters are apart: № is "No" and ™ "TM" only then.
+    apart = unicodedata.normalize("NFKD", text).lower()
     return "".join(char for char in apart if not unicodedata.combining(char)).translate(_PLAIN)
 
 
