@@ -261,7 +261,7 @@ class TestPostMessageWithFiles:
         assert [caption for *_, caption in self.files] == [""]
 
     def test_a_picture_goes_as_send_file_sends_one(self, commands, shelf):
-        garden = shelf.put(picture(4000, 2000), "garden.png", "image/png")
+        garden = shelf.put(picture(2100, 30), "garden.png", "image/png")
         commands.cmd_post_message("owner", "The garden", garden.ref)
         (data, name, mime_type, _), = self.files
         assert (name, mime_type) == ("garden.jpg", "image/jpeg")
