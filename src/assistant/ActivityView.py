@@ -331,7 +331,7 @@ class ActivityView:
         run = [event for row in reversed(rows) if (event := row_event(row, kinds)).key == anchor.key]
         message = anchor.kind == MESSAGE
         items = [{"kind": "notice", "at": event.at, "title": f"{event.source} · {event.title}" if message else event.source,
-                  "html": escape(mask_for_display(event.body.strip(PLACEHOLDERS + " \n\t") or event.text)).replace("\n", "<br>")}
+                  "html": escape(mask_for_display(event.body.strip(PLACEHOLDERS + " \n\t") or event.text))}
                  for event in run]
         return self._opened(row_id, run_title(run[::-1]) if message else anchor.source, items)
 

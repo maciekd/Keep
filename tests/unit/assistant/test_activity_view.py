@@ -239,7 +239,7 @@ class TestARowOpened:
         message(27, "Alice", "Marcus", "three")
         opened = view.detail(view.page()["rows"][0]["id"])
         assert opened["title"] == "Alice → Marcus"
-        assert [item["html"] for item in opened["items"]] == ["two<br>lines", "three"]
+        assert [item["html"] for item in opened["items"]] == ["two\nlines", "three"]
         assert all(item["kind"] == "notice" and "iMessage" in item["title"] for item in opened["items"])
 
     def test_a_message_that_was_a_file_alone_opens_as_a_word_for_it(self, view):
