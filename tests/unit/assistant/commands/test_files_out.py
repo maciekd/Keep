@@ -396,9 +396,6 @@ class TestIdsSplitAtTheirCommas:
         (_name, params, _display), _rest = CommandFormats.by_name("keep")(Commands.command_names()).extract(call)
         return params
 
-    @pytest.mark.xfail(strict=True, reason="Commands._mail_arguments takes one tail argument as the files: of ids "
-                                           "split at their commas only the last is attached, and the others are "
-                                           "written into the mail's body")
     def test_send_email_attaches_every_file_and_leaves_the_body_as_written(self, commands, mail, shelf):
         first, second = shelf.put(PDF, "invoice.pdf"), shelf.put(ZIP, "photos.zip")
         commands.run("send_email", self._read(
@@ -406,9 +403,6 @@ class TestIdsSplitAtTheirCommas:
         assert mail.send.call_args.args[2] == "Here they are"
         assert [f.ref for f in mail.send.call_args.kwargs["files"]] == [first.ref, second.ref]
 
-    @pytest.mark.xfail(strict=True, reason="Commands.cmd_post_message takes its last argument alone as the files: of "
-                                           "ids split at their commas only the last is posted, and the others are "
-                                           "written into the caption")
     def test_post_message_posts_every_file_under_the_caption_as_written(self, commands, shelf, owner_chat):
         first, second = shelf.put(PDF, "invoice.pdf", "application/pdf"), shelf.put(ZIP, "photos.zip", "application/zip")
         commands.run("post_message", self._read(f"post_message(owner, Both files, {first.ref}, {second.ref})"))
