@@ -112,6 +112,23 @@ class TestOut:
         assert not api.sent("FileUpload") and not storage.puts
 
 
+    def test_a_link_to_something_else_keeps_its_place_beside_a_file_that_is_uploaded(self, shelf):
+        """`[the anchor](page#3)` has the shape of an id and is none: it is not what gets the address."""
+        shot = shelf.put(PNG, "loop.png", "image/png")
+        api = writing_api()
+        linear(api).comment("ENG-7", f"See [the anchor](page#3) and ![the loop]({shot.ref}) and [again](FILE#{shot.number})")
+        assert api.sent("Comment")[0]["input"]["body"] == f"See [the anchor](page#3) and ![the loop]({ASSET}) and [again]({ASSET})"
+        assert len(api.sent("FileUpload")) == 1, "one file named twice is uploaded once"
+
+    def test_a_file_the_shelf_cannot_read_writes_nothing_and_names_the_file(self, shelf):
+        shot = shelf.put(PNG, "loop.png", "image/png")
+        api, storage = writing_api(), FakeStorage()
+        with patch.object(type(shot), "data", side_effect=OSError(5, "Input/output error")), \
+                pytest.raises(LinearError, match="loop.png"):
+            linear(api, storage=storage).comment("ENG-7", f"![the loop]({shot.ref})")
+        assert not api.calls and not storage.puts
+
+
 def read(found: dict, assets: dict = None, storage: FakeStorage = None):
     storage = storage or FakeStorage({url: (data, "image/png") for url, data in (assets or {}).items()})
     return linear(FakeLinear(Issue={"issue": found}), storage=storage).issue(found["identifier"]), storage
@@ -184,3 +201,17 @@ class TestIn:
         api, storage = writing_api(), FakeStorage()
         linear(api, storage=storage).comment("OPS-3", f"Same as ENG-12: ![the loop]({ref})")
         assert storage.puts[0][1] == PNG and ASSET in api.sent("Comment")[0]["input"]["body"]
+
+    def test_a_picture_captioned_with_a_file_name_is_shelved_under_it(self, shelf):
+        """Linear's addresses are ids: the caption is the one place a name can come from, and
+        it is the name the file goes out under when it is mailed or put on another issue."""
+        text, _ = read(stored_issue(f"![login-loop.png]({STORED}) ![the loop on staging]({STORED}-2)"),
+                       {STORED: PNG, STORED + "-2": PNG + b" again"})
+        named, unnamed = (shelf.get(ref) for ref in shelf.refs(text))
+        assert named.name == "login-loop.png"
+        assert unnamed.name != "the loop on staging" and unnamed.kind == "image"
+
+    def test_a_picture_the_shelf_does_not_take_stays_a_link(self, shelf):
+        text, storage = read(stored_issue(f"![empty]({STORED})"), {STORED: b""})
+        assert storage.fetched == [STORED]
+        assert f"![empty]({STORED})" in text and not shelf.refs(text)

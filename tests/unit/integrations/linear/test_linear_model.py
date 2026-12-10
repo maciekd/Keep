@@ -177,3 +177,14 @@ class TestRendering:
     def test_several_teams_without_a_default_say_a_team_must_be_named(self):
         assert model.render_workspace(WORKSPACE).splitlines()[-1] != model.render_workspace(WORKSPACE, "OPS").splitlines()[-1]
         assert "ENG" not in model.render_workspace(WORKSPACE).splitlines()[-1]
+
+
+class TestAnIssuesLink:
+    @pytest.mark.xfail(strict=True, reason="LinearModel.identifier takes the first key-and-number in the text: in a "
+                                           "link whose workspace name ends in a number (linear.app/studio-54/issue/"
+                                           "ENG-12/…) that is the workspace, read as the issue STUDIO-54")
+    def test_a_workspace_named_with_a_number_is_not_the_issue(self):
+        assert model.identifier("https://linear.app/studio-54/issue/ENG-12/login-redirect-loops") == "ENG-12"
+
+    def test_a_number_in_the_titles_part_of_the_link_is_not_the_issue(self):
+        assert model.identifier("https://linear.app/mlab/issue/ENG-12/move-to-python-3") == "ENG-12"
