@@ -756,6 +756,37 @@ class TestCmdEmailCommands:
         commands_instance._email_provider.subject_for.side_effect = Exception("boom")
         assert commands_instance.describe_read_email("GM-AA") == "Reading email…"
 
+    @pytest.mark.parametrize("args, ids, seen", [
+        (("GM-DG IC-AA", "read"), ["GM-DG", "IC-AA"], True),
+        (("GM-DG", "IC-AA", "unread"), ["GM-DG", "IC-AA"], False),
+        (('"GM-DG, IC-AA"', "Unread"), ["GM-DG", "IC-AA"], False),
+        (("read", "GM-DG"), ["GM-DG"], True),
+    ])
+    def test_mark_email_takes_the_ids_however_separated_and_the_state(self, commands_instance, args, ids, seen):
+        commands_instance._email_provider.mark.return_value = "ok"
+
+        assert commands_instance._run_mark_email(*args) == "ok"
+        commands_instance._email_provider.mark.assert_called_once_with(ids, seen)
+
+    @pytest.mark.parametrize("args", [("GM-DG",), ("read",), ("GM-DG", "read", "unread"), ("GM-DG", "seen")])
+    def test_mark_email_without_ids_or_one_state_marks_nothing(self, commands_instance, args):
+        commands_instance._run_mark_email(*args)
+
+        commands_instance._email_provider.mark.assert_not_called()
+
+    def test_mark_email_runs_in_the_background_so_its_result_comes_back(self, commands_instance):
+        with patch.object(commands_instance, 'background_command') as mock_bg:
+            commands_instance.cmd_mark_email("GM-DG IC-AA", "read")
+            mock_bg.assert_called_once_with(commands_instance._run_mark_email, ["GM-DG IC-AA", "read"])
+
+    def test_describe_mark_email_names_the_one_mail_or_counts_several(self, commands_instance):
+        commands_instance._email_provider.subject_for.return_value = "Todo: call the plumber"
+        one = commands_instance.describe_mark_email("GM-DG, read", ["GM-DG", "read"])
+        several = commands_instance.describe_mark_email("GM-DG IC-AA, unread", ["GM-DG IC-AA", "unread"])
+
+        assert "plumber" in one and "read" in one
+        assert "2" in several and "unread" in several and "plumber" not in several
+
     def test_describe_move_email_shows_subject_and_folder(self, commands_instance):
         commands_instance._email_provider.subject_for.return_value = "Order confirmation"
         assert commands_instance.describe_move_email("GM-AA, Archive") == "Moving email 'Order confirmation' to Archive"

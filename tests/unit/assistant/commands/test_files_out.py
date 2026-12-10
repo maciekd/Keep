@@ -331,6 +331,7 @@ class _Account(MailAccount):
     def _fetch(self, uid, folder): return None
     def _folders(self): return []
     def _move(self, uid, source, dest_folder): pass
+    def _set_seen(self, uids, folder, seen): return set()
     def _recent_from(self, sender_contains, limit): return []
     def check(self): return True
 

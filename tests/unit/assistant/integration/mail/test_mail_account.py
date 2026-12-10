@@ -69,6 +69,18 @@ class _MemoryAccount(MailAccount):
             raise FolderNotFound(f"no folder {dest_folder}")
         self.moved.append((uid, source, dest_folder))
 
+    def _set_seen(self, uids, folder, seen):
+        """Sets the flag on the messages the folder holds; a uid in `broken` fails its call."""
+        failing = [uid for uid in uids if uid in getattr(self, "broken", ())]
+        if failing:
+            raise RuntimeError(f"bad uid {failing[0]}")
+        done = set()
+        for message in self.folders.get(folder, []):
+            if message.uid in uids:
+                message.flags = ("\\Seen",) if seen else ()
+                done.add(message.uid)
+        return done
+
     def _recent_from(self, sender_contains, limit):
         return [m for m in self.folders[self.default_folder] if sender_contains in m.from_][:limit]
 
@@ -506,3 +518,58 @@ class TestSendWithFiles:
         assert "invoice.pdf" in account.send("alice@example.com", "The invoice", "Here it is.", [pdf])
         assert account.sent == []
 
+
+@pytest.mark.unit
+class TestMark:
+    @staticmethod
+    def _two_folders():
+        inbox = [_message(uid="1", subject="Todo: call the plumber"), _message(uid="2", subject="Todo: renew passport")]
+        later = [_message(uid="1", subject="Newsletter", flags=("\\Seen",))]
+        account = _MemoryAccount({"INBOX": inbox, "@SaneLater": later})
+        account.fetch_latest()
+        account.fetch_latest("@SaneLater")
+        return account, inbox, later
+
+    def test_listed_mails_are_marked_read_and_the_next_listing_shows_it(self):
+        account, inbox, _ = self._two_folders()
+
+        result = account.mark(["FK-AA", "FK-AB"], True)
+
+        assert all("\\Seen" in m.flags for m in inbox)
+        assert "[UNREAD]" not in account.fetch_latest()
+        lines = result.splitlines()
+        assert len(lines) == 2
+        assert "FK-AA" in lines[0] and "plumber" in lines[0] and "marked read" in lines[0]
+        assert "FK-AB" in lines[1] and "passport" in lines[1]
+
+    def test_a_mail_is_marked_unread_in_the_folder_it_was_listed_from(self):
+        # the same uid lives in both folders: only the listed folder's message may change
+        account, inbox, later = self._two_folders()
+        account.mark(["FK-AA"], True)
+
+        result = account.mark(["FK-AC"], False)
+
+        assert later[0].flags == () and "\\Seen" in inbox[0].flags
+        assert "FK-AC" in result and "marked unread" in result
+
+    def test_an_id_the_backend_does_not_have_is_reported_beside_the_ones_that_went_through(self):
+        account, inbox, _ = self._two_folders()
+
+        lines = account.mark(["FK-AA", "999"], True).splitlines()
+
+        assert "marked read" in lines[0]
+        assert "FK-999" in lines[1] and "not found" in lines[1]
+
+    def test_a_failing_id_costs_only_itself(self):
+        account, inbox, _ = self._two_folders()
+        account.broken = {"2"}
+
+        lines = account.mark(["FK-AA", "FK-AB"], True).splitlines()
+
+        assert "marked read" in lines[0] and "\\Seen" in inbox[0].flags
+        assert "FK-AB" in lines[1] and "failed" in lines[1] and "bad uid 2" in lines[1]
+
+    def test_an_id_given_twice_is_answered_once(self):
+        account, _, _ = self._two_folders()
+
+        assert len(account.mark(["FK-AA", "AA"], True).splitlines()) == 1
