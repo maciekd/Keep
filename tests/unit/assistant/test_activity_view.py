@@ -6,7 +6,7 @@ import pytest
 from assistant import ActivityView as view_module
 from assistant.ActivityView import CHECK, HOME, MESSAGE, SECTION_ROWS, SYSTEM, ActivityView, headline
 from assistant.agents import CheckRecord as records
-from tests.unit.assistant.activity_fakes import KINDS, check, message, own_timeline, row
+from tests.unit.assistant.activity_fakes import KINDS, check, message, own_timeline, row, sent
 
 pytestmark = pytest.mark.unit
 
@@ -52,12 +52,39 @@ class TestRows:
         message(28, "Alice", "Marcus", "two")
         assert [found["count"] for found in view.page()["rows"]] == [1, 1, 1]
 
-    def test_a_message_the_owner_sent_is_no_activity(self, view):
-        message(30, "Alice", "Marcus", "one")
-        row(29, "iMessage", "iMessage sent:\nMarcus to Alice: on my way")
-        message(28, "Alice", "Marcus", "two")
+    def test_what_the_owner_and_somebody_wrote_each_other_is_one_row_named_both_ways(self, view):
+        newest = message(28, "Alice", "Marcus", "see you there")
+        sent(29, "Alice", "on my way")
+        message(30, "Alice", "Marcus", "are you coming?")
         (found,) = view.page()["rows"]
-        assert found["count"] == 2
+        assert (found["kind"], found["title"], found["text"], found["count"]) == (
+            MESSAGE, "Marcus ←→ Alice", "see you there", 3)
+        assert found["at"] == newest
+
+    def test_an_exchange_opens_as_its_messages_each_under_who_wrote_it(self, view):
+        message(30, "Alice", "Marcus", "are you coming?")
+        sent(29, "Alice", "on my way")
+        (found,) = view.page()["rows"]
+        opened = view.detail(found["id"])
+        assert opened["title"] == "Marcus ←→ Alice"
+        assert [(item["title"], item["html"]) for item in opened["items"]] == [
+            ("iMessage · Alice → Marcus", "are you coming?"), ("iMessage · Marcus → Alice", "on my way")]
+
+    def test_messages_only_the_owner_sent_keep_the_one_way_arrow(self, view):
+        sent(30, "Alice", "leaving now")
+        sent(29, "Alice", "on my way")
+        (found,) = view.page()["rows"]
+        assert (found["title"], found["count"]) == ("Marcus → Alice", 2)
+
+    def test_in_a_group_the_owners_messages_are_a_row_beside_each_other_senders(self, view):
+        message(30, "Bob", "The Cabin", "who brings the wine?")
+        sent(29, "The Cabin", "I do")
+        assert titles(view.page()["rows"]) == ["Marcus → The Cabin", "Bob → The Cabin"]
+
+    def test_the_same_person_in_another_app_is_another_row(self, view):
+        message(30, "Alice", "Marcus", "one")
+        sent(29, "Alice", "two", source="Telegram")
+        assert titles(view.page()["rows"]) == ["Marcus → Alice", "Alice → Marcus"]
 
     def test_a_described_photo_is_named_by_its_short_description(self, view):
         message(5, "Frances", "Marcus", "Image description: [A notice board] A long account of a corridor and a board.")

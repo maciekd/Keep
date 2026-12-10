@@ -30,6 +30,11 @@ def message(minutes_ago: float, sender: str, chat: str, text: str, source: str =
     return row(minutes_ago, source, f"{source} received:\nFrom {sender} to {chat}: {text}")
 
 
+def sent(minutes_ago: float, chat: str, text: str, source: str = "iMessage") -> float:
+    """A message the owner wrote, as a feed writes it down."""
+    return row(minutes_ago, source, f"{source} sent:\nMarcus to {chat}: {text}")
+
+
 def check(minutes_ago: float, cause: str = "periodic", items=(), rounds=(), ending=None, running=False) -> CheckRecord:
     """A check begun `minutes_ago` before NOW. A round is (thinking, commands); a command is
     (name, echo, said, result) and ends as done."""

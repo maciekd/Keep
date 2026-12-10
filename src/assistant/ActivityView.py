@@ -7,8 +7,9 @@ as one timeline, newest first, and opens one as the items of a chat.
 
 **A row is a run.** What follows one another without anything between is one row with a count:
 the messages of one sender to one chat, the events of one source, the checks that found
-nothing to do. A check that ran a command stands alone. A message the owner sent is no
-activity and is left out.
+nothing to do. A check that ran a command stands alone. A message the owner sent is one of the
+timeline as anybody's is, and what the owner and somebody wrote each other is one run — titled
+with an arrow both ways once it went both ways. In a group each sender's run is a row.
 
 `snapshot` is the few rows under the app's cube — without the rows a server writes as it
 comes and goes, and with the last check that did something among them however many messages
@@ -131,25 +132,28 @@ class Event:
     state: str = ""
     check: Optional[dict] = None
     body: str = ""          # the whole of what a row said, for the detail
+    between: str = ""       # a message's title in a run that went both ways, the owner first
 
     @property
     def did_something(self) -> bool:
         return self.check is not None and self.check["outcome"] in (Checks.WORKED, Checks.MESSAGED)
 
 
-def row_event(row: dict, kinds: dict[str, str]) -> Optional[Event]:
-    """A system row of the history as an event; None for a message the owner sent."""
+def row_event(row: dict, kinds: dict[str, str]) -> Event:
+    """A system row of the history as an event."""
     source = row["source"] or ""
     content = (row["content"] or "").strip()
     label = source_label(source)
     message = MESSAGE_ROW.match(content)
     if message:
-        if message["way"] == "sent":
-            return None
         sender, _, chat = message["head"].partition(" to ")
         body = message["body"].strip()
-        return Event(row["timestamp"], MESSAGE, (source, sender, chat), label, f"{sender} → {chat}" if chat else sender,
-                     message_words(body), str(row["id"]), body=body)
+        # Unordered: what two people wrote each other is one run whoever wrote. In a group the
+        # chat is neither of them, so there a run is still one sender's.
+        mine, theirs = (sender, chat) if message["way"] == "sent" else (chat, sender)
+        return Event(row["timestamp"], MESSAGE, (source, frozenset((sender, chat))), label,
+                     f"{sender} → {chat}" if chat else sender, message_words(body), str(row["id"]), body=body,
+                     between=f"{mine} ←→ {theirs}")
     first, _, rest = content.partition("\n")
     return Event(row["timestamp"], kinds.get(source, SYSTEM), (source,), label, one_line(first), one_line(rest),
                  str(row["id"]), body=content)
@@ -192,13 +196,21 @@ def check_event(check: dict) -> Event:
                  state=STATE_RUNNING if check["outcome"] == Checks.RUNNING else "", check=check)
 
 
+def run_title(run: list[Event]) -> str:
+    """What a run of system rows is called: its newest row's title, and for messages that
+    went both ways the two who wrote them."""
+    newest = run[0]
+    both_ways = newest.kind == MESSAGE and any(event.title != newest.title for event in run)
+    return newest.between if both_ways else newest.title
+
+
 def row_of(run: list[Event]) -> dict:
     """A run of the timeline, newest first, as the one row a screen lists. Its id names the
     newest of it and how far back it reaches, which is all `detail` needs to find it again."""
     newest, oldest = run[0], run[-1]
     if newest.kind != CHECK:
         row_id = f"s.{newest.ref}.{int(oldest.at * 1000)}"
-        title, text = newest.title, newest.text
+        title, text = run_title(run), newest.text
     elif newest.key == (CHECK,):
         row_id = f"q.{newest.ref}.{int(oldest.at * 1000)}"
         title, text = (newest.title, newest.text) if len(run) == 1 else (f"{counted(len(run), 'check')}, nothing to do", "")
@@ -242,7 +254,7 @@ class ActivityView:
             horizons.append(recorded[-1]["started"])
         horizon = max(horizons, default=None)
         kinds = self._kinds()
-        events = [event for row in system if (event := row_event(row, kinds)) is not None]
+        events = [row_event(row, kinds) for row in system]
         events += [check_event(check) for check in recorded]
         if horizon is not None:
             events = [event for event in events if event.at >= horizon]
@@ -312,17 +324,16 @@ class ActivityView:
     def _rows_opened(self, row_id: str, newest_id: int, oldest: float) -> Optional[dict]:
         database = FloxyDatabase.get_instance()
         kinds = self._kinds()
-        anchor = next((event for row in database.system_history(row_id=newest_id, limit=1)
-                       if (event := row_event(row, kinds)) is not None), None)
+        anchor = next((row_event(row, kinds) for row in database.system_history(row_id=newest_id, limit=1)), None)
         if anchor is None:
             return None
         rows = database.system_history(before=anchor.at + 0.001, since=oldest, source=anchor.key[0], limit=RUN_ROWS)
-        run = [event for row in reversed(rows) if (event := row_event(row, kinds)) is not None and event.key == anchor.key]
+        run = [event for row in reversed(rows) if (event := row_event(row, kinds)).key == anchor.key]
         message = anchor.kind == MESSAGE
         items = [{"kind": "notice", "at": event.at, "title": f"{event.source} · {event.title}" if message else event.source,
                   "html": escape(mask_for_display(event.body.strip(PLACEHOLDERS + " \n\t") or event.text)).replace("\n", "<br>")}
                  for event in run]
-        return self._opened(row_id, anchor.title if message else anchor.source, items)
+        return self._opened(row_id, run_title(run[::-1]) if message else anchor.source, items)
 
     @staticmethod
     def _check_items(check: dict, route: Callable[[str], str]) -> list[dict]:
