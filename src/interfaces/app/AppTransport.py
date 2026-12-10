@@ -48,7 +48,7 @@ from assistant.Destinations import plain_text
 from assistant.Telemetry import Telemetry
 from common.ConfigManager import config
 from common.logging import error, info, trace
-from interfaces.app.Chats import IDLE_SECONDS, Arrival
+from interfaces.app.Chats import IDLE_SECONDS, USER_KIND, Arrival
 from interfaces.app.Devices import Devices
 from interfaces.app.Push import Sender
 from interfaces.app.Transcript import Transcript, new_id
@@ -75,7 +75,7 @@ def user_of(conversation) -> str:
     conversation = str(conversation or "")
     return conversation[len(CONVERSATION) + 1:] if conversation.startswith(CONVERSATION + ":") else FIRST_OWNER
 
-KIND_USER = "user"
+KIND_USER = USER_KIND
 KIND_ASSISTANT = "assistant"
 KIND_THINKING = "thinking"
 KIND_COMMAND = "command"

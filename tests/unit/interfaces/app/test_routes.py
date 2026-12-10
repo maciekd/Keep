@@ -191,7 +191,7 @@ class TestEvents:
         transport.new_chat()
         lines = read_events(app, "/app/events", lambda line: "live" in line)
         first, second = lines[1]["chats"]
-        assert set(first) == set(second) == {"id", "title", "start", "at", "last"}
+        assert set(first) == set(second) == {"id", "title", "start", "at", "last", "said", "by"}
         assert first["start"] == transport.transcript.item("bubble-1")["order"] < second["start"]
         assert first["title"] == "is the car charged?" and second["title"] == ""
 
@@ -228,7 +228,7 @@ class TestTheReturn:
         clock.now += 1
         status, answer = post(app, "/app/chat", {"returning": True})
         assert status == 200 and set(answer) == {"chat"}
-        assert set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert set(answer["chat"]) == {"id", "title", "start", "at", "last", "said", "by"}
         assert answer["chat"]["id"] != only["id"] and answer["chat"]["title"] == ""
 
     def test_a_return_is_never_refused_a_contract_with_the_apps(self, app, transport, clock):
@@ -754,7 +754,7 @@ class TestChats:
         self.said(transport, "bubble-1", "Is the car charged?")
         status, answer = post(app, "/app/chat", {})
         assert status == 200 and set(answer) == {"chat"}
-        assert set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert set(answer["chat"]) == {"id", "title", "start", "at", "last", "said", "by"}
         assert answer["chat"]["start"] > transport.transcript.item("bubble-1")["order"]
         self.said(transport, "bubble-2", "What is for dinner?")
         assert [item["id"] for item in transport.chat("", answer["chat"]["id"])["items"]] == ["bubble-2"]
@@ -796,7 +796,7 @@ class TestChats:
         status, answer = get(app, "/app/chats")
         assert status == 200 and set(answer) == {"chats", "more"}
         assert [chat["id"] for chat in answer["chats"]] == ids[::-1] and answer["more"] is False
-        assert all(set(chat) == {"id", "title", "start", "at", "last"} for chat in answer["chats"])
+        assert all(set(chat) == {"id", "title", "start", "at", "last", "said", "by"} for chat in answer["chats"])
         assert [chat["title"] for chat in answer["chats"]] == ["When is the dentist?", "What is for dinner?", "Is the car charged?"]
 
     def test_before_and_limit_page_through_them_a_contract_with_the_apps(self, app, transport):
@@ -822,7 +822,7 @@ class TestChats:
         transport.send_text(CONVERSATION, "The washing machine is done.")
         status, answer = get(app, f"/app/chat/{ids[2]}")
         assert status == 200 and set(answer) == {"chat", "items"}
-        assert answer["chat"]["id"] == ids[2] and set(answer["chat"]) == {"id", "title", "start", "at", "last"}
+        assert answer["chat"]["id"] == ids[2] and set(answer["chat"]) == {"id", "title", "start", "at", "last", "said", "by"}
         assert [item["kind"] for item in answer["items"]] == ["user", "notice"]
         assert answer["items"][0] == transport.transcript.item("bubble-3")
 
@@ -871,7 +871,7 @@ class TestSearch:
         assert status == 200 and set(answer) == {"hits", "more"} and answer["more"] is False
         newest, oldest = answer["hits"]
         assert all(set(hit) == {"chat", "item", "order", "at", "kind", "snippet"} for hit in answer["hits"])
-        assert all(set(hit["chat"]) == {"id", "title", "start", "at", "last"} for hit in answer["hits"])
+        assert all(set(hit["chat"]) == {"id", "title", "start", "at", "last", "said", "by"} for hit in answer["hits"])
         assert (oldest["item"], oldest["kind"]) == ("bubble-1", "user")
         assert oldest["order"] == transport.transcript.item("bubble-1")["order"] < newest["order"]
         assert newest["kind"] == "notice"

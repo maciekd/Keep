@@ -181,7 +181,7 @@ class TestChats:
         lines, _ = transcript.subscribe(0, "", lambda: None)
         assert set(lines[0]) == {"log"} and set(lines[1]) == {"chats", "quiet"}
         (chat,) = lines[1]["chats"]
-        assert set(chat) == {"id", "title", "start", "at", "last"}
+        assert set(chat) == {"id", "title", "start", "at", "last", "said", "by"}
         assert chat["start"] == transcript.item("a")["order"]
 
     def test_an_empty_log_names_no_chat(self, transcript):
@@ -389,6 +389,85 @@ class TestSearch:
         again.upsert("d", "user", text="after the loss")
         assert again.item("d")["order"] > max(item["order"] for item in archived)
         assert top > max(item["order"] for item in archived)
+
+
+class TestWhatWasSaidLast:
+    """A chat's row in the app's list says who spoke last in it and how that began."""
+
+    @pytest.fixture
+    def transcript(self, tmp_path, clock):
+        transcript = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        a_message_may_start_a_chat(transcript)
+        return transcript
+
+    def rows(self, transcript) -> list[tuple[str, str]]:
+        """(by, said) of every chat, oldest first."""
+        return [(chat["by"], chat["said"]) for chat in transcript.chats.before()[0]][::-1]
+
+    def test_it_is_the_users_message_until_keep_answers(self, transcript):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        assert self.rows(transcript) == [("user", "Is the car charged?")]
+        transcript.upsert("b", "assistant", html="The car is at 78 %.")
+        assert self.rows(transcript) == [("keep", "The car is at 78 %.")]
+
+    def test_an_item_that_says_nothing_leaves_it_as_it_was(self, transcript):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        transcript.upsert("b", "command", text="Asking the car", state="running")
+        assert self.rows(transcript) == [("user", "Is the car charged?")]
+
+    def test_a_chat_nothing_was_said_in_says_nothing(self, transcript):
+        transcript.upsert("a", "command", text="Asking the car", state="done")
+        assert self.rows(transcript) == [("", "")]
+
+    def test_each_chat_has_its_own(self, transcript, clock):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        transcript.upsert("b", "assistant", html="The car is at 78 %.")
+        clock.now += QUIET_SECONDS
+        transcript.upsert("c", "user", text="Book the barber for Friday")
+        assert self.rows(transcript) == [("keep", "The car is at 78 %."), ("user", "Book the barber for Friday")]
+
+    def test_it_is_one_line_cut_to_a_rows_length(self, transcript):
+        transcript.upsert("a", "user", text="Two things:\n\n" + "the car and the door " * 20)
+        (_, said), = self.rows(transcript)
+        assert said.startswith("Two things: the car and the door")
+        assert "\n" not in said and len(said) <= chats_module.SAID_CHARS
+
+    def test_a_reply_being_written_is_told_as_it_begins_and_no_more_once_the_row_is_full(self, transcript):
+        transcript.upsert("a", "user", text="Tell me about the car")
+        _, subscription = transcript.subscribe(0, "", lambda: None)
+        subscription.drain()
+        transcript.upsert("b", "assistant", html="The car")
+        told = [line for line in subscription.drain() if "chats" in line]
+        assert [chat["said"] for chat in told[0]["chats"]] == ["The car"]
+        long = "The car is in the garage and " * 10
+        transcript.upsert("b", "assistant", html=long)
+        assert any("chats" in line for line in subscription.drain())
+        transcript.upsert("b", "assistant", html=long + "it is charged.")
+        assert not any("chats" in line for line in subscription.drain())
+
+    def test_the_last_words_taken_away_leave_the_ones_before(self, transcript):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        transcript.upsert("b", "assistant", html="Sorry, something went wrong.")
+        transcript.remove("b")
+        assert self.rows(transcript) == [("user", "Is the car charged?")]
+
+    def test_a_chat_keeps_it_when_the_log_has_let_go_of_its_items(self, transcript, clock, tmp_path):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        transcript.upsert("b", "assistant", html="The car is at 78 %.")
+        clock.now += transcript_module.MAX_AGE_SECONDS + 1
+        transcript.upsert("c", "user", text="Where is the car now?")
+        assert transcript.archive_chats(finished) == 1
+        assert [item["id"] for item in transcript.items()] == ["c"]
+        assert self.rows(transcript) == [("keep", "The car is at 78 %."), ("user", "Where is the car now?")]
+        transcript.flush(closed=True)
+        again = Transcript(tmp_path, autosave=False, clock=clock, said=spoken)
+        assert self.rows(again) == [("keep", "The car is at 78 %."), ("user", "Where is the car now?")]
+
+    def test_a_joining_listener_is_sent_it_with_the_chats(self, transcript):
+        transcript.upsert("a", "user", text="Is the car charged?")
+        lines, _ = transcript.subscribe(0, "", lambda: None)
+        (chat,) = lines[1]["chats"]
+        assert (chat["by"], chat["said"]) == ("user", "Is the car charged?")
 
 
 class TestCap:

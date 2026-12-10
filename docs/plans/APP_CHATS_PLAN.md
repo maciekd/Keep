@@ -167,8 +167,8 @@ Chats are kept for good:
   items name. They go only with a user who leaves (`Transcript.drop`) and with `//wipe`.
 
 `cache/app_chats/<owner|user id>/index.json` is a user's chats — each one's `id`, `start`, `at`,
-`last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`, `return`) and whether it is
-archived, with the block starts of the stretch not yet archived, how far the pass has read and
+`last`, `title`, how it began (`first` of a list, `clock`, `button`, `pass`, `return`), what was said last in
+it and by whom (`said`, `by`) and whether it is archived, with the block starts of the stretch not yet archived, how far the pass has read and
 the highest `order` seen — and `chats.db` beside it the archived chats' items (`ChatArchive.py`:
 a SQLite file per list, each item under its `order`, with the index a search reads; until
 2026-12-09 a `<chat id>.json` per chat, which the first start takes in — written, read back
@@ -212,6 +212,7 @@ Added to `APP_CHAT_PLAN.md`'s; nothing of it changes. A chat on the wire:
 | `title` | `""` for a chat with nothing in it — the app words that |
 | `start` | the `order` of its first item; for a chat with nothing in it, one no item has yet — it becomes its first item's when that arrives |
 | `at`, `last` | when it started, when its latest item appeared |
+| `said`, `by` | how the last thing said in it begins — one line, 120 characters at most — and who said it (`user`, `keep`); both `""` for a chat nothing was said in. The line under the chat's name in the app's list: the `chats` line is sent again when it changes, and an archived chat keeps what it last was |
 
 **On the event stream**, one more line, outside the sequence numbers as `working` is:
 

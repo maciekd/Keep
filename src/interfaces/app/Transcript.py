@@ -147,6 +147,7 @@ class Transcript:
                 self.on_new(item)
                 self._trim()
             self._publish(("item", item_id), line)
+            self._said_in(item, known["item"] if known else None)
             self._changed()
         return item_id
 
@@ -164,7 +165,8 @@ class Transcript:
 
     def remove(self, item_id: str) -> None:
         with self._lock:
-            if self._entries.pop(item_id, None) is None:
+            gone = self._entries.pop(item_id, None)
+            if gone is None:
                 trace(f"{self._name}: nothing to remove under {item_id}")
                 return
             self._seq += 1
@@ -173,6 +175,7 @@ class Transcript:
                 oldest = next(iter(self._removed))
                 self._floor = max(self._floor, self._removed.pop(oldest))
             self._publish(("item", item_id), {"seq": self._seq, "remove": item_id})
+            self._said_in(gone["item"])
             self._changed()
 
     def item(self, item_id: str) -> Optional[dict]:
@@ -258,9 +261,38 @@ class Transcript:
                     live.append((item, said))
             return self.chats.search(query, live, before, limit or chats_module.SEARCH_PAGE)
 
-    def _chats_line(self) -> dict:
-        # Caller holds _lock.
+    def _spoken(self, start: int, end: Optional[int]) -> tuple[str, str]:
+        """Who said the last words of the chat that runs from *start* up to *end*, and how
+        they begin (`Chats.spoken`). Caller holds _lock."""
+        def newest_first():
+            for entry in reversed(self._entries.values()):
+                order = entry["item"]["order"]
+                if order < start:
+                    return
+                if end is None or order < end:
+                    yield entry["item"]
+        return self.chats.spoken(newest_first())
+
+    def _said_in(self, *versions: Optional[dict]) -> None:
+        """An item changed or went, *versions* being what it is and was: when either says
+        something, its chat's row may read differently now, and the apps are told if it does.
+        Caller holds _lock."""
+        said = [item for item in versions if item is not None and self._said(item).strip()]
+        span = self.chats.span(said[0]["order"]) if said else None
+        if span is None:
+            return
+        chat_id, start, end = span
+        if self.chats.say({chat_id: self._spoken(start, end)}):
+            trace(f"{self._name}: what was said last in chat {chat_id[:8]} changed, the apps are told")
+            self._publish(("chats",), self._chats_line(spoken=False))
+
+    def _chats_line(self, spoken: bool = True) -> dict:
+        # Caller holds _lock. *spoken*: what was said last in each chat of the log is read anew.
         oldest = next(iter(self._entries.values()))["item"]["order"] if self._entries else None
+        if spoken:
+            listed = self.chats.listed(oldest)
+            ends = [chat["start"] for chat in listed[1:]] + [None]
+            self.chats.say({chat["id"]: self._spoken(chat["start"], end) for chat, end in zip(listed, ends)})
         # `quiet` is how long a chat is without an item before an app that comes on screen is
         # given a new one (`Chats.returned`): the app shows that chat's empty pane at once.
         return {"chats": self.chats.listed(oldest), "quiet": chats_module.QUIET_SECONDS}

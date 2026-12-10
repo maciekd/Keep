@@ -343,7 +343,7 @@ class TestWhatTheAppsAreTold:
         clock.now += 60
         log.reply()
         (chat,) = log.all()
-        assert set(chat) == {"id", "title", "start", "at", "last"}
+        assert set(chat) == {"id", "title", "start", "at", "last", "said", "by"}
         assert (chat["title"], chat["start"], chat["at"], chat["last"]) == ("Is the car charged?", first, started, clock.now)
 
     def test_an_empty_chat_has_no_title_and_its_last_is_when_it_started(self, log, chats, clock):
@@ -469,6 +469,20 @@ class TestTheArchive:
         chat_id, items = archived
         assert chats.archived_items(chat_id) == items
         assert chats.find(chat_id)[3] is True
+
+    def test_a_chat_archived_before_the_rows_said_what_was_said_last_is_read_from_the_archive(self, tmp_path, clock):
+        chats = Chats(tmp_path / "said", clock, said=lambda item: item.get("text") or item.get("html") or "")
+        log = Log(chats, clock)
+        start = log.user("Is the car charged?")
+        log.reply()
+        clock.now += SETTLE_SECONDS
+        log.user("And the door?")
+        (chat_id, _, _), = chats.due()
+        assert chats.archive(chat_id, [{"id": "bubble-1", "kind": "user", "order": start, "text": "Is the car charged?"},
+                                       {"id": "reply-1", "kind": "assistant", "order": start + 1, "html": "78 %."},
+                                       {"id": "command-1", "kind": "command", "order": start + 2}])
+        listed, _ = chats.before()
+        assert [(chat["by"], chat["said"]) for chat in listed] == [("", ""), ("keep", "78 %.")]
 
     def test_how_many_are_archived_is_counted(self, log, chats, clock):
         assert chats.archived() == 0
@@ -717,7 +731,7 @@ class TestSearch:
         hits, _ = chats.search(query, self.answering(query, live))
         for hit, item in zip(hits, [live[0], archived[2], archived[0]]):
             assert set(hit) == {"chat", "item", "order", "at", "kind", "snippet"}
-            assert set(hit["chat"]) == {"id", "title", "start", "at", "last"}
+            assert set(hit["chat"]) == {"id", "title", "start", "at", "last", "said", "by"}
             assert (hit["item"], hit["order"], hit["at"], hit["kind"]) == (item["id"], item["order"], item["at"], "user")
             assert "".join(span["text"] for span in hit["snippet"]) == item["text"]
             assert [span["text"] for span in hit["snippet"] if span.get("hit")] == ["car"]

@@ -46,6 +46,9 @@ UNANSWERED_SECONDS = 24 * 3600  # into a chat its user has not written in, what 
 IDLE_SECONDS = 10 * 60          # after the user's last message, the idle pass reads what they wrote
 SETTLE_SECONDS = 24 * 3600      # after its last item, a closed chat is archived without the pass
 TITLE_CHARS = 60
+SAID_CHARS = 120                # of what was said last in a chat, on its row in the app's list
+USER_KIND = "user"              # the kind of an item the list's user wrote; the other kinds are the transport's
+BY_USER, BY_KEEP = "user", "keep"   # who said it
 PAGE = 50                       # the chats of one answer to "which came before"
 MAX_PAGE = 200
 SEARCH_PAGE = 30                # the hits of one answer to a search
@@ -89,6 +92,12 @@ def first_line(words: str) -> str:
     """A chat's title until the pass gives it one: the first line of *words*, cut to a title's length."""
     line = next((" ".join(line.split()) for line in words.splitlines() if line.strip()), "")
     return line if len(line) <= TITLE_CHARS else line[:TITLE_CHARS - 1].rstrip() + "…"
+
+
+def opening(words: str) -> str:
+    """What a chat's row shows of what was said: *words* as one line, cut to `SAID_CHARS`."""
+    line = " ".join(words.split())
+    return line if len(line) <= SAID_CHARS else line[:SAID_CHARS - 1].rstrip() + "…"
 
 
 class Chats:
@@ -235,7 +244,60 @@ class Chats:
     def _wire(chat: dict) -> dict:
         # The fields are a contract with the apps (docs/plans/APP_CHATS_PLAN.md).
         return {"id": chat["id"], "title": chat["title"], "start": chat["start"], "at": chat["at"],
-                "last": chat["last"] if chat["last"] is not None else chat["at"]}
+                "last": chat["last"] if chat["last"] is not None else chat["at"],
+                "said": chat.get("said", ""), "by": chat.get("by", "")}
+
+    # --- what was said last ---------------------------------------------------------------------
+
+    def spoken(self, newest_first) -> tuple[str, str]:
+        """Who said the last words among the items handed over *newest_first*, and how they
+        begin; two empty strings when none of them says anything."""
+        for item in newest_first:
+            words = self._said(item)
+            if words.strip():
+                return (BY_USER if item["kind"] == USER_KIND else BY_KEEP), opening(words)
+        return "", ""
+
+    def say(self, last: dict[str, tuple[str, str]]) -> bool:
+        """What was said last in the chats *last* names by id, each as `spoken` words it: the
+        transcript's to tell, which holds their items. A chat keeps it once its items are gone
+        from there. True when a chat's row reads differently for it."""
+        with self._lock:
+            changed, left = False, len(last)
+            for chat in reversed(self._chats):
+                if not left:
+                    break
+                if chat["id"] not in last:
+                    continue
+                left -= 1
+                by, said = last[chat["id"]]
+                if chat.get("said") != said or chat.get("by") != by:
+                    chat["said"], chat["by"] = said, by
+                    changed = True
+            if changed:
+                self._dirty = True
+            return changed
+
+    def span(self, order: int) -> Optional[tuple[str, int, Optional[int]]]:
+        """The chat the item at *order* is in: its id and the orders it runs from and up to
+        (None: it is the last). None for a list with no chat."""
+        with self._lock:
+            if not self._chats:
+                return None
+            index = self._holder(order)
+            return self._chats[index]["id"], self._chats[index]["start"], self._end(index)
+
+    def _recall(self, chat: dict) -> None:
+        """An archived chat from before the rows said what was said last: read once from the
+        archive. Caller holds _lock."""
+        if "said" in chat or not chat["archived"]:
+            return
+        items = self.archived_items(chat["id"])
+        if items is None:
+            return
+        chat["by"], chat["said"] = self.spoken(reversed(items))
+        self._dirty = True
+        trace(f"{self._name}: chat {chat['id'][:8]} read from the archive for what was said last in it")
 
     def current(self) -> Optional[dict]:
         """The chat in progress; None for a list with none."""
@@ -256,6 +318,8 @@ class Chats:
             limit = max(1, min(MAX_PAGE, limit))
             end = len(self._chats) if start is None else self._upto(start - 1)
             page = self._chats[max(0, end - limit):end]
+            for chat in page:
+                self._recall(chat)
             return [self._wire(chat) for chat in reversed(page)], end > limit
 
     def find(self, chat_id: str) -> Optional[tuple[dict, int, Optional[int], bool]]:
@@ -558,7 +622,7 @@ class Chats:
                 elif end is None:
                     if chat["last"] is not None:
                         info(f"{self._name}: the chat in progress has none of its items left, it is empty again")
-                        chat.update(last=None, wrote=None, title="", titled=False, start=self._top + 1)
+                        chat.update(last=None, wrote=None, title="", titled=False, start=self._top + 1, said="", by="")
                     kept.append(chat)
                 else:
                     info(f"{self._name}: chat {chat['id'][:8]} has none of its items left and was not archived — gone")
@@ -618,7 +682,8 @@ class Chats:
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             chats = [{key: chat[key] for key in ("id", "start", "at", "last", "title", "origin", "titled", "wrote",
-                                                "archived")} for chat in state["chats"]]
+                                                "archived")}
+                     | {key: chat[key] for key in ("said", "by") if key in chat} for chat in state["chats"]]
             blocks = [{"order": int(block["order"]), "at": block["at"], "user": bool(block["user"])}
                       for block in state["blocks"]]
             self._top, self._read = int(state["top"]), int(state["read"])
