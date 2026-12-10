@@ -1014,7 +1014,8 @@ class Commands:
     def _mail_arguments(self, args: tuple) -> tuple[str, str, str, str, str]:
         """`send_email`'s arguments as `(to, subject, body, account, files)`. The files and the
         account are taken from the tail by what they are — ids of files, the name of an account —
-        in either order, an optional argument left empty in front of them skipped; whatever is
+        in either order, ids split at their commas all of them, an optional argument left empty in
+        front of them skipped; whatever is
         left after the subject is the body, an under-quoted one put back together."""
         access = self._email_provider
         shelf = FileShelf.shared()
@@ -1024,8 +1025,9 @@ class Commands:
             tail = args[-1].strip()
             if not tail:
                 args.pop()
-            elif not files and shelf.is_refs(tail):
-                files = args.pop().strip().strip("'\"")
+            elif shelf.is_refs(tail):
+                # Ids split at their commas arrive as several arguments: each is the files'.
+                files = (args.pop().strip().strip("'\"") + " " + files).strip()
                 trace(f"send_email: files {files!r} taken from the tail of the arguments")
             elif not account_name and access.named(tail) is not None:
                 account_name = args.pop().strip().strip("'\"")
@@ -2389,13 +2391,15 @@ class Commands:
         chat is the audit trail, and a result would cost the model another round; a failure
         comes back as the error so the model can correct the destination in the same turn.
         The text is vault-redacted first: a group or a speaker is not the owner's eyes, and
-        VaultLLM may have restored a real value in the reply. A last argument that is nothing
-        but file ids is the files of the post: the text is then the caption, and may be empty."""
+        VaultLLM may have restored a real value in the reply. The last arguments that are nothing
+        but file ids are the files of the post: the text is then the caption, and may be empty."""
         destination = destination.strip().strip("\"'`")
         parts = [part.strip() for part in text_parts if part.strip()]
         files_argument = ""
-        if parts and FileShelf.shared().is_refs(parts[-1]):
-            files_argument = parts.pop().strip("\"'")
+        # Ids split at their commas arrive as several arguments: each is the files'.
+        while parts and FileShelf.shared().is_refs(parts[-1]):
+            files_argument = (parts.pop().strip("\"'") + " " + files_argument).strip()
+        if files_argument:
             trace(f"post_message: files {files_argument!r} taken from the tail of the arguments")
         # An under-quoted text with commas arrives in pieces: put it back together.
         text = ", ".join(parts)
