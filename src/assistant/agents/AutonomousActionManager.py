@@ -8,7 +8,9 @@ from typing import Optional
 
 from .LongTermMemoryCurator import LongTermMemoryCurator
 from ..llm import create_llm, parse_llm_config, messages_contain_images, speed_override
-from ..llm.AbstractLLM import LLMRefusalError, Thinking
+from ..llm.AbstractLLM import LLMRefusalError, Thinking, take_thinking
+from . import CheckRecord as CheckRecords
+from .CheckRecord import CheckRecord
 from common.logging import trace, info, note, error, fine
 from assistant import Destinations, MemoryFile, Reactivation, WatchList
 from assistant.Memos import Memos
@@ -199,6 +201,9 @@ class AutonomousActionManager:
     _check_processor = None
     # Whether the running check's model refused it (`_think`): why a reactivation step got no answer
     _check_refused = False
+    # The running check's record of itself for the screens (`CheckRecord`); None for a check that
+    # is not recorded — a test's, or one whose record could not be begun
+    _check_record: Optional[CheckRecord] = None
 
     @classmethod
     def get_instance(cls, prompt_manager: PromptManager = None, test_mode: bool = False) -> 'AutonomousActionManager':
@@ -306,6 +311,23 @@ class AutonomousActionManager:
         return self.llm
 
     def _think(self, messages, volatile_tail: int = 0, follow_up: bool = False) -> str:
+        """One round of the check: the model's reply, and in the check's record what it thought
+        before it."""
+        take_thinking()     # whatever an earlier reply on this thread left
+        asked = time.time()
+        result = self._ask(messages, volatile_tail, follow_up)
+        if self._check_record is not None:
+            self._check_record.round(self._thinking_of(result), time.time() - asked)
+        return result
+
+    @staticmethod
+    def _thinking_of(result: str) -> str:
+        """What the model thought before `result`: the reply's own `<thinking>` blocks, or what
+        a backend that thinks on its own handed over beside it."""
+        written = [block.strip() for block in re.findall(r'<thinking>(.*?)</thinking>', result or "", flags=re.DOTALL)]
+        return "\n\n".join(block for block in written if block) or take_thinking()
+
+    def _ask(self, messages, volatile_tail: int = 0, follow_up: bool = False) -> str:
         """One blocking LLM turn. A safety refusal (Fable refuses these checks in bursts,
         deterministically) is handed to the tier's refusal_fallback() once, as
         DialogManager does for user turns; without one, or when the fallback refuses
@@ -542,6 +564,7 @@ class AutonomousActionManager:
             quiet = SCHEDULED_WAKEUP_QUIET_PERIOD_SECONDS if wakeup else USER_INTERACTION_QUIET_PERIOD_SECONDS
         answered = False
         unanswered = Reactivation.REASON_FAILED     # what stands when the check raises
+        ending = CheckRecords.FAILED                # and in the check's record
         self._check_refused = False
         try:
             # The caller asked before the wait for the lock, which can be a whole check long.
@@ -555,14 +578,19 @@ class AutonomousActionManager:
                 # not its NO.
                 answered = bool(result and result.strip())
                 unanswered = Reactivation.REASON_REFUSED if self._check_refused else Reactivation.REASON_EMPTY
+                ending = CheckRecords.REFUSED if self._check_refused else None
                 return result
         except _UserTookOver as e:
             unanswered = Reactivation.REASON_GAVE_WAY
+            ending = CheckRecords.GAVE_WAY
             info(f"This {kind} gives way to the user {e} — it runs again, from a fresh history, "
                  f"once the user is quiet")
         finally:
             self._close_nudge(nudge, answered, unanswered)
             self._check_opening = None
+            record, self._check_record = self._check_record, None
+            if record is not None:
+                record.finish(ending)
             self.activity_check_lock.release()
         self._retry_when_quiet(prompt, wakeup, due, quiet)
         return ""
@@ -650,6 +678,13 @@ class AutonomousActionManager:
             else:
                 info("Check for autonomous action...")
             is_real_run = prompt is None
+            if is_real_run and not self.test_mode:
+                cause = (CheckRecords.WAKEUP if wakeup else CheckRecords.WATCH if due
+                         else CheckRecords.QUIET if nudge else CheckRecords.PERIODIC)
+                # From now, not from `started`: a check that waited for the one ahead of it began here.
+                self._check_record = CheckRecord.begin(cause, [item.name for item, _ in due or []])
+            else:
+                trace("This check is a test's: it leaves no record for the screens")
             history_messages = []
             self._check_opening = self._opening_note(wakeup, due, nudge)
             snapshot_at = time.time()   # what the user does from here on the check cannot see
@@ -695,6 +730,7 @@ class AutonomousActionManager:
             from assistant.commands.CommandProcessor import CommandProcessor
             command_processor = CommandProcessor(self.test_mode)
             self._check_processor = command_processor
+            command_processor.echo_record = self._check_record
             command_processor.turn_started = started
             stray = self._run_commands(result, command_processor)
             result = self._stored_form(result, command_processor)

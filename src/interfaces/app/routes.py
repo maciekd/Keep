@@ -9,6 +9,11 @@ stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on s
 (`assistant/MemoryView.py`, `docs/plans/APP_MEMORY_PLAN.md`): the owner's alone, so both name the
 device and a device that is another user's is refused — and is told so beforehand, by `memory` on
 the first line of its event stream, so the app shows it no Memory tab.
+`GET /app/activity` is the rows of its Recent activity — what the feeds and the server wrote into
+the history and what the autonomous checks did (`assistant/ActivityView.py`): the few under the
+cube, or with `all` the whole timeline a page at a time (`before`, `limit`, `kind`); `GET
+/app/activity/<row>` is one row opened, as the items of a chat, and `GET /app/activity/file/…` a
+file a check's command left. The owner's alone, as the memory is and by the same word of the stream.
 `POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
 screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
@@ -28,6 +33,8 @@ from typing import Callable, Optional
 from quart import Blueprint, Response, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
+from assistant.ActivityView import ActivityView
+from assistant.agents import CheckRecord
 from assistant.MemoryView import MemoryView
 from common.logging import info, trace
 from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, ChatRefused, PicturesRefused, ReactionRefused
@@ -56,12 +63,14 @@ def _flag(value) -> bool:
 
 
 def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
-                    memory: Optional[MemoryView] = None) -> Blueprint:
+                    memory: Optional[MemoryView] = None, activity: Optional[ActivityView] = None) -> Blueprint:
     """`dashboard` hands back the Dashboard tab's boxes, JSON-ready (`assistant.Dashboard.snapshot`);
-    `memory` is what the Memory tab reads through — the process's own view when none is given."""
+    `memory` is what the Memory tab reads through and `activity` the Recent activity — the
+    process's own views when none is given."""
     bp = Blueprint("app_chat", __name__, url_prefix="/app")
     dashboard_shape = []    # the rows each box had when last asked: logged when it changes
     memory_shape = []
+    activity_shape = []
 
     def reads_memory(device: str) -> bool:
         """Whether the memory is this device's to read. It is the owner's alone; a request that
@@ -69,13 +78,14 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         there are no accounts to hold anybody to."""
         return transport.users.of(device) == FIRST_OWNER
 
-    def memory_refusal(device: str):
-        """The answer to a device that may not read the memory, None for one that may."""
+    def memory_refusal(device: str, what: str = "memory"):
+        """The answer to a device that may not read the memory — or the activity, which is the
+        owner's by the same rule —, None for one that may."""
         if reads_memory(device):
             return None
         who = transport.users.of(device)
-        info(f"App memory: refused for {transport.users.name_of(who)} — the memory is the owner's to read")
-        return ({"error": f"Keep's memory is {transport.users.name_of(FIRST_OWNER)}'s to read."}, 403,
+        info(f"App {what}: refused for {transport.users.name_of(who)} — the {what} is the owner's to read")
+        return ({"error": f"Keep's {what} is {transport.users.name_of(FIRST_OWNER)}'s to read."}, 403,
                 {"Cache-Control": "no-store"})
 
     @bp.route('/events')
@@ -292,12 +302,56 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         trace(f"App memory: serving the {box} entry {row} as {len(found['blocks'])} block(s)")
         return found, 200, {"Cache-Control": "no-store"}
 
+    @bp.route('/activity')
+    async def activity_rows():
+        if (refusal := memory_refusal(request.args.get('device', ''), "activity")) is not None:
+            return refusal
+        view = activity or ActivityView.shared()
+        if not _flag(request.args.get('all')):
+            # The rows read the history and the checks' table: off the event loop.
+            found = await asyncio.to_thread(view.snapshot)
+            shape = [row["id"] for row in found["rows"]]
+            if shape != activity_shape:
+                activity_shape[:] = shape
+                trace(f"App activity: serving {len(shape)} row(s) under the cube")
+            return found, 200, {"Cache-Control": "no-store"}
+        try:
+            before = float(request.args['before']) if request.args.get('before') else None
+            limit = int(request.args.get('limit') or 0)
+        except ValueError:
+            return {"error": "before and limit must be numbers"}, 400
+        found = await asyncio.to_thread(view.page, before, limit, request.args.get('kind', ''))
+        trace(f"App activity: serving {len(found['rows'])} row(s) of the timeline" + (", older ones left" if found["next"] else ""))
+        return found, 200, {"Cache-Control": "no-store"}
+
+    @bp.route('/activity/<row>')
+    async def activity_row(row: str):
+        if (refusal := memory_refusal(request.args.get('device', ''), "activity")) is not None:
+            return refusal
+        found = await asyncio.to_thread((activity or ActivityView.shared()).detail, row,
+                                        lambda ref: f"/app/activity/file/{ref}")
+        if found is None:
+            return {"error": "no such activity"}, 404
+        trace(f"App activity: serving the row {row} as {len(found['items'])} item(s)")
+        return found, 200, {"Cache-Control": "no-store"}
+
+    @bp.route('/activity/file/<check>/<name>')
+    async def activity_file(check: str, name: str):
+        # Named by the items of a row the owner's device was given, as a chat's media are.
+        found = await asyncio.to_thread(CheckRecord.file, check, name)
+        if found is None:
+            return {"error": "no such file"}, 404
+        data, content_type = found
+        trace(f"App activity: serving {check}/{name} ({len(data)} bytes)")
+        return Response(data, content_type=content_type, headers={"Cache-Control": "private, max-age=604800"})
+
     return bp
 
 
-def register(app, transport: AppTransport, dashboard: Callable[[], dict], memory: Optional[MemoryView] = None) -> None:
-    app.register_blueprint(build_blueprint(transport, dashboard, memory))
+def register(app, transport: AppTransport, dashboard: Callable[[], dict], memory: Optional[MemoryView] = None,
+             activity: Optional[ActivityView] = None) -> None:
+    app.register_blueprint(build_blueprint(transport, dashboard, memory, activity))
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/chat, /app/chats, /app/search).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/activity, /app/chat, /app/chats, /app/search).")

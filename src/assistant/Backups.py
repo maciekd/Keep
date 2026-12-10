@@ -50,6 +50,7 @@ STATE = [
     (CACHE_DIR / "tui_state.json", "TUI state"),
     (CACHE_DIR / "audio_restarts.json", "audio recovery state"),
     (CACHE_DIR / "last_autonomous_check.json", "when the last periodic check ran"),
+    (CACHE_DIR / "checks", "what the commands of the autonomous checks handed back (the app's Recent activity)"),
     # The names are interfaces/app's (Devices.FILE_NAME, Users.FILE_NAME, Transcript.FILE_NAME, USERS_FOLDER and
     # MEDIA_FOLDER, Chats.FOLDER), which the assistant does not import; tests/unit/interfaces/app/test_app_wipe.py holds them together.
     (CACHE_DIR / "app_devices.json", "the phones the app's notifications go to (push tokens and keys)"),

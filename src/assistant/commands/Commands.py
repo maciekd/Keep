@@ -34,7 +34,7 @@ from assistant.FileShelf import FileShelf, ShelfFile, KIND_IMAGE, KIND_PDF, KIND
 from assistant.Notifier import SecretRejected, notifier
 from assistant.SystemNote import system_note
 from assistant.Telemetry import Telemetry
-from .CommandEcho import StreamEcho, describe_completion
+from .CommandEcho import OwnEcho, describe_completion
 from assistant.integration import CameraProvider as cameras
 from assistant.integration import VehicleProvider as vehicles
 from assistant.integration.music import MusicSystem as music
@@ -2709,8 +2709,8 @@ class Commands:
     @staticmethod
     def _complete_echo(echo, detail: str, result=None):
         try:
-            if isinstance(echo, StreamEcho):
-                echo.complete(detail)
+            if isinstance(echo, OwnEcho):
+                echo.complete(detail, result)
             else:
                 notifier().complete_command_notification(echo, detail, result)
         except Exception as e:

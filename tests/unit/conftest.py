@@ -428,6 +428,14 @@ def isolated_imessage_chat_state(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True, scope="session")
+def isolated_check_records(tmp_path_factory):
+    """No unit test writes into the install's cache/checks — what the commands of the real
+    autonomous checks handed back: a check a test records keeps its files in a scratch folder."""
+    from assistant.agents.CheckRecord import CheckRecord
+    CheckRecord.FOLDER = tmp_path_factory.mktemp("checks")
+
+
+@pytest.fixture(autouse=True, scope="session")
 def isolated_app_chat_transcript(tmp_path_factory):
     """No unit test reads or writes the install's cache/app_chat.json — what the phones show of
     the owner's chat, with its photos beside it: an app interface the launcher builds keeps its

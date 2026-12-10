@@ -4,7 +4,7 @@ from typing import Generator
 
 import httpx
 
-from .AbstractLLM import AbstractLLM, LLMRefusalError, api_error_message, Thinking
+from .AbstractLLM import AbstractLLM, LLMRefusalError, api_error_message, note_thinking, Thinking
 from .CancellableConnection import CancellableConnection
 from .LLMUsage import LLMUsage
 from anthropic import Anthropic, APIConnectionError, APIStatusError, DefaultHttpxClient
@@ -505,9 +505,11 @@ class ClaudeLLM(AbstractLLM):
             trace("Claude thought, no summary came back")
 
     def _trace_thinking_blocks(self, content):
-        """The thinking of a reply that arrived whole, one trace per thinking block."""
+        """The thinking of a reply that arrived whole, one trace per thinking block — and kept
+        for the caller that shows it (`take_thinking`)."""
         summaries = [getattr(block, 'thinking', '') or '' for block in content
                      if getattr(block, 'type', None) == 'thinking']
+        note_thinking("\n\n".join(summary.strip() for summary in summaries if isinstance(summary, str) and summary.strip()))
         if not summaries:
             trace("Claude replied without thinking")
         for summary in summaries:

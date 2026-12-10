@@ -10,7 +10,15 @@ from common.logging import trace
 _order = itertools.count(1)
 
 
-class StreamEcho:
+class OwnEcho:
+    """A command's echo that takes its ending itself, where a chat's goes through the notifier:
+    `complete` is told how the command ended and what it handed back for the model."""
+
+    def complete(self, detail: str, result=None):
+        raise NotImplementedError
+
+
+class StreamEcho(OwnEcho):
     """A command's echo on the text stream of the spoken request that ran it (the Keep app's
     voice mode reads it beside the reply's text): one `command` line as the command starts
     and one as it ends, under one id. `item` is the app chat's `command` item without
@@ -25,8 +33,8 @@ class StreamEcho:
         self._publish = publish
         self._send("running", "")
 
-    def complete(self, detail: str):
-        # The contract carries no verdict, only describe_completion's words.
+    def complete(self, detail: str, result=None):
+        # The contract carries no verdict, only describe_completion's words — and no result.
         self._send("failed" if detail.startswith("failed") else "done", detail)
 
     def _send(self, state: str, detail: str):

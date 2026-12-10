@@ -254,6 +254,19 @@ class FloxyDatabase:
                 ON history(source, role)
             ''')
 
+            # The autonomous checks as a screen shows them (assistant/agents/CheckRecord.py): what each
+            # thought and ran. A table of its own and never a history row — the LLM does not read it.
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS checks (
+                    id TEXT PRIMARY KEY,
+                    started REAL NOT NULL,
+                    ended REAL,
+                    outcome TEXT NOT NULL DEFAULT '',
+                    record TEXT NOT NULL
+                )
+            ''')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_checks_started ON checks(started)')
+
             # Where every feed (iMessage, Telegram, ...) got to: FeedRunner's only state.
             cursor.execute('''
                 CREATE TABLE IF NOT EXISTS feeds (
@@ -612,6 +625,87 @@ class FloxyDatabase:
             except sqlite3.Error as e:
                 error(f"Error counting history entries from {source}: {e}")
                 raise
+
+    def system_history(self, before: float | None = None, limit: int = 100, since: float | None = None,
+                       source: str | None = None, row_id: int | None = None) -> List[dict]:
+        """The system rows — what the feeds and the server itself wrote — newest first, at most
+        `limit` of them: the ones before `before`, from `since` on, of `source` alone when one is
+        named, or the one of `row_id`. Each with its `id`."""
+        where, values = ["role = 'system'"], []
+        for clause, value in (("timestamp < ?", before), ("timestamp >= ?", since), ("source = ?", source),
+                              ("id = ?", row_id)):
+            if value is not None:
+                where.append(clause)
+                values.append(value)
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(f'SELECT id, content, timestamp, source FROM history WHERE {" AND ".join(where)} '
+                                        f'ORDER BY timestamp DESC, id DESC LIMIT ?', (*values, limit)).fetchall()
+                    return [dict(row) for row in rows]
+            except sqlite3.Error as e:
+                error(f"Error reading the system rows of the history: {e}")
+                return []
+
+    def save_check(self, check_id: str, started: float, ended: float | None, outcome: str, record: str) -> None:
+        """One autonomous check as it stands, written anew at each change of it."""
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.execute('INSERT OR REPLACE INTO checks (id, started, ended, outcome, record) VALUES (?, ?, ?, ?, ?)',
+                                 (check_id, started, ended, outcome, record))
+                    conn.commit()
+            except sqlite3.Error as e:
+                error(f"Error saving the check {check_id}: {e}")
+
+    def checks(self, before: float | None = None, limit: int = 50, since: float | None = None,
+               check_id: str | None = None) -> List[dict]:
+        """The recorded checks, newest first, at most `limit` of them: the ones started before
+        `before`, from `since` on, or the one of `check_id`."""
+        where, values = ["1 = 1"], []
+        for clause, value in (("started < ?", before), ("started >= ?", since), ("id = ?", check_id)):
+            if value is not None:
+                where.append(clause)
+                values.append(value)
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(f'SELECT id, started, ended, outcome, record FROM checks WHERE {" AND ".join(where)} '
+                                        f'ORDER BY started DESC LIMIT ?', (*values, limit)).fetchall()
+                    return [dict(row) for row in rows]
+            except sqlite3.Error as e:
+                error(f"Error reading the recorded checks: {e}")
+                return []
+
+    def end_open_checks(self, outcome: str, ended: float, keep: str = "") -> int:
+        """Every check still without an outcome — but `keep`, the one running — is given
+        `outcome`: a server that stopped mid-check never wrote one. Returns how many."""
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    closed = conn.execute("UPDATE checks SET outcome = ?, ended = ? WHERE outcome = '' AND id != ?",
+                                          (outcome, ended, keep)).rowcount
+                    conn.commit()
+                    return closed
+            except sqlite3.Error as e:
+                error(f"Error ending the checks left open: {e}")
+                return 0
+
+    def delete_checks(self, before: float | None = None, check_id: str | None = None) -> List[str]:
+        """Forgets the checks started before `before`, or the one of `check_id`; returns their ids."""
+        clause, value = ("started < ?", before) if check_id is None else ("id = ?", check_id)
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    gone = [row[0] for row in conn.execute(f'SELECT id FROM checks WHERE {clause}', (value,)).fetchall()]
+                    conn.execute(f'DELETE FROM checks WHERE {clause}', (value,))
+                    conn.commit()
+                    return gone
+            except sqlite3.Error as e:
+                error(f"Error forgetting recorded checks: {e}")
+                return []
 
     def last_dialog_turn(self, skip_source: str | None = None) -> Optional[float]:
         """When somebody last said something to the assistant: the newest row whose role is a

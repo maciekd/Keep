@@ -55,7 +55,7 @@ from urllib.parse import urlparse
 import httpx
 from openai import OpenAI
 
-from .AbstractLLM import LLMPreempted, Thinking
+from .AbstractLLM import LLMPreempted, Thinking, note_thinking
 from .BackgroundSlot import BackgroundSlot
 from .CacheBreakTracker import CacheBreakTracker
 from .ChatGPTLLM import ChatGPTLLM
@@ -667,6 +667,7 @@ class OpenAICompatibleLLM(ChatGPTLLM):
         reasoning = getattr(message, 'reasoning_content', None) or ""
         if reasoning:
             fine(f"{self.LABEL} thought:\n{reasoning.strip()}")
+        note_thinking(reasoning if isinstance(reasoning, str) else "")
         self._log_usage(getattr(response, 'usage', None), started, len(reasoning))
         late(getattr(response, 'usage', None))
         calls = getattr(message, 'tool_calls', None) or []

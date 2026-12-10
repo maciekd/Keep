@@ -1,3 +1,4 @@
+import threading
 import time
 import traceback
 from abc import ABC, abstractmethod
@@ -8,6 +9,24 @@ from common.logging import error, trace
 from assistant.commands.formats.CommandFormat import CommandFormat
 from assistant.commands.formats.KeepFormat import KeepFormat
 from .LLMUsage import LLMUsage
+
+
+# What the model thought before the blocking reply a thread last received, where the backend
+# hands that over beside the reply (Claude's thinking summary, a local server's reasoning). It
+# is no part of the reply: a caller that shows it — the autonomous check's record — takes it.
+_thought = threading.local()
+
+
+def note_thinking(text: str) -> None:
+    """A backend's: the thinking of the blocking reply this thread is about to hand back."""
+    _thought.text = (text or "").strip()
+
+
+def take_thinking() -> str:
+    """The thinking of the blocking reply this thread last received, once: "" from a backend
+    that hands none over, and for a second asking."""
+    text, _thought.text = getattr(_thought, "text", ""), ""
+    return text
 
 
 class Thinking(IntEnum):

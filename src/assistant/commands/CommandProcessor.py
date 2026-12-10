@@ -9,7 +9,7 @@ from common.DevelopmentConfig import LOCAL_DEVELOPMENT_MODE
 from .CommandParser import CommandParser
 from .formats.CommandFormats import CommandFormats
 from .formats.RescueFormat import RescueFormat
-from .CommandEcho import StreamEcho, describe_completion
+from .CommandEcho import OwnEcho, StreamEcho, describe_completion
 from .Commands import Commands
 from common.logging import error, trace, info, note, fine, masked_for_log
 from assistant.AssistantEvents import CommandQueued, CommandRan, Thinking, ThinkingDone, observers
@@ -155,6 +155,9 @@ class CommandProcessor:
         # the queue drains, so no lock is needed. A fresh CommandProcessor is built per
         # LLM round, which keeps both round-scoped.
         self.executed_commands: list[str] = []
+        # An autonomous check's record of itself (agents/CheckRecord): given the commands
+        # the check runs, which are echoed to no chat. None for anything else.
+        self.echo_record = None
         # The names of the executed ones that handed nothing back — run inline, or in the
         # background without output (Commands._finish_one, under its bg_lock): the round's
         # result holds nothing of theirs, so a follow-up round names them under it.
@@ -323,8 +326,8 @@ class CommandProcessor:
     @staticmethod
     def _complete_echo(echo, detail: str, result=None):
         try:
-            if isinstance(echo, StreamEcho):
-                echo.complete(detail)
+            if isinstance(echo, OwnEcho):
+                echo.complete(detail, result)
             else:
                 notifier().complete_command_notification(echo, detail, result)
         except Exception as e:
@@ -338,7 +341,7 @@ class CommandProcessor:
         profile = self._profile_for(dialog_manager)
         if dialog_manager is None:
             trace(f"Skipping the chat echo for autonomous command {command_name}({params_display})")
-            return None
+            return self._echo_to_record(command_name, params)
         if not profile.command_notifications:
             return self._echo_on_text_stream(command_name, params, params_display, dialog_manager, profile)
         try:
@@ -354,6 +357,18 @@ class CommandProcessor:
             return handle
         except Exception as e:
             error(f"Failed to send command notification: {e}")
+            return None
+
+    # Runs on: command worker thread. An autonomous check's commands are echoed to nobody; the
+    # check's record (`echo_record`, the processor's while a recorded check runs) keeps them.
+    def _echo_to_record(self, command_name: str, params):
+        if self.echo_record is None:
+            return None
+        try:
+            text = self.commands.echo_text(command_name, params)
+            return self.echo_record.command(command_name, text, self.commands.echo_body(command_name, params)) if text else None
+        except Exception as e:
+            error(f"Failed to put the command in the check's record: {e}")
             return None
 
     # Runs on: command worker thread. The Keep app's voice mode shows what a spoken request

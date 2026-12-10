@@ -35,21 +35,19 @@ which the transcript is built with.
 
 The item kinds and their fields are a contract with the apps (`docs/plans/APP_CHAT_PLAN.md`).
 """
-import base64
-import io
 import threading
 import time
 from html import escape
 from typing import Any, Callable, Optional
 
 from assistant.ChannelProfile import SOURCE_APP
+from assistant.commands import CommandResult
 from assistant.commands.DebugCommands import DebugCommands
 from assistant import Destinations
 from assistant.Destinations import plain_text
 from assistant.Telemetry import Telemetry
 from common.ConfigManager import config
 from common.logging import error, info, trace
-from common.vault.Redactor import redact_for_storage
 from interfaces.app.Chats import IDLE_SECONDS, Arrival
 from interfaces.app.Devices import Devices
 from interfaces.app.Push import Sender
@@ -91,8 +89,6 @@ STATE_DONE = "done"
 STATE_FAILED = "failed"
 
 # The most of a command's result an app is shown; what is cut says how long the whole was.
-RESULT_CHARS = 100_000
-RESULT_CUT = "\n\n[… cut here: the whole result is {chars:,} characters]"
 
 # What stands over a question's notification; its text is the question's title, never more.
 APPROVAL_NEEDED = "Approval needed"
@@ -871,19 +867,7 @@ class AppTransport(ChatTransport):
 
     @staticmethod
     def _picture_facts(data: bytes) -> tuple[str, int, int]:
-        """The file extension and the size of a picture, so an app can lay it out before
-        the bytes arrive; a JPEG of unknown size when it cannot be read."""
-        try:
-            from PIL import Image
-            with Image.open(io.BytesIO(data)) as picture:
-                extension = {"JPEG": "jpg", "PNG": "png", "GIF": "gif", "WEBP": "webp"}.get(picture.format or "")
-                if extension:
-                    return extension, picture.width, picture.height
-                trace(f"App chat: a picture in the format {picture.format}, served as it is")
-                return "jpg", picture.width, picture.height
-        except Exception as e:
-            info(f"App chat: could not read a picture's size ({e}), sent without one")
-            return "jpg", 0, 0
+        return CommandResult.picture_facts(data)
 
     def begin_draft(self, conversation) -> AppDraft:
         with self._turns:
@@ -948,37 +932,11 @@ class AppTransport(ChatTransport):
 
     @staticmethod
     def _result_parts(result) -> tuple[str, list[bytes]]:
-        """The text and the pictures of a result: a text as it is, a block list's texts with
-        a blank line between them and its images as their bytes."""
-        if isinstance(result, str):
-            return result.strip(), []
-        if not isinstance(result, list):
-            if result is not None:
-                trace(f"App chat: a result that is neither text nor blocks ({type(result).__name__}), not kept")
-            return "", []
-        texts, pictures = [], []
-        for block in result:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "image":
-                data = base64.b64decode(block.get("source", block).get("data", ""))
-                if data:
-                    pictures.append(data)
-                else:
-                    trace("App chat: an image of a result without bytes, left out")
-            elif block.get("text", "").strip():
-                texts.append(block["text"].strip())
-        return "\n\n".join(texts), pictures
+        return CommandResult.parts(result)
 
     @staticmethod
     def _result_file(text: str) -> bytes:
-        """A result's text as its file holds it: every vault value as its placeholder, and
-        cut where it is longer than an app is shown."""
-        text = redact_for_storage(text)
-        if len(text) > RESULT_CHARS:
-            info(f"App chat: a result of {len(text)} chars is kept as its first {RESULT_CHARS}")
-            text = text[:RESULT_CHARS] + RESULT_CUT.format(chars=len(text))
-        return text.encode("utf-8")
+        return CommandResult.stored_text(text)
 
     def set_status_line(self, conversation, html: Optional[str]) -> None:
         if html:

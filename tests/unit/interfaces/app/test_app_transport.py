@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from assistant.AssistantEvents import Done, RoundEnd, Thinking, ThinkingDone, Token
+from assistant.commands import CommandResult
 from interfaces.app import AppTransport as app_transport
 from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
@@ -524,21 +525,21 @@ class TestCommandResults:
         assert command["result"] == "" and len(command["images"]) == 1
 
     def test_a_vault_value_is_its_placeholder_in_the_file(self, hub, transcript, monkeypatch):
-        monkeypatch.setattr(app_transport, "redact_for_storage",
+        monkeypatch.setattr(CommandResult, "redact_for_storage",
                             lambda text: text.replace("hunter2", "{{secret:gate-code}}"))
         command = run_command(hub, "done after 1s", "The gate code is hunter2.")
         text = kept(transcript, command["result"])[0].decode("utf-8")
         assert "hunter2" not in text and "{{secret:gate-code}}" in text
 
     def test_a_result_longer_than_an_app_is_shown_is_cut_and_says_its_whole_size(self, hub, transcript, monkeypatch):
-        monkeypatch.setattr(app_transport, "RESULT_CHARS", 50)
+        monkeypatch.setattr(CommandResult, "RESULT_CHARS", 50)
         command = run_command(hub, "done after 1s", "å" * 12_345)
         text = kept(transcript, command["result"])[0].decode("utf-8")
         assert text.startswith("å" * 50) and text.count("å") == 50
         assert "12,345" in text
 
     def test_a_result_at_the_limit_is_kept_whole(self, hub, transcript, monkeypatch):
-        monkeypatch.setattr(app_transport, "RESULT_CHARS", 50)
+        monkeypatch.setattr(CommandResult, "RESULT_CHARS", 50)
         command = run_command(hub, "done after 1s", "x" * 50)
         assert kept(transcript, command["result"])[0] == b"x" * 50
 
