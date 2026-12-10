@@ -1,4 +1,5 @@
 """The file shelf: the ids, the same bytes twice, the limits, a restart, a source of its own ids."""
+import json
 import stat
 
 import pytest
@@ -296,3 +297,42 @@ class TestTheProcessShelf:
     def test_the_process_shelf_of_a_test_is_empty_and_under_its_tmp_folder(self, tmp_path):
         own = FileShelf.shared()
         assert own.files() == [] and own.directory.is_relative_to(tmp_path)
+
+
+@pytest.mark.unit
+class TestAFileToldFromItsBytes:
+    @pytest.mark.parametrize("data, kind", [
+        (b"GIF89a" + b"\x00" * 20, Shelf.KIND_IMAGE),
+        (b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 20, Shelf.KIND_IMAGE),
+        (b"\x00\x00\x00\x18ftypheic" + b"\x00" * 20, Shelf.KIND_IMAGE),
+        (b"\x00\x00\x00\x18ftypisom" + b"\x00" * 20, Shelf.KIND_VIDEO),
+        (b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 20, Shelf.KIND_OTHER),
+    ], ids=["gif", "webp", "heic", "mp4", "wav"])
+    def test_a_nameless_untyped_file_is_sent_on_as_what_its_first_bytes_say(self, shelf, data, kind):
+        """A chat photo or a feed's clip often arrives without a name or a type; `send_file`
+        and a chat's default choose photo, video or document by the kind."""
+        assert shelf.put(data, mime_type="application/octet-stream").kind == kind
+
+
+@pytest.mark.unit
+class TestAnIndexOfAnotherShape:
+    WHOLE = {"name": "invoice.pdf", "type": "application/pdf", "size": 5, "origin": "", "put": 1_800_000_000.0,
+             "hash": "0" * 64, "stored": "1-invoice.pdf"}
+
+    @pytest.mark.xfail(strict=True, reason="FileShelf._load checks the index's outer shape only: an entry that is no "
+                                           "dict or lacks `stored` or `put` raises out of the constructor — which "
+                                           "Assistant.__init__ calls —, and one that lacks `hash` makes every later put fail")
+    @pytest.mark.parametrize("entry", [
+        "invoice.pdf",
+        {key: value for key, value in WHOLE.items() if key != "stored"},
+        {key: value for key, value in WHOLE.items() if key != "hash"},
+    ], ids=["no dict", "no stored", "no hash"])
+    def test_an_entry_of_another_shape_costs_no_start_and_no_later_file(self, folder, clock, entry):
+        """The index is valid JSON here, as an older or half-edited one would be: the shelf is
+        built by the Assistant's constructor, so it has to come up, and go on taking files
+        under ids it never handed out."""
+        folder.mkdir()
+        (folder / "1-invoice.pdf").write_bytes(b"%PDF-")
+        (folder / Shelf.INDEX_NAME).write_text(json.dumps({"counter": 1, "files": {"1": entry}}))
+        shelf = FileShelf(folder, clock=clock)
+        assert shelf.put(PDF, "new.pdf").number > 1

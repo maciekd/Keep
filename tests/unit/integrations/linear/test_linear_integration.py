@@ -196,6 +196,13 @@ class TestCreate:
             linear(api, default_team="ENG").create("Login redirect loops")
 
 
+    def test_a_named_team_of_a_project_with_several_outranks_the_default(self):
+        api = FakeLinear(CreateIssue=self.created())
+        linear(api, default_team="ENG").create("Move the runbooks", team="operations", project="migration")
+        assert api.sent("CreateIssue")[0]["input"] == {"teamId": "team-ops", "title": "Move the runbooks",
+                                                       "projectId": "project-migration"}
+
+
 class TestUpdate:
     def api(self, team_id="team-ops"):
         return FakeLinear(IssueTeam={"issue": {"id": "uuid-7", "identifier": "OPS-7", "team": {"id": team_id, "key": "OPS"}}},
@@ -259,12 +266,26 @@ class TestUpdate:
         assert not api.sent("UpdateIssue")
 
 
+    def test_a_state_for_an_issue_in_a_team_the_key_does_not_see_writes_nothing(self):
+        """The issue can be read (it is shared with the user) while its team is none of theirs:
+        there is no workflow to find the state in, and no other team's state may be sent."""
+        api = self.api(team_id="team-design")
+        with pytest.raises(UnknownName, match="OPS-7"):
+            linear(api).update("OPS-7", "Done")
+        assert not api.sent("UpdateIssue")
+
+
 class TestComment:
     def test_the_comment_goes_to_the_issue_by_its_identifier(self):
         api = FakeLinear(Comment={"commentCreate": {"success": True, "comment": {"url": "https://linear.example/ENG-7#c1"}}})
         text = linear(api).comment("eng-7", " Fixed in the last build. ")
         assert api.sent("Comment")[0]["input"] == {"issueId": "ENG-7", "body": "Fixed in the last build."}
         assert "https://linear.example/ENG-7#c1" in text
+
+    def test_a_comment_linear_did_not_confirm_is_an_error_not_a_success(self):
+        api = FakeLinear(Comment={"commentCreate": {"success": False, "comment": None}})
+        with pytest.raises(LinearError, match="ENG-7"):
+            linear(api).comment("ENG-7", "Fixed in the last build.")
 
     def test_an_empty_comment_is_not_posted(self):
         api = FakeLinear()

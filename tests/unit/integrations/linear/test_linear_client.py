@@ -142,3 +142,22 @@ def test_an_outage_of_the_storage_is_a_linear_error_not_a_crash(failure):
         LinearClient(KEY).asset(STORED, 1024)
     with patch.object(module.requests, "put", side_effect=failure), pytest.raises(LinearError):
         LinearClient(KEY).upload(SIGNED, b"x", "image/png", {})
+
+
+def test_a_request_the_keys_permissions_do_not_allow_is_told_apart_from_a_refused_key():
+    """A read-only key filing an issue: the key is fine, so the answer must not send the user to config.yaml."""
+    payload = refusal("FORBIDDEN", "forbidden", "You don't have permission to create issues in this team.")
+    with answering(200, payload), pytest.raises(LinearError) as raised:
+        LinearClient(KEY).run("mutation CreateIssue { issueCreate { success } }")
+    assert "permission to create issues" in str(raised.value) and "linear.api_key" not in str(raised.value)
+
+
+def test_an_answer_with_neither_data_nor_errors_is_a_linear_error():
+    with answering(502, {"message": "Bad gateway"}), pytest.raises(LinearError, match="502"):
+        LinearClient(KEY).run("query Viewer { viewer { id } }")
+
+
+def test_without_a_key_no_stored_file_is_asked_for():
+    with stored([b"x"]) as get, pytest.raises(LinearError, match="linear.api_key"):
+        LinearClient("").asset(STORED, 1024)
+    get.assert_not_called()
