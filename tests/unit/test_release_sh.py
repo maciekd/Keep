@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from .git_sandbox import History, _program, empty_repo, git, git_env, signing_key, spawn
+from .git_sandbox import History, _program, empty_repo, git_env, signing_key, spawn, tagged_commit
 
 RELEASE_SH = Path(__file__).resolve().parents[2] / 'scripts' / 'release.sh'
 
@@ -80,6 +80,18 @@ class Repos:
         (self.dev / '.git' / 'refs' / 'heads' / 'release').unlink(missing_ok=True)
         return hashes
 
+    def fetched(self):
+        """The clone has fetched already: origin's branches stand in it as origin/…, and the
+        script's own `git fetch` is answered by a bash function and brings nothing. The fetch
+        is four processes (git, a shell, upload-pack, the connectivity rev-list) of a run
+        whose test reads something else; the tests without this call run the real one."""
+        heads = self.origin / 'refs' / 'heads'
+        tracking = self.dev / '.git' / 'refs' / 'remotes' / 'origin'
+        tracking.mkdir(parents=True)
+        for ref in heads.iterdir():
+            shutil.copy(ref, tracking / ref.name)
+        self.env = {**self.env, 'BASH_FUNC_git%%': '() { [ "$1" = fetch ] || command git "$@"; }'}
+
     def keep_local(self) -> list[str]:
         return self.history.write(self.dev)
 
@@ -96,11 +108,11 @@ class Repos:
 
     def origin_state(self) -> tuple[str | None, dict[str, str]]:
         """Where origin's `release` branch is (None without one) and the commit each tag names."""
-        out = git(self.origin, 'for-each-ref', '--format=%(refname) %(objectname) %(*objectname)',
-                  'refs/heads/release', 'refs/tags')
-        refs = {ref: hashes for ref, *hashes in (line.split() for line in out.splitlines())}
-        tags = {ref.removeprefix('refs/tags/'): hashes[-1] for ref, hashes in refs.items() if ref.startswith('refs/tags/')}
-        return refs.get('refs/heads/release', [None])[0], tags
+        release = self.origin / 'refs' / 'heads' / 'release'
+        tags = self.origin / 'refs' / 'tags'
+        return (release.read_text().strip() if release.exists() else None,
+                {tag.name: tagged_commit(self.origin, tag.read_text().strip())
+                 for tag in (tags.iterdir() if tags.exists() else ())})
 
 
 @pytest.fixture
@@ -137,6 +149,7 @@ class TestRefusals:
         repos.push()
         repos.history.tag('v2026.09.2', 1, 'wrong')     # in the clone only, and on the first commit
         repos.keep_local()
+        repos.fetched()
         result = repos.release('--dry-run')
         assert result.returncode != 0
         assert 'v2026.09.2' in result.stderr
@@ -161,6 +174,7 @@ class TestSigning:
         repos.history.commit(datetime(2026, 9, 1, 12, tzinfo=timezone.utc), 'feat: signers',
                              {'res/release_signers': signing_key('maintainer')[1]})
         repos.push()
+        repos.fetched()
         result = repos.release(note=False)
         assert result.returncode != 0
         assert 'v2026.09.1' in result.stderr
@@ -200,6 +214,7 @@ class TestIgnoredCommits:
         repos.released('v2026.08.1')
         repos.commits('2026.09')
         first, _ = repos.push()
+        repos.fetched()
         result = repos.release('--dry-run', '--ignore-commits', first[:7])
         assert result.returncode != 0
         assert first[:7] in result.stderr
@@ -244,6 +259,7 @@ class TestReachBack:
         repos.history.tag('v2026.09.2', 2, 'Release v2026.09.2', when=datetime.now(timezone.utc))
         repos.commits('2026.09')
         repos.push()
+        repos.fetched()
 
     def test_the_days_second_release_covers_the_commits_of_its_first(self, repos):
         self._two_releases_today(repos)
@@ -268,6 +284,7 @@ class TestGuidance:
         repos.released('v2026.10.1', today=True)
         repos.commits('2026.10')
         tip = repos.push()[-1]
+        repos.fetched()
         result = repos.release('--dry-run', 'dont', 'mention', 'the', 'plumber')
         assert result.returncode == 0, result.stderr
         assert f'Releasing v2026.10.2 ({tip[:7]}' in result.stdout
@@ -280,6 +297,7 @@ class TestGuidance:
         repos.released('v2026.10.1', today=True)
         repos.commits('2026.10', '2026.10')
         _, second, _ = repos.push()
+        repos.fetched()
         result = repos.release('--dry-run', second[:7], 'keep', 'it', 'short')
         assert result.returncode == 0, result.stderr
         assert f'Releasing v2026.10.2 ({second[:7]}' in result.stdout

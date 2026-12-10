@@ -333,3 +333,45 @@ class TestGatheringThroughTheMonitor:
 
         assert MailAccess.current().accounts == []
         assert MailAccess.current().fetch_latest() == HINT
+
+
+@pytest.mark.unit
+class TestMark:
+    def test_each_account_gets_its_own_ids_in_one_call(self):
+        gmail, icloud = _account("gmail", "GM"), _account("icloud", "IC")
+        gmail.mark.return_value = "GM-DG: marked read\nGM-DH: marked read"
+        icloud.mark.return_value = "IC-AA: marked read"
+
+        result = MailAccess([gmail, icloud]).mark(["GM-DG", "IC-AA", "GM-DH"], True)
+
+        gmail.mark.assert_called_once_with(["GM-DG", "GM-DH"], True)
+        icloud.mark.assert_called_once_with(["IC-AA"], True)
+        assert len(result.splitlines()) == 3
+
+    def test_an_id_without_a_known_prefix_is_reported_and_the_rest_still_marked(self):
+        gmail, icloud = _account("gmail", "GM"), _account("icloud", "IC")
+        gmail.mark.return_value = "GM-DG: marked unread"
+
+        result = MailAccess([gmail, icloud]).mark(["42", "GM-DG"], False)
+
+        gmail.mark.assert_called_once_with(["GM-DG"], False)
+        icloud.mark.assert_not_called()
+        assert any(line.startswith("42:") for line in result.splitlines())
+        assert "GM-DG: marked unread" in result
+
+    def test_a_single_account_takes_a_bare_id(self):
+        gmail = _account("gmail", "GM")
+        gmail.mark.return_value = "GM-42: marked read"
+
+        assert MailAccess([gmail]).mark(["42"], True) == "GM-42: marked read"
+        gmail.mark.assert_called_once_with(["42"], True)
+
+    def test_without_an_account_the_setup_hint_answers(self):
+        assert MailAccess([]).mark(["GM-AA"], True) == HINT
+
+    def test_no_id_reaches_no_account(self):
+        gmail = _account("gmail", "GM")
+
+        MailAccess([gmail]).mark([" "], True)
+
+        gmail.mark.assert_not_called()

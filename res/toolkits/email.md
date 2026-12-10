@@ -21,6 +21,12 @@ Then you can read the email using:
 
 A read email comes with the text of its PDF attachments and a description of its pictures and videos.
 
+Reading an email leaves it unread. To mark emails read or unread:
+`mark_email(email_ids: str, state: str)`
+
+`email_ids` is one id or several separated by spaces, `state` is `read` or `unread`, e.g.
+`mark_email("PE-AB WO-AC", "read")`. The result has one line per id.
+
 To see every available folder/label (so you pick a real destination instead of guessing):
 `list_folders()`
 
@@ -41,4 +47,4 @@ default is the account the config names (`mail.send_from`), else the first one. 
 account's Sent folder, so the user finds it in their mail client. `files` attaches files by their ids, 20 MB in all.
 
 ### Stop-and-wait
-`latest_email`, `search_email`, `read_email`, `move_email`, `list_folders` return data: emit them and stop generating; the result arrives in the next round.
+`latest_email`, `search_email`, `read_email`, `mark_email`, `move_email`, `list_folders` return data: emit them and stop generating; the result arrives in the next round.

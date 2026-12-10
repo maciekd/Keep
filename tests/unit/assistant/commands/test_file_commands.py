@@ -10,6 +10,7 @@ from PIL import Image
 from assistant.ChannelProfile import profile_for
 from assistant.commands import Toolkits
 from assistant.commands.Commands import Commands
+from assistant.FileShelf import ShelfFile
 from common.Paths import RES_DIR
 
 PDF = b"%PDF-1.7 invoice 4711"
@@ -128,7 +129,7 @@ class TestSendFile:
         assert chat.mock_calls == []
 
     def test_a_picture_goes_out_as_a_jpeg_at_the_sending_size_with_its_caption(self, commands, shelf, chat):
-        put = shelf.put(picture(4000, 2000), "garden.png", "image/png")
+        put = shelf.put(picture(2100, 30), "garden.png", "image/png")
         assert commands._run_send_file(put.ref, "  here you go  ") == ""
         data, name, mime_type = chat.send_file.call_args.args
         assert chat.send_file.call_args.kwargs == {"caption": "here you go"}
@@ -217,3 +218,29 @@ class TestSendFile:
     def test_the_echo_names_the_files_and_not_the_caption(self, commands, shelf):
         echo = commands.describe("send_file", ["file#3", "The invoice from Alice"])
         assert "file#3" in echo and "Alice" not in echo
+
+
+@pytest.mark.unit
+class TestFilesThatDoNotArrive:
+    def test_an_album_no_chat_took_is_reported_and_the_document_beside_it_still_goes(self, commands, shelf, chat):
+        chat.send_photo_album.return_value = False
+        one, two = shelf.put(picture(colour=(9, 9, 9)), "one.png"), shelf.put(picture(colour=(7, 7, 7)), "two.png")
+        invoice = shelf.put(PDF, "invoice.pdf", "application/pdf")
+        result = commands._run_send_file(f"{one.ref} {two.ref} {invoice.ref}", "from the trip")
+        assert result.startswith("send_file failed") and "invoice.pdf" not in result
+        chat.send_file.assert_called_once()
+        assert chat.send_file.call_args.args[:2] == (PDF, "invoice.pdf")
+
+    def test_a_file_that_cannot_be_read_is_said_so_and_the_others_are_still_shown(self, commands, shelf):
+        gone, notes = shelf.put(PDF, "invoice.pdf", "application/pdf"), shelf.put(b"Milk, bread and eggs.", "list.txt")
+        read = ShelfFile.data
+
+        def data(file):
+            if file.name == "invoice.pdf":
+                raise OSError(5, "Input/output error")
+            return read(file)
+
+        with patch.object(ShelfFile, "data", data):
+            result = commands._view_files(f"{gone.ref} {notes.ref}")
+        assert isinstance(result, str) and not result.startswith("view_file failed")
+        assert gone.label() in result and "Milk, bread and eggs." in result

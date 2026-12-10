@@ -7,6 +7,7 @@ from PIL import Image
 
 from assistant import Destinations, Reactivation
 from assistant.AssistantRequest import RequestContext
+from assistant.FileShelf import ShelfFile
 from assistant.commands.CommandProcessor import CommandProcessor
 from assistant.commands.Commands import Commands
 from assistant.commands.formats.CommandFormats import CommandFormats
@@ -260,7 +261,7 @@ class TestPostMessageWithFiles:
         assert [caption for *_, caption in self.files] == [""]
 
     def test_a_picture_goes_as_send_file_sends_one(self, commands, shelf):
-        garden = shelf.put(picture(4000, 2000), "garden.png", "image/png")
+        garden = shelf.put(picture(2100, 30), "garden.png", "image/png")
         commands.cmd_post_message("owner", "The garden", garden.ref)
         (data, name, mime_type, _), = self.files
         assert (name, mime_type) == ("garden.jpg", "image/jpeg")
@@ -330,6 +331,7 @@ class _Account(MailAccount):
     def _fetch(self, uid, folder): return None
     def _folders(self): return []
     def _move(self, uid, source, dest_folder): pass
+    def _set_seen(self, uids, folder, seen): return set()
     def _recent_from(self, sender_contains, limit): return []
     def check(self): return True
 
@@ -355,3 +357,85 @@ class TestMailAccessWithFiles:
         access = MailAccess([roomy, tight])
         assert access.files_problem([big], "Personal") == ""
         assert "Work" in access.files_problem([big], "Work")
+
+
+def unreadable(name: str):
+    """The shelved file called *name* fails to read, as one on a disk that gives out; the others read."""
+    read = ShelfFile.data
+
+    def data(file):
+        if file.name == name:
+            raise OSError(5, "Input/output error")
+        return read(file)
+    return patch.object(ShelfFile, "data", data)
+
+
+@pytest.fixture
+def owner_chat():
+    """The `owner` destination, keeping what it is handed; `texts_taken` False refuses a text."""
+    chat = Mock(texts=[], files=[], texts_taken=True)
+
+    def say(text):
+        chat.texts.append(text)
+        return chat.texts_taken
+
+    Destinations.clear()
+    Destinations.register(Destinations.Destination(
+        "owner", Destinations.KIND_CHAT, say,
+        send_file=lambda data, name, mime_type, caption: chat.files.append((name, caption)) or True))
+    yield chat
+    Destinations.clear()
+
+
+@pytest.mark.unit
+class TestIdsSplitAtTheirCommas:
+    """Keep's own format splits an unquoted argument at its commas: `file#1, file#2` arrives as
+    two arguments, as an under-quoted body or caption does — and `send_file` takes them so."""
+
+    @staticmethod
+    def _read(call: str) -> list[str]:
+        (_name, params, _display), _rest = CommandFormats.by_name("keep")(Commands.command_names()).extract(call)
+        return params
+
+    @pytest.mark.xfail(strict=True, reason="Commands._mail_arguments takes one tail argument as the files: of ids "
+                                           "split at their commas only the last is attached, and the others are "
+                                           "written into the mail's body")
+    def test_send_email_attaches_every_file_and_leaves_the_body_as_written(self, commands, mail, shelf):
+        first, second = shelf.put(PDF, "invoice.pdf"), shelf.put(ZIP, "photos.zip")
+        commands.run("send_email", self._read(
+            f"send_email(bob@example.com, Both files, Here they are, {first.ref}, {second.ref})"))
+        assert mail.send.call_args.args[2] == "Here they are"
+        assert [f.ref for f in mail.send.call_args.kwargs["files"]] == [first.ref, second.ref]
+
+    @pytest.mark.xfail(strict=True, reason="Commands.cmd_post_message takes its last argument alone as the files: of "
+                                           "ids split at their commas only the last is posted, and the others are "
+                                           "written into the caption")
+    def test_post_message_posts_every_file_under_the_caption_as_written(self, commands, shelf, owner_chat):
+        first, second = shelf.put(PDF, "invoice.pdf", "application/pdf"), shelf.put(ZIP, "photos.zip", "application/zip")
+        commands.run("post_message", self._read(f"post_message(owner, Both files, {first.ref}, {second.ref})"))
+        assert owner_chat.files == [("invoice.pdf", "Both files"), ("photos.zip", "")]
+
+
+@pytest.mark.unit
+class TestAPostThatCannotGo:
+    def test_a_text_sent_ahead_that_the_chat_refuses_takes_no_file_with_it(self, commands, shelf, owner_chat):
+        """A text too long for a caption goes first as a message of its own: when that is not
+        taken, the files do not arrive alone and unexplained."""
+        owner_chat.texts_taken = False
+        invoice = shelf.put(PDF, "invoice.pdf", "application/pdf")
+        result = commands.cmd_post_message("owner", "word " * Destinations.CAPTION_MAX_CHARS, invoice.ref)
+        assert result.startswith("post_message failed")
+        assert len(owner_chat.texts) == 1 and owner_chat.files == []
+
+    def test_a_file_that_cannot_be_read_from_the_shelf_posts_nothing_of_the_post(self, commands, shelf, owner_chat):
+        first, second = shelf.put(PDF, "invoice.pdf", "application/pdf"), shelf.put(ZIP, "photos.zip", "application/zip")
+        with unreadable("photos.zip"):
+            result = commands.cmd_post_message("owner", "Both files", f"{first.ref} {second.ref}")
+        assert result.startswith("post_message failed")
+        assert owner_chat.texts == [] and owner_chat.files == [], "the readable file does not go without the other"
+
+    def test_a_refusal_hook_that_raises_leaves_the_decision_to_the_owner(self, commands):
+        """`refusal` is asked before the approval card: a hook that breaks must not turn into a
+        refusal nobody decided on, nor into a command that fails without its card."""
+        with patch.object(Commands, "refuse_send_email", side_effect=RuntimeError("the shelf is gone")):
+            assert commands.refusal("send_email", ["bob@example.com", "Hi", "Hello there"]) == ""

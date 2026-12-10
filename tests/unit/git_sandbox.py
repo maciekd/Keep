@@ -126,6 +126,11 @@ def files_at(repo: Path, commit: str, tree: str = '', prefix: str = '') -> dict[
     return files
 
 
+def tagged_commit(repo: Path, tag: str) -> str:
+    """The commit an annotated tag object names, read off the loose object."""
+    return _load(repo, tag).split(b'\n', 1)[0].split()[1].decode()
+
+
 @functools.cache
 def signing_key(name: str) -> tuple[Path, str]:
     """A throwaway ed25519 key that signs tags the way the maintainer's does (`gpg.format ssh`,

@@ -156,7 +156,7 @@ class Commands:
     # with the historical single-string signature.
     MULTI_PARAM_COMMANDS = frozenset({
         "send_email", "dim", "search_history", "show_history",
-        "browse_inspect", "browse_click_at", "browse_wait", "move_email", "latest_email", "vault_add",
+        "browse_inspect", "browse_click_at", "browse_wait", "move_email", "mark_email", "latest_email", "vault_add",
         "vault_request", "config_set", "load_toolkit", "pr_feedback", "server_logs",
         "load_watch", "save_watch", "delete_watch", "open_url", "google_news",
         "load_procedure", "save_procedure", "delete_procedure", "load_memo", "save_memo", "delete_memo",
@@ -754,6 +754,28 @@ class Commands:
 
     def cmd_move_email(self, email_id: str, dest_folder: str):
         self.background_command(self._email_provider.move, [email_id, dest_folder])
+
+    def cmd_mark_email(self, *args: str):
+        self.background_command(self._run_mark_email, list(args))
+
+    MAIL_STATES = {"read": True, "unread": False}
+
+    @classmethod
+    def _ids_and_state(cls, args) -> tuple[list[str], list[str]]:
+        """The email ids and the states ("read" / "unread") among the arguments, however the
+        ids were separated."""
+        words = [w.strip("\"'`") for a in args for w in re.split(r"[\s,]+", str(a or ""))]
+        words = [w for w in words if w]
+        return ([w for w in words if w.lower() not in cls.MAIL_STATES],
+                [w.lower() for w in words if w.lower() in cls.MAIL_STATES])
+
+    def _run_mark_email(self, *args: str) -> str:
+        """`mark_email(email_ids, state)`."""
+        ids, states = self._ids_and_state(args)
+        if len(set(states)) != 1 or not ids:
+            info(f"mark_email: unusable arguments {args!r}")
+            return "Usage: mark_email(email_ids, state) — the ids as listed, state read or unread."
+        return self._email_provider.mark(ids, self.MAIL_STATES[states[0]])
 
     def cmd_list_folders(self, parameter_string: str):
         self.background_command(self._email_provider.list_folders, parameter_string)
@@ -3031,6 +3053,13 @@ class Commands:
         if s:
             return f"Moving email '{s}' to {folder}"
         return f"Moving email to {folder}"
+    def describe_mark_email(self, p, params=None):
+        ids, states = self._ids_and_state(tuple(params) if params else (p,))
+        state = f" {states[0]}" if len(set(states)) == 1 else ""
+        subject = self._friendly_email_subject(ids[0]) if len(ids) == 1 else None
+        if subject:
+            return f"Marking email '{subject}'{state}"
+        return f"Marking {len(ids)} emails{state}" if len(ids) > 1 else f"Marking email{state}"
     def describe_list_folders(self, p):           return "Listing email folders"
     def describe_load_calendar(self, p):          return f"Looking at the calendar: {self._first_argument(p)}" if p.strip() else "Looking at a calendar"
     def describe_create_event(self, p):
