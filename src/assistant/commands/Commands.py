@@ -1542,7 +1542,7 @@ class Commands:
         number = pr.number
         return (f"\n\n**Try it:** say \"try PR #{number}\" and the server runs it as a trial. Then tell me whether it "
                 f"works — I post your verdict on the PR. A PR that was tried and has your feedback is much more "
-                f"likely to be merged, and fast.")
+                f"likely to be merged.")
 
     @staticmethod
     def _pr_outcome(label: str, report: str, pr: Optional[JobPullRequest], sent: bool) -> str:
