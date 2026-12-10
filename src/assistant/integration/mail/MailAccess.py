@@ -146,6 +146,30 @@ class MailAccess:
         return (f"Could not route email id '{email_id}' to a provider — "
                 f"use the prefixed id from the listing (e.g. {self._accounts[0].id_prefix}-AB).")
 
+    def mark(self, email_ids, seen: bool) -> str:
+        """Marks the emails read or unread, each in the account its id names; one line per id."""
+        if not self._accounts:
+            return HINT
+        email_ids = [str(i).strip() for i in email_ids if str(i).strip()]
+        if not email_ids:
+            info("Mail: mark asked for without an email id")
+            return "No email id given."
+        batches: dict[str, tuple[MailAccount, list[str]]] = {}
+        lines = []
+        for email_id in email_ids:
+            account = self._route(email_id)
+            if account is None and len(self._accounts) == 1:
+                account = self._accounts[0]
+            elif account is None:
+                info(f"Mail: cannot tell which account '{email_id}' is of")
+                lines.append(f"{email_id}: no account has this prefix — use the id as listed "
+                             f"(e.g. {self._accounts[0].id_prefix}-AB)")
+                continue
+            batches.setdefault(account.id_prefix, (account, []))[1].append(email_id)
+        for account, ids in batches.values():
+            lines.append(account.mark(ids, seen))
+        return "\n".join(lines)
+
     def subject_for(self, email_id) -> Optional[str]:
         if not self._accounts:
             return None

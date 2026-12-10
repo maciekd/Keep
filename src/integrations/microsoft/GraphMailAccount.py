@@ -214,6 +214,18 @@ class GraphMailAccount(MailAccount):
     def _move(self, uid: str, source: str, dest_folder: str) -> None:
         self._client.post(f"/me/messages/{uid}/move", {"destinationId": self._folder_id(dest_folder)})
 
+    def _set_seen(self, uids: List[str], folder: str, seen: bool) -> set:
+        done = set()
+        for uid in uids:
+            try:
+                self._client.patch(f"/me/messages/{uid}", {"isRead": seen})
+                done.add(uid)
+            except GraphError as e:
+                if e.status != 404:
+                    raise
+                trace(f"{self.name}: no message {uid} to mark")
+        return done
+
     def _recent_from(self, sender_contains: str, limit: int) -> list:
         since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         params = {"$filter": f"receivedDateTime ge {since}", "$orderby": "receivedDateTime desc",

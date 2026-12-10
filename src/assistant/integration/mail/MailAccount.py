@@ -1,4 +1,4 @@
-"""The mail account contract: one mailbox the assistant lists, searches, reads, moves and sends from.
+"""The mail account contract: one mailbox the assistant lists, searches, reads, marks, moves and sends from.
 
 Everything that is not the wire protocol lives here — the short ids the LLM sees (prefix +
 counter, cached per listing), the listing and body rendering, the attachment handling (PDF text,
@@ -179,6 +179,12 @@ class MailAccount(ABC):
     @abstractmethod
     def _move(self, uid: str, source: str, dest_folder: str) -> None:
         """Raises FolderNotFound for a folder the backend does not have."""
+        ...
+
+    @abstractmethod
+    def _set_seen(self, uids: List[str], folder: str, seen: bool) -> set:
+        """Marks the messages `uids` of `folder` read (`seen`) or unread; returns the uids that
+        are in that state afterwards — one the backend does not have is left out."""
         ...
 
     @abstractmethod
@@ -371,6 +377,51 @@ class MailAccount(ABC):
         except Exception as e:
             error(f"Failed to move {self.name} email {email_id}: {e}")
             return f"Error moving email: {e}"
+
+    def mark(self, email_ids, seen: bool) -> str:
+        """Marks previously-listed emails read or unread; one line per id says how it went. The
+        short ids are resolved against the folders they were listed from, one backend call per
+        folder — and one per mail where that call failed, so a bad id costs only itself."""
+        state = "read" if seen else "unread"
+        email_ids = list(dict.fromkeys(self._strip_prefix(str(i).strip()) for i in email_ids if str(i).strip()))
+        by_folder: Dict[str, Dict[str, str]] = {}
+        for email_id in email_ids:
+            by_folder.setdefault(self._folder_of(email_id), {})[email_id] = self._resolve_email_id(email_id)
+        outcome: Dict[str, str] = {}
+        for folder, uids in by_folder.items():
+            info(f"Marking {len(uids)} {self.name} email(s) {state} in '{folder}': UIDs {', '.join(uids.values())}")
+            try:
+                done = self._set_seen(list(uids.values()), folder, seen)
+                outcome.update({i: f"marked {state}" if uid in done else "not found" for i, uid in uids.items()})
+            except Exception as e:
+                error(f"Failed to mark {self.name} emails {state} in '{folder}': {e}")
+                if len(uids) == 1:
+                    outcome[next(iter(uids))] = f"failed: {e}"
+                    continue
+                for email_id, uid in uids.items():
+                    outcome[email_id] = self._mark_one(uid, folder, seen)
+        missing = [i for i in email_ids if outcome[i] == "not found"]
+        if missing:
+            info(f"{self.name}: no such email to mark {state}: {', '.join(missing)}")
+        return "\n".join(f"{self._listed(i)}: {outcome[i]}" for i in email_ids)
+
+    def _mark_one(self, uid: str, folder: str, seen: bool) -> str:
+        state = "read" if seen else "unread"
+        try:
+            return f"marked {state}" if uid in self._set_seen([uid], folder, seen) else "not found"
+        except Exception as e:
+            error(f"Failed to mark {self.name} email UID {uid} {state} in '{folder}': {e}")
+            return f"failed: {e}"
+
+    def _listed(self, email_id: str) -> str:
+        """An id as a result line names it: prefixed as listed, with the subject when known."""
+        listed = f"{self.id_prefix}-{self._strip_prefix(email_id)}"
+        subject = (self.subject_for(email_id) or "").strip()
+        if not subject or subject == "(no subject)":
+            return listed
+        if len(subject) > 50:
+            subject = subject[:50].rstrip() + "…"
+        return f'{listed} ("{subject}")'
 
     def _in_folder(self, folder: str, operation):
         """What `operation(folder)` returns and the folder it ran in. A name the backend does not

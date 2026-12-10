@@ -284,3 +284,27 @@ def test_graph_times_with_seven_fraction_digits_parse_to_utc():
     parsed = parse_graph_time("2026-10-05T17:40:00.1234567Z")
     assert (parsed.hour, parsed.minute, parsed.utcoffset().total_seconds()) == (17, 40, 0)
     assert parse_graph_time("") is None and parse_graph_time("yesterday") is None
+
+
+@pytest.mark.unit
+class TestMark:
+    def test_marking_patches_is_read_on_each_message_and_a_missing_one_is_not_found(self, graph):
+        graph.route("GET", "/me/mailFolders/inbox/messages", {"value": INBOX})
+        graph.route("PATCH", "/me/messages/AAMk-1", {"id": "AAMk-1", "isRead": True})
+        acc = account()
+        acc.fetch_latest()
+
+        lines = acc.mark(["WO-AA", "WO-AB"], True).splitlines()
+
+        assert graph.sent("PATCH", "/me/messages/AAMk-1")[0].json == {"isRead": True}
+        assert "marked read" in lines[0]
+        assert "WO-AB" in lines[1] and "not found" in lines[1]
+
+    def test_unread_sends_is_read_false(self, graph):
+        graph.route("GET", "/me/mailFolders/inbox/messages", {"value": INBOX})
+        graph.route("PATCH", "/me/messages/AAMk-2", {"id": "AAMk-2", "isRead": False})
+        acc = account()
+        acc.fetch_latest()
+
+        assert "marked unread" in acc.mark(["WO-AB"], False)
+        assert graph.sent("PATCH", "/me/messages/AAMk-2")[0].json == {"isRead": False}

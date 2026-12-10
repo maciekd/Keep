@@ -215,6 +215,13 @@ class ImapMailAccount(MailAccount):
                 raise
             raise FolderNotFound(str(e)) from e
 
+    def _set_seen(self, uids: List[str], folder: str, seen: bool) -> set:
+        # A STORE answers OK for a UID the folder does not hold, so the folder is asked
+        # afterwards which of them carry the state.
+        with self._mailbox(folder) as mailbox:
+            mailbox.flag(uids, MailMessageFlags.SEEN, seen)
+            return set(mailbox.uids(AND(uid=uids, seen=seen)))
+
     def _recent_from(self, sender_contains: str, limit: int) -> list:
         since_date = date.today() - timedelta(days=1)
         with self._mailbox(self.default_folder) as mailbox:

@@ -509,3 +509,39 @@ class TestXoauth2:
 
         assert 'google_login("Personal")' in self._account(no_token).fetch_latest()
         mock_mailbox[0].return_value.xoauth2.assert_not_called()
+
+
+@pytest.mark.unit
+class TestMark:
+    def test_the_seen_flag_is_stored_on_every_uid_in_the_listed_folder(self, gmail, mock_mailbox):
+        MockMB, mailbox = mock_mailbox
+        gmail._format_email_list([_message(uid="100"), _message(uid="200")], "@SaneLater")
+        mailbox.uids.return_value = ["100", "200"]
+
+        result = gmail.mark(["GM-AA", "GM-AB"], True)
+
+        assert MockMB.return_value.login.call_args.kwargs["initial_folder"] == "@SaneLater"
+        uids, flag, value = mailbox.flag.call_args.args
+        assert list(uids) == ["100", "200"] and flag == "\\Seen" and value is True
+        assert result.count("marked read") == 2
+
+    def test_unread_removes_the_flag(self, icloud, mock_mailbox):
+        _, mailbox = mock_mailbox
+        icloud._format_email_list([_message(uid="7")])
+        mailbox.uids.return_value = ["7"]
+
+        result = icloud.mark(["IC-AA"], False)
+
+        assert mailbox.flag.call_args.args[2] is False
+        assert "UNSEEN" in str(mailbox.uids.call_args.args[0])
+        assert "marked unread" in result
+
+    def test_a_uid_the_server_does_not_report_in_the_state_is_not_found(self, gmail, mock_mailbox):
+        # a STORE on a UID the folder lacks is answered OK
+        _, mailbox = mock_mailbox
+        gmail._format_email_list([_message(uid="100"), _message(uid="200")])
+        mailbox.uids.return_value = ["100"]
+
+        lines = gmail.mark(["GM-AA", "GM-AB"], True).splitlines()
+
+        assert "marked read" in lines[0] and "not found" in lines[1]
