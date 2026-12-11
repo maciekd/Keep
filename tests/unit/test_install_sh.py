@@ -488,8 +488,10 @@ class TestPythonSteps:
         assert call['KEEP_AI'] == 'local'
 
     def test_python_is_not_given_the_pipe_the_script_came_through(self, harness):
-        """curl | bash: stdin is the script. Whatever reads it must not be the installer's Python."""
-        result, call = self.handed_over(harness, script='echo "a line of the script" | python_steps')
+        """curl | bash: stdin is the script. Whatever reads it must not be the installer's Python.
+        The script is a here-string and not an `echo |`: Python reads nothing, so it can be gone
+        before the echo writes, and under `pipefail` the echo's SIGPIPE is the pipeline's status."""
+        result, call = self.handed_over(harness, script='python_steps <<< "a line of the script"')
         assert result.returncode == 0, result.stdout
         assert call['stdin'] == 'empty'
 
