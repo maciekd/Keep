@@ -1,7 +1,11 @@
 """SignedRelease on real throwaway repositories: a bare origin whose `release` tip carries a
 tag signed (or not) by a throwaway ed25519 key, and an install's clone one release behind. The
 install trusts the keys in its own res/release_signers — the maintainer's — and nothing a
-fetched release brings, so a push to `release` signed by anyone else never moves it."""
+fetched release brings, so a push to `release` signed by anyone else never moves it.
+
+Nothing is signed while the tests run: the history is the same commits every time, so the two
+keys' lines and the tags they signed are kept in `data/signed_release/` (`sign_again` makes
+them anew) — a `git tag -s` and its `ssh-keygen` per test is more than the budget has."""
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,9 +16,17 @@ import pytest
 from common import SignedRelease as module
 from common.SignedRelease import SignedRelease
 
-from ..git_sandbox import History, empty_repo, git, signing_key, spawn
+from ..git_sandbox import History, check_out, empty_repo, git, git_dir, signing_key, spawn, write_tag
 
 SIGNERS = 'res/release_signers'
+DATA = Path(__file__).parents[1] / 'data' / 'signed_release'
+TAG = 'v2026.10.2'
+PUSHED_AT = datetime(2026, 10, 2, 12, tzinfo=timezone.utc)
+
+
+def signer(name: str) -> str:
+    """The line `res/release_signers` lists a throwaway key with."""
+    return (DATA / f'{name}.pub').read_text()
 
 
 class Install:
@@ -24,7 +36,8 @@ class Install:
 
     def __init__(self, tmp_path: Path, next_signers: str | None = None, on: str = 'release',
                  current: bool = False):
-        maintainer = signing_key('maintainer')[1]
+        maintainer = signer('maintainer')
+        self.listed = next_signers is not None
         history = History()
         history.commit(datetime(2026, 10, 1, 12, tzinfo=timezone.utc), 'feat: one',
                        {'readme.md': 'Keep 1\n', SIGNERS: maintainer})
@@ -33,22 +46,28 @@ class Install:
         self.clone = empty_repo(tmp_path / 'install', origin=self.origin)
         if not current:
             self.running = history.write(self.clone)[0]
-        history.commit(datetime(2026, 10, 2, 12, tzinfo=timezone.utc), 'feat: two',
+        history.commit(PUSHED_AT, 'feat: two',
                        {'readme.md': 'Keep 2\n', SIGNERS: next_signers or maintainer})
         history.branch('release', 2)
         self.pushed = history.write(self.origin)[1]
         if current:
             self.running = history.write(self.clone)[1]
         (self.clone / '.git' / 'HEAD').write_text(f'ref: refs/heads/{on}\n')
-        git(self.clone, 'reset', '-q', '--hard')
+        check_out(self.clone, self.running)
 
-    def tag(self, key: str | None, name: str = 'v2026.10.2'):
-        """The release tag on origin's tip: signed with the named throwaway key, or plain annotated."""
+    def signed_tag(self, key: str) -> Path:
+        """The file of the tag the named key signed on this history's tip."""
+        return DATA / (f'{key}_listed.tag' if self.listed else f'{key}.tag')
+
+    def tag(self, key: str | None):
+        """The release tag on origin's tip: the one the named throwaway key signed, or plain annotated."""
         if key is None:
-            git(self.origin, 'tag', '-a', name, '-m', f'Release {name}', self.pushed)
+            text = (f'object {self.pushed}\ntype commit\ntag {TAG}\n'
+                    f'tagger Marcus <m@mlab.test> {int(PUSHED_AT.timestamp())} +0000\n\nRelease {TAG}\n')
         else:
-            git(self.origin, '-c', 'gpg.format=ssh', '-c', f'user.signingkey={signing_key(key)[0]}',
-                'tag', '-s', name, '-m', f'Release {name}', self.pushed)
+            text = self.signed_tag(key).read_text()
+            assert text.split()[1] == self.pushed, 'the history changed: run sign_again() of this module'
+        write_tag(self.origin, TAG, text)
 
     def head(self) -> str:
         """The commit the checked-out branch is at, read off its ref file: nothing here packs
@@ -86,7 +105,7 @@ class TestVerifiedRelease:
         failure, output = SignedRelease.update('release')
         assert failure == ''
         assert repo.head() == repo.pushed
-        assert 'v2026.10.2' in output
+        assert TAG in output
 
     def test_an_install_already_at_the_signed_tip_reports_it_is_up_to_date(self, install):
         repo = install(current=True)
@@ -126,12 +145,12 @@ class TestRefusedRelease:
 
     def test_a_release_that_lists_its_own_signing_key_is_still_refused(self, install):
         """The signers file that counts is the running code's: a release cannot vouch for itself."""
-        repo = install(next_signers=signing_key('stranger')[1])
+        repo = install(next_signers=signer('stranger'))
         repo.tag('stranger')
         failure, _ = SignedRelease.update('release')
         assert failure
         assert repo.head() == repo.running
-        assert (repo.clone / SIGNERS).read_text() == signing_key('maintainer')[1]
+        assert (repo.clone / SIGNERS).read_text() == signer('maintainer')
 
     def test_a_refused_release_never_switches_an_install_off_its_branch(self, install):
         repo = install(on='master')
@@ -157,7 +176,7 @@ class TestFetchAlone:
         repo = install(on='master')
         repo.tag('maintainer')
         failure, commit, tag = SignedRelease.fetch()
-        assert (failure, commit, tag) == ('', repo.pushed, 'v2026.10.2')
+        assert (failure, commit, tag) == ('', repo.pushed, TAG)
         assert repo.head() == repo.running and repo.branch() == 'master'
 
     @pytest.mark.parametrize('signer', [None, 'stranger'], ids=['unsigned', 'signed by a stranger'])
@@ -167,3 +186,21 @@ class TestFetchAlone:
         failure, commit, tag = SignedRelease.fetch()
         assert failure and (commit, tag) == ('', '')
         assert repo.head() == repo.running
+
+
+def sign_again():
+    """Two new throwaway keys and the tags they sign, into `data/signed_release/` — after a change
+    to the history `Install` writes: `PYTHONPATH=src python -c "from tests.unit.common.test_signed_release import
+    sign_again; sign_again()"` in the root. The private keys are left in the temp folder and
+    never kept."""
+    import tempfile
+    DATA.mkdir(exist_ok=True)
+    signing_key.cache_clear()
+    for name in ('maintainer', 'stranger'):
+        (DATA / f'{name}.pub').write_text(signing_key(name)[1])
+    for name, kwargs in (('maintainer', {}), ('stranger', {}), ('stranger', {'next_signers': signer('stranger')})):
+        repo = Install(Path(tempfile.mkdtemp(prefix='keep-sign-again-')), **kwargs)
+        git(repo.origin, '-c', 'gpg.format=ssh', '-c', f'user.signingkey={signing_key(name)[0]}',
+            'tag', '-s', TAG, '-m', f'Release {TAG}', repo.pushed)
+        loose = git_dir(repo.origin) / 'refs' / 'tags' / TAG
+        repo.signed_tag(name).write_text(git(repo.origin, 'cat-file', 'tag', loose.read_text().strip()) + '\n')

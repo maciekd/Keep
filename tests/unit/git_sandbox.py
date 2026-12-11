@@ -5,12 +5,14 @@ hundred of them to spend — under the suite's eight workers a process costs hal
 again. So the scripts get the fastest git there is (`git_env`), started the cheapest way
 (`spawn`), and the repositories they work on are written here without any process:
 `empty_repo` leaves what `git init` would, `History` stores the commits as the loose
-objects `git commit` would.
+objects `git commit` would, `check_out` leaves the files and the index of a commit, `write_tag`
+an annotated tag from its text.
 """
 import functools
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import zlib
 from datetime import datetime
@@ -129,6 +131,32 @@ def files_at(repo: Path, commit: str, tree: str = '', prefix: str = '') -> dict[
 def tagged_commit(repo: Path, tag: str) -> str:
     """The commit an annotated tag object names, read off the loose object."""
     return _load(repo, tag).split(b'\n', 1)[0].split()[1].decode()
+
+
+def write_tag(repo: Path, name: str, text: str):
+    """An annotated tag from its object's text — a signed one is the text `git tag -s` left,
+    signature and all."""
+    path = git_dir(repo) / 'refs' / 'tags' / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_store(repo, 'tag', text.encode()) + '\n')
+
+
+def check_out(repo: Path, commit: str):
+    """What `git reset --hard <commit>` leaves in a work tree with nothing in it — the files and
+    an index naming them — without the process. The index entries carry no stat data, as after
+    a `read-tree`: git then compares a file by its content the first time it looks."""
+    files = files_at(repo, commit)
+    entries = b''
+    for name, text in sorted(files.items(), key=lambda item: item[0].encode()):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        blob = hashlib.sha1(f'blob {len(text.encode())}\0'.encode() + text.encode()).digest()
+        entry = struct.pack('>10I', 0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0) + blob \
+            + struct.pack('>H', len(name.encode())) + name.encode()
+        entries += entry.ljust((len(entry) + 8) & ~7, b'\0')
+    index = b'DIRC' + struct.pack('>2I', 2, len(files)) + entries
+    (git_dir(repo) / 'index').write_bytes(index + hashlib.sha1(index).digest())
 
 
 @functools.cache
