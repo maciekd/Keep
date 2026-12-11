@@ -16,6 +16,9 @@ MASK = "•••"
 # A batch is split only where an index follows, so a ';' inside a typed value stays in it.
 _BATCH_SPLIT_RE = re.compile(r';\s*(?=\d+\s*(?:=|;|$))')
 _QUOTES = "\"'"
+# The call written with two arguments, an index and what to type there, as a line shows it:
+# `71, 08/31` or, between the call's outer quotes, `71", "08/31`.
+_TWO_ARGUMENTS_RE = re.compile(r'(\d+)\s*["\']?\s*,\s*["\']?(.*)', re.DOTALL)
 NAME = CALL.rstrip("(")
 # The call named in markup: `<function=browse_act>` (qwen), `invoke name="browse_act"` (dsml, invoke).
 _MARKUP_CALL_RE = re.compile(r'(?:<function=|invoke\s+name=["\']?)' + NAME + r'\b')
@@ -30,6 +33,22 @@ def split_batch(spec: str) -> list[str]:
     return [part.strip() for part in _BATCH_SPLIT_RE.split(spec) if part.strip()]
 
 
+def join_arguments(args) -> str | None:
+    """The one spec a call's arguments make, None when they make none. One argument is the spec
+    as written. An index and a second argument are a fill of that index, whatever the value
+    holds. A first argument that is a fill already had a comma in its value split off by the
+    parser, and gets it back. Anything else — three indices, say — is not guessed at."""
+    args = list(args)
+    if len(args) <= 1:
+        return args[0] if args else ""
+    first = args[0].strip()
+    if "=" in first:
+        return ", ".join(args)
+    if first.isdigit() and len(args) == 2:
+        return f"{first}={args[1]}"
+    return None
+
+
 def spec_label(spec: str) -> str:
     """*spec* as a log line or a note may show it: every index, and of a typed value its length."""
     return "; ".join(_action_label(action) for action in split_batch(spec or ""))
@@ -42,7 +61,7 @@ def _action_label(action: str) -> str:
     value = value.strip()
     if value.startswith(MASK):      # masked already: a line may pass here more than once
         return f"{index.strip()}={value}"
-    return f"{index.strip()}={MASK} ({len(value)} chars)"
+    return f"{index.strip()}={_typed_label(value)}"
 
 
 def mask_fills(text: str) -> str:
@@ -67,18 +86,32 @@ def _mask_markup(text: str) -> str:
         closing = _MARKUP_CALL_END_RE.search(text, call.end())
         end = closing.start() if closing else len(text)
         out.append(text[at:call.end()])
-        out.append(_PARAMETER_RE.sub(_masked_parameter, text[call.end():end]))
+        out.append(_mask_parameters(text[call.end():end]))
         at = end
     out.append(text[at:])
     return "".join(out)
 
 
-def _masked_parameter(block: re.Match) -> str:
-    opening, body, closing = block.groups()
-    value = body.strip()
-    lead = body[:len(body) - len(body.lstrip())]
-    trail = body[len(body.rstrip()):] if value else ""
-    return f"{opening}{lead}{spec_label(value)}{trail}{closing}"
+def _mask_parameters(call: str) -> str:
+    """The parameter blocks of one markup call masked: the first is the spec, and one after it
+    is what the call types (`join_arguments`), so nothing of it is shown."""
+    seen = 0
+
+    def masked(block: re.Match) -> str:
+        nonlocal seen
+        seen += 1
+        opening, body, closing = block.groups()
+        value = body.strip()
+        lead = body[:len(body) - len(body.lstrip())]
+        trail = body[len(body.rstrip()):] if value else ""
+        label = spec_label(value) if seen == 1 else _typed_label(value) if value else ""
+        return f"{opening}{lead}{label}{trail}{closing}"
+
+    return _PARAMETER_RE.sub(masked, call)
+
+
+def _typed_label(value: str) -> str:
+    return f"{MASK} ({len(value)} chars)"
 
 
 def _mask_line(line: str) -> str:
@@ -89,4 +122,6 @@ def _mask_line(line: str) -> str:
     quote = inner[0] if inner[:1] in _QUOTES and inner else ""
     if quote:
         inner = inner[1:-1] if inner.endswith(quote) and len(inner) > 1 else inner[1:]
+    if two := _TWO_ARGUMENTS_RE.fullmatch(inner):
+        inner = f"{two[1]}={two[2]}"
     return f"{head}{CALL}{quote}{spec_label(inner)}{quote}{rest}"

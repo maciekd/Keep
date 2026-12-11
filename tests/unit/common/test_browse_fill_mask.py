@@ -21,7 +21,49 @@ class TestSpecLabel:
 
 
 @pytest.mark.unit
+class TestJoinArguments:
+    @pytest.mark.parametrize("spec", ["71", "71=08/31", "4=2026-05-02; 5=4; 7", "3=query\n", ""])
+    def test_one_argument_is_the_spec_as_written(self, spec):
+        assert BrowseFillMask.join_arguments([spec]) == spec
+
+    def test_no_argument_is_an_empty_spec(self):
+        assert BrowseFillMask.join_arguments([]) == ""
+
+    @pytest.mark.parametrize("value", ["08/31", "42668", "Storgatan 1, lgh 1102", "a=b; 4=c", "KEP 47L\\n"])
+    def test_an_index_and_a_value_are_a_fill_of_the_whole_value(self, value):
+        spec = BrowseFillMask.join_arguments(["71", value])
+        assert spec.partition("=") == ("71", "=", value)
+
+    def test_a_fill_the_parser_split_at_a_comma_gets_the_rest_of_its_value_back(self):
+        spec = BrowseFillMask.join_arguments(["45=Storgatan 1", " lgh 1102", " Uppsala"])
+        assert spec.startswith("45=Storgatan 1") and "lgh 1102" in spec and spec.endswith("Uppsala")
+
+    @pytest.mark.parametrize("args", [["45", "46", "47"], ["the pay button", "x"], ["", "x"]],
+                             ids=["three indices", "no index in front", "an empty index"])
+    def test_arguments_that_are_no_index_and_value_make_no_spec(self, args):
+        assert BrowseFillMask.join_arguments(args) is None
+
+
+@pytest.mark.unit
 class TestMaskFills:
+    @pytest.mark.parametrize("line", [
+        'Running command: browse_act(72, 12/29)',
+        'browse_act("72", "12/29")',
+        "browse_act('72', '12/29'): page unchanged after the action",
+        'browse_act("72", "12/29',
+    ], ids=["the command line", "the reply as written", "single quotes", "cut off"])
+    def test_a_fill_written_as_two_arguments_leaves_no_typed_value(self, line):
+        masked = BrowseFillMask.mask_fills(line)
+        assert "12/29" not in masked and "72" in masked
+
+    @pytest.mark.parametrize("name", ["qwen", "dsml", "invoke"])
+    def test_a_second_markup_parameter_is_what_is_typed_and_is_masked_whole(self, name):
+        from assistant.commands.formats.CommandFormats import CommandFormats
+        written = CommandFormats.BY_NAME[name].render_tool_call("browse_act", {"spec": "72", "value": "12/29"})
+        assert "12/29" in written, "the format writes the value into the reply"
+        masked = BrowseFillMask.mask_fills(f"Reply: {written}")
+        assert "12/29" not in masked and "72" in masked
+
     @pytest.mark.parametrize("line", [
         'Running command: browse_act(56=12/29; 57=737)',
         'browse_act("56=12/29; 57=737")',

@@ -420,6 +420,24 @@ class TestBackgroundLanes:
         for call in bg.call_args_list:
             assert call.kwargs.get("lane") == Commands.CONFIG_LANE, call
 
+    @pytest.mark.parametrize("params, spec", [
+        (["71", "08/31"], "71=08/31"),
+        (["45", "752 28"], "45=752 28"),
+        (["12", "Storgatan 1, lgh 1102"], "12=Storgatan 1, lgh 1102"),
+        (["71"], "71"),
+        (["4=2026-05-02; 5=4; 7"], "4=2026-05-02; 5=4; 7"),
+    ], ids=["expiry", "postcode", "a comma in the value", "a click", "a batch"])
+    def test_browse_act_reaches_the_browser_as_one_spec(self, commands_instance, params, spec):
+        with patch.object(commands_instance, "background_command") as bg:
+            commands_instance.run("browse_act", params)
+        assert bg.call_args.args[1] == spec
+
+    def test_browse_act_with_arguments_that_are_no_index_and_value_does_nothing(self, commands_instance):
+        with patch.object(commands_instance, "background_command") as bg:
+            result = commands_instance.run("browse_act", ["45", "46", "47"])
+        bg.assert_not_called()
+        assert result.startswith("ERROR") and "3=value" in result
+
     def test_browser_commands_use_the_browser_lane(self, commands_instance):
         with patch.object(commands_instance, "background_command") as bg:
             commands_instance.cmd_open_url("https://x")
@@ -1826,6 +1844,16 @@ class TestDescribeDispatcher:
         commands_instance.web_access.fill_is_secret = Mock(return_value=False)
         assert commands_instance.describe("browse_act", "2=shampoo\\n") == \
             "Filling Search with 'shampoo' and pressing Enter"
+
+    def test_describe_browse_act_written_as_two_arguments_says_filling(self, commands_instance):
+        commands_instance.web_access.get_snapshot_label = Mock(return_value="Postnummer")
+        commands_instance.web_access.fill_is_secret = Mock(return_value=False)
+        text = commands_instance.describe("browse_act", ["45", "752 28"])
+        assert "Filling" in text and "Postnummer" in text and "752 28" in text
+
+    def test_describe_browse_act_shows_no_argument_of_a_call_it_cannot_read(self, commands_instance):
+        text = commands_instance.describe("browse_act", ["45", "46", "hunter2-Tr0ub4dor"])
+        assert "hunter2" not in text
 
     def test_describe_browse_act_batch_describes_each_op(self, commands_instance):
         commands_instance.web_access.get_snapshot_label = Mock(return_value=None)

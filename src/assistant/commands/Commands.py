@@ -131,6 +131,8 @@ class Commands:
     # because a card per click would make a multi-step browsing task unusable and the
     # autonomous check, which has no approval channel, could not browse at all (PR #148).
     GUARDED_COMMANDS = frozenset({"browse_act", "browse_key", "browse_eval", "browse_click_at"})
+    BROWSE_ACT_ARGUMENTS_ERROR = ("ERROR: browse_act takes one spec — '3', '3=value' or '3=a; 4=b; 5'. "
+                                  "Nothing was done.")
     APPROVE_GUARDED_KEY = "approve_guarded_commands"
     # What the approval prompt shows under the title when the command has no parameters
     # to preview — the user should know what saying yes does before the screen goes blank.
@@ -156,7 +158,7 @@ class Commands:
     # with the historical single-string signature.
     MULTI_PARAM_COMMANDS = frozenset({
         "send_email", "dim", "search_history", "show_history",
-        "browse_inspect", "browse_click_at", "browse_wait", "move_email", "mark_email", "latest_email", "vault_add",
+        "browse_act", "browse_inspect", "browse_click_at", "browse_wait", "move_email", "mark_email", "latest_email", "vault_add",
         "vault_request", "config_set", "load_toolkit", "pr_feedback", "server_logs",
         "load_watch", "save_watch", "delete_watch", "open_url", "google_news",
         "load_procedure", "save_procedure", "delete_procedure", "load_memo", "save_memo", "delete_memo",
@@ -551,8 +553,17 @@ class Commands:
     def cmd_browse_open(self, parameter_string: str):
         self.background_command(self.web_access.browse_open, parameter_string, lane=self.BROWSER_LANE)
 
-    def cmd_browse_act(self, parameter_string: str):
-        self.background_command(self.web_access.browse_act, parameter_string, lane=self.BROWSER_LANE)
+    def cmd_browse_act(self, *args: str):
+        # A fill written as two arguments (`"71", "08/31"`) ran as a bare click while only the
+        # first one was handed over: the pay button was pressed on an empty card form (prod
+        # 2026-12-11). The arguments are read as one spec, or refused — never cut.
+        spec = BrowseFillMask.join_arguments(args)
+        if spec is None:
+            info(f"browse_act: {len(args)} arguments that are no index and value — refused, nothing done")
+            return self.BROWSE_ACT_ARGUMENTS_ERROR
+        if len(args) > 1:
+            info(f"browse_act: {len(args)} arguments read as the one spec {BrowseFillMask.spec_label(spec)}")
+        self.background_command(self.web_access.browse_act, spec, lane=self.BROWSER_LANE)
 
     def cmd_browse_key(self, parameter_string: str):
         self.background_command(self.web_access.browse_key, parameter_string, lane=self.BROWSER_LANE)
@@ -3181,7 +3192,11 @@ class Commands:
             return f"Dimming {parts[0]} to {parts[1]}%"
         return f"Dimming {p.strip()}"
 
-    def describe_browse_act(self, p):
+    def describe_browse_act(self, p, params=None):
+        if params and len(params) > 1:
+            p = BrowseFillMask.join_arguments(params)
+            if p is None:
+                return "Acting on the page"
         spec = (p or '').strip()
         ops = WebAccess._split_act_batch(spec)
         if len(ops) > 1:
