@@ -506,19 +506,33 @@ class MessageHistory:
                          for entry, size in planned)
         info(f"MessageHistory: window over {self.trim_high_bytes // 1024}KB — collapsed {len(planned)} bulky "
              f"command row(s) to a stub before dropping anything: {rows}; window now {total / 1024:.1f}KB")
+        held = sorted({name for entry, _ in planned if self.preload_window(entry) is None
+                       for name in self._toolkit_names(entry)})
+        if held:
+            info(f"MessageHistory: the collapsed row(s) held the toolkit reference(s) of {', '.join(held)} "
+                 f"— each row's stub names its own")
 
     @staticmethod
     def _collapsed_text(entry: dict) -> str:
         """The one line a collapsed command row renders as: a function of the stored row alone,
         so it never changes while the row is in the window. It must not start a line with a
-        toolkit header: a collapsed reference is not loaded (`_toolkit_names`)."""
+        toolkit header: a collapsed reference is not loaded (`_toolkit_names`).
+
+        It names the toolkit references the row held: one round's results are one row, so a
+        procedure loaded beside the browser toolkit made a stub that began with the procedure
+        and said nothing of the toolkit — the model went on using `browse_act` from memory and
+        guessed at its fill syntax (prod 2026-12-11). A preloaded row names none: the preloader
+        sends its toolkit again."""
         content = entry["content"]
         lead = next((line.strip() for line in content.split("\n")
                      if line.strip() and line.strip() != "result:"), "")
         if len(lead) > 80:
             lead = lead[:80] + "…"
+        names = [] if MessageHistory.preload_window(entry) is not None else MessageHistory._toolkit_names(entry)
+        held = (f" It held the toolkits {', '.join(names)}: `load_toolkit` brings back one not loaded again below."
+                if names else "")
         return (f"[A {len(content.encode('utf-8')) / 1024:.1f}KB command result was trimmed from the window to "
-                f"make room — it began \"{lead}\". Run the command again if it is needed.]")
+                f"make room — it began \"{lead}\".{held} Run the command again if it is needed.]")
 
     # --- toolkit-eviction stubs (see SOURCE_TOOLKIT_EVICTED) ------------------------------
 

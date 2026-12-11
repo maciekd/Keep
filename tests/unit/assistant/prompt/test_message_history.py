@@ -718,6 +718,32 @@ class TestBulkyRowsCollapseBeforeTheTrim:
         assert section.loaded_toolkits() == {}
         assert "home moved on" not in joined
 
+    def test_a_collapsed_row_names_every_toolkit_it_held_whatever_it_began_with(self):
+        """One round's results are one row: a procedure loaded beside two toolkits. The stub
+        quotes the row's first line, the procedure — the toolkits are named beside it, and
+        still count as not loaded."""
+        section = self._section()
+        row = self._command_row("# Procedure: ha-ui", age=2_010, size=2_000)
+        row["content"] += "\n# Toolkit: browser\n" + "b" * 1_000 + "\n# Toolkit: web\n" + "w" * 500
+        section.history = self._turns(10, age_of_newest=2_000) + [row]
+        joined = self._joined(section)
+        stub = next(line for line in joined.split("\n") if "command result was trimmed" in line)
+        assert "bbbb" not in joined and "wwww" not in joined
+        assert 'began "# Procedure: ha-ui"' in stub and "browser" in stub and "web" in stub
+        assert section.loaded_toolkits() == {}
+
+    def test_a_collapsed_row_without_a_toolkit_names_none(self):
+        section = self._section()
+        section.history = self._turns(10, age_of_newest=2_000) + [self._command_row("# Procedure: ha-ui", age=2_010, size=4_000)]
+        assert "toolkit" not in self._joined(section).lower()
+
+    def test_a_collapsed_preloaded_reference_is_not_named_since_the_preloader_sends_it_again(self):
+        section = self._section()
+        row = self._command_row("# Toolkit: home", age=2_010, size=4_000, source=section.preload_source("text"))
+        section.history = self._turns(10, age_of_newest=2_000) + [row]
+        stub = next(line for line in self._joined(section).split("\n") if "command result was trimmed" in line)
+        assert "held" not in stub
+
     def test_a_collapse_that_leaves_the_window_over_high_waits_with_the_trim(self):
         """Stale bulky rows whose collapse alone does not bring the window under high, and a
         fresh exchange the drop must wait for: nothing changes until the drop may go — a
