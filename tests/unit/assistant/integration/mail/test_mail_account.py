@@ -573,3 +573,17 @@ class TestMark:
         account, _, _ = self._two_folders()
 
         assert len(account.mark(["FK-AA", "AA"], True).splitlines()) == 1
+
+    def test_a_folder_whose_only_mail_fails_does_not_cost_the_other_folders_mail(self):
+        # the failing folder is asked once: there is no second mail of it to save by asking one at a time
+        account, inbox, later = self._two_folders()
+        account.broken = {"2"}
+        asked = []
+        set_seen = account._set_seen
+        account._set_seen = lambda uids, folder, seen: (asked.append(folder), set_seen(uids, folder, seen))[1]
+
+        lines = account.mark(["FK-AB", "FK-AC"], False).splitlines()
+
+        assert "FK-AB" in lines[0] and "failed" in lines[0] and "bad uid 2" in lines[0]
+        assert "FK-AC" in lines[1] and "marked unread" in lines[1] and later[0].flags == ()
+        assert asked == ["INBOX", "@SaneLater"]
