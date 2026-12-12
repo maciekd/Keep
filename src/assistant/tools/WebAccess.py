@@ -382,6 +382,9 @@ class WebAccess(Integration):
     # these class-level defaults stay untouched.
     _blank_frame_target_ids: frozenset = frozenset()
     _oopif_settle_giveups: frozenset = frozenset()
+    # Page targets a text fetch opened for itself while a browse session held the shared
+    # tab. They are no popup of the session's: the target bookkeeping never sees them.
+    _fetch_tab_ids: frozenset = frozenset()
 
     _PROFILE_DIR = str(CACHE_DIR / 'chrome_profile')
 
@@ -432,6 +435,8 @@ class WebAccess(Integration):
         # at first await). Without it, a watchdog-abandoned command interleaved
         # with its successor on the same tab and wedged both.
         self._browse_lock = asyncio.Lock()
+        # The tab of its own a thread's fetch read on, from the fetch to the reads after it.
+        self._fetch_local = threading.local()
         self._loop_thread = _LoopThread()
         self._loop_thread.start()
         # Kick off Chrome initialization on the loop thread without blocking startup
@@ -817,6 +822,7 @@ class WebAccess(Integration):
         self._pending_target_notes = []
         self._dialog_notes = []
         self._pending_popup_targets = {}
+        self._fetch_tab_ids = frozenset()  # they died with the old browser
 
         chrome_path = self._find_chrome_binary()
         if not chrome_path:
@@ -1221,6 +1227,9 @@ class WebAccess(Integration):
             await tab.send(cdp.page.handle_java_script_dialog(accept=True, prompt_text=prompt_text))
         except Exception as e:
             note(f"browse: accepting {kind} dialog failed: {type(e).__name__}: {e}")
+            return
+        if self._is_fetch_tab(tab):
+            trace("browse: the dialog was a text fetch's page's — no note for the browse session")
             return
         self._dialog_notes.append(
             f"NOTE: the page showed a {kind} dialog \u201c{message}\u201d which was accepted (OK) "
@@ -2783,7 +2792,8 @@ class WebAccess(Integration):
             await self._browser.update_targets()
         except Exception as e:
             trace(f"popup: update_targets after getTargets failed: {e}")
-        return {str(ti.target_id): ti for ti in infos or [] if ti.type_ == 'page'}
+        return {str(ti.target_id): ti for ti in infos or []
+                if ti.type_ == 'page' and str(ti.target_id) not in self._fetch_tab_ids}
 
     def _adopt_newest_live_target(self, live: dict) -> bool:
         """Make the newest verified-live page target the new base tab.
@@ -3165,13 +3175,111 @@ class WebAccess(Integration):
                 texts.append(f"[iframe {label}]\n{text}")
         return "\n\n".join(texts)
 
-    async def _async_fetch_via_chrome(self, url: str) -> str | None:
-        """Tier 1 fetch: navigate via nodriver, wait for DOM-quiet readiness, run cookie removal, scroll."""
+    def _session_holds_tab(self) -> bool:
+        """Whether a browse session has a page open on the shared tab — a form between its
+        browse_open and its next browse_act (prod 2026-12-10: a check's open_url navigated
+        the tab a chat turn was filling an order form on)."""
+        return bool(getattr(self, '_browse_session_url', None)) \
+            and getattr(self, '_browse_pdf_text', None) is None
+
+    def _is_fetch_tab(self, tab) -> bool:
+        try:
+            return self._tab_id(tab) in self._fetch_tab_ids
+        except Exception:
+            return False
+
+    async def _async_open_fetch_tab(self) -> Optional['nodriver.Tab']:
+        """A window of its own for one text fetch, set up as the shared tab is but without
+        the network capture, which is the session's log. None when it cannot be opened."""
+        try:
+            tid = str(await self._cdp_wait_for(self._browser.connection.send(
+                cdp.target.create_target("about:blank", new_window=True)), self._EVAL_TIMEOUT))
+        except Exception as e:
+            note(f"fetch_via_chrome: no tab of its own could be opened ({self._describe_error(e)})")
+            return None
+        self._fetch_tab_ids = self._fetch_tab_ids | {tid}
+        try:
+            await self._browser.update_targets()
+            target = self._registry_target(tid)
+            if target is None:
+                raise RuntimeError("the new target is not in nodriver's registry")
+            tab = self._as_tab(target)
+            await tab.send(cdp.page.enable())
+            self._install_dialog_handler(tab)
+            await self._async_install_stealth_script(tab)
+            await self._async_setup_network_monitor(tab)
+        except Exception as e:
+            note(f"fetch_via_chrome: setting up the tab {tid[:8]}… failed ({self._describe_error(e)})")
+            await self._async_close_target(tid)
+            return None
+        trace(f"fetch_via_chrome: opened the tab {tid[:8]}… beside the browse session's")
+        return tab
+
+    async def _async_close_target(self, tid: str) -> None:
+        """Close a fetch's own tab. One that could not be closed stays out of the session's
+        target bookkeeping until the browser restarts."""
+        if tid not in self._fetch_tab_ids or self._browser is None:
+            return
+        try:
+            await self._cdp_wait_for(self._browser.connection.send(
+                cdp.target.close_target(target_id=cdp.target.TargetID(tid))), self._EVAL_TIMEOUT)
+        except Exception as e:
+            note(f"fetch_via_chrome: closing the tab {tid[:8]}… failed ({self._describe_error(e)})")
+            return
+        self._fetch_tab_ids = self._fetch_tab_ids - {tid}
+        trace(f"fetch_via_chrome: closed the tab {tid[:8]}…")
+
+    async def _async_fetch_extras(self, tab: 'nodriver.Tab', url: str) -> tuple:
+        """What a fetched page is read for beside its markup: the labels of its tab strip
+        and the text of its iframes."""
+        labels, iframe_text = [], ''
+        try:
+            labels = await self._cdp_wait_for(self._async_tab_labels(tab), 10) or []
+        except Exception as e:
+            trace(f"tab-labels read failed: {self._describe_error(e)}")
+        try:
+            iframe_text = await self._cdp_wait_for(self._async_extract_iframe_texts(tab, url), 30) or ''
+        except Exception as e:
+            trace(f"iframe-text read failed: {self._describe_error(e)}")
+        return labels, iframe_text
+
+    async def _async_fetch_beside_session(self, url: str) -> tuple:
+        """The Tier 1 fetch, and with it the page's extras when it read on a tab of its own
+        — None when it read on the shared tab, which is still there to ask. A browse
+        session's page is never navigated: while one is open the fetch gets its own tab,
+        opened and closed here under the browse lock, and with no such tab to be had there
+        is no Tier 1 fetch at all."""
+        if not self._session_holds_tab() or not await self._async_ensure_browser():
+            return await self._async_fetch_via_chrome(url), None
+        info(f"fetch_via_chrome: a browse session is open on {self._browse_session_url} — "
+             f"reading {url} in a tab of its own")
+        tab = await self._async_open_fetch_tab()
+        if tab is None:
+            return None, None
+        tid = self._tab_id(tab)
+        try:
+            html = await self._async_fetch_via_chrome(url, tab)
+            if tid not in self._fetch_tab_ids:
+                trace("fetch_via_chrome: the browser was restarted under the fetch — its tab is gone")
+                return html, None
+            extras = [], ''
+            if html and not self._is_blocked_response(html):
+                extras = await self._async_fetch_extras(tab, url)
+        except BaseException:
+            # The watchdog's cancel lands here: the close is a task of its own, so it still runs.
+            asyncio.ensure_future(self._async_close_target(tid))
+            raise
+        await self._async_close_target(tid)
+        return html, extras
+
+    async def _async_fetch_via_chrome(self, url: str, tab: Optional['nodriver.Tab'] = None) -> str | None:
+        """Tier 1 fetch: navigate via nodriver, wait for DOM-quiet readiness, run cookie removal, scroll.
+        On *tab* when one is given, else on the shared tab."""
         try:
             if not await self._async_ensure_browser():
                 trace(f"fetch_via_chrome: browser unavailable for {url}")
                 return None
-            tab = self._tab
+            tab = tab or self._tab
 
             try:
                 await self._cdp_wait_for(tab.get(url), 30)
@@ -3231,14 +3339,41 @@ class WebAccess(Integration):
 
     def _fetch_via_chrome(self, url: str) -> str | None:
         """Sync wrapper around the nodriver Tier 1 fetch. Takes the browse lock — the
-        fetch drives the same tab as the browse_* session, and interleaving the two
-        (an open_url racing a browse command) wedges both."""
+        fetch drives the same browser as the browse_* session, and interleaving the two
+        (an open_url racing a browse command) wedges both. The extras of a fetch that read
+        on a tab of its own are this thread's to take (_take_fetch_extras)."""
+        self._fetch_local.extras = None
         try:
-            return self._loop_thread.submit(
-                self._with_browse_lock(self._async_fetch_via_chrome(url)), timeout=90)
+            html, self._fetch_local.extras = self._loop_thread.submit(
+                self._with_browse_lock(self._async_fetch_beside_session(url)), timeout=120)
+            return html
         except Exception as e:
             trace(f"_fetch_via_chrome submit failed for {url}: {type(e).__name__}: {e}")
             return None
+
+    def _take_fetch_extras(self) -> Optional[tuple]:
+        """The extras this thread's last fetch read on a tab of its own, handed over once."""
+        local = getattr(self, '_fetch_local', None)
+        extras = getattr(local, 'extras', None)
+        if extras is not None:
+            local.extras = None
+        return extras
+
+    def _read_fetch_extras(self, url: str) -> tuple:
+        """The extras of the page a fetch left on the shared tab."""
+        labels, iframe_text = [], ''
+        try:
+            labels = self._loop_thread.submit(self._async_tab_labels(self._tab), timeout=10) or []
+        except Exception as e:
+            trace(f"tab-labels submit failed: {e}")
+        try:
+            iframe_text = self._loop_thread.submit(
+                self._async_extract_iframe_texts(self._tab, url),
+                timeout=30,
+            ) or ''
+        except Exception as e:
+            trace(f"iframe-text submit failed: {e}")
+        return labels, iframe_text
 
     async def _async_wait_for_driver(self, timeout: int = 30):
         """Block until the driver init coroutine signals readiness."""
@@ -6173,29 +6308,17 @@ class WebAccess(Integration):
 
             # Tier 1: nodriver (best for JS-heavy sites)
             page_source = self._fetch_via_chrome(url)
+            beside = self._take_fetch_extras()
             if page_source and not self._is_blocked_response(page_source):
                 full_text = self.extract_text_with_links(page_source, url)
                 if full_text:
-                    labels = []
-                    try:
-                        labels = self._loop_thread.submit(self._async_tab_labels(self._tab), timeout=10) or []
-                    except Exception as e:
-                        trace(f"tab-labels submit failed: {e}")
+                    labels, iframe_text = beside or self._read_fetch_extras(url)
                     tab_note = self.tab_note(labels)
                     if tab_note:
                         info(f"Page has a tab strip of {len(labels)} — panels not read, tabs named: {labels}")
                         full_text = full_text + "\n\n" + tab_note
                     else:
                         trace("No tab strip on the page")
-
-                    iframe_text = ''
-                    try:
-                        iframe_text = self._loop_thread.submit(
-                            self._async_extract_iframe_texts(self._tab, url),
-                            timeout=30,
-                        ) or ''
-                    except Exception as e:
-                        trace(f"iframe-text submit failed: {e}")
                     if iframe_text:
                         full_text = full_text + "\n\n" + iframe_text
                         info(f"Appended {len(iframe_text)} chars from iframes")
