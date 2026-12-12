@@ -89,6 +89,12 @@ class TestTheReplyToTheBrowser:
     def test_a_call_that_is_no_spec_reaches_the_page_as_nothing(self, commands, reply):
         assert actions(commands, reply) == []
 
+    @pytest.mark.parametrize("reply", ['browse_act("10=Marcus", "11=4000 0000 0000 0002", "12=737")\n',
+                                       "browse_act(10=Marcus, 11=4000 0000 0000 0002, 12=737)\n"],
+                             ids=["quoted", "bare"])
+    def test_fills_written_as_separate_arguments_each_reach_their_own_field(self, commands, reply):
+        assert actions(commands, reply) == [("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12", "737")]
+
     @pytest.mark.xfail(strict=True, reason="join_arguments glues an index and its value into 'N=value', which the "
                        "batch split then cuts wherever '; <index>' stands in the value: the rest is clicked or "
                        "filled as an action of its own")

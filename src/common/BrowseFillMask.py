@@ -12,6 +12,10 @@ run over several lines."""
 import re
 
 CALL = "browse_act("
+# The call as a line may show it: as written, or as the label `browse_act (…)` a note names it by.
+_CALL_RE = re.compile(r'browse_act ?\(')
+# An argument that is an action of its own: a fill of the index it opens with.
+_FILL_RE = re.compile(r'\s*\d+\s*=')
 MASK = "•••"
 # A batch is split only where an index follows, so a ';' inside a typed value stays in it.
 _BATCH_SPLIT_RE = re.compile(r';\s*(?=\d+\s*(?:=|;|$))')
@@ -37,13 +41,21 @@ def join_arguments(args) -> str | None:
     """The one spec a call's arguments make, None when they make none. One argument is the spec
     as written. An index and a second argument are a fill of that index, whatever the value
     holds. A first argument that is a fill already had a comma in its value split off by the
-    parser, and gets it back. Anything else — three indices, say — is not guessed at."""
+    parser, and gets it back — but a later argument that is a fill itself is the next action
+    of a batch, never text for the field before it (`"10=Marcus", "11=<card number>"` typed the
+    card number into the name field), and one that is an index alone may be either, so it is
+    not guessed at. Nor is anything else — three indices, say."""
     args = list(args)
     if len(args) <= 1:
         return args[0] if args else ""
     first = args[0].strip()
     if "=" in first:
-        return ", ".join(args)
+        if any(later.strip().isdigit() for later in args[1:]):
+            return None
+        spec = args[0]
+        for later in args[1:]:
+            spec += f"; {later.strip()}" if _FILL_RE.match(later) else f", {later}"
+        return spec
     if first.isdigit() and len(args) == 2:
         return f"{first}={args[1]}"
     return None
@@ -72,7 +84,7 @@ def mask_fills(text: str) -> str:
         return text
     if _MARKUP_CALL_RE.search(text):
         text = _mask_markup(text)
-    return "\n".join(_mask_line(line) if CALL in line else line for line in text.split("\n"))
+    return "\n".join(_mask_line(line) if _CALL_RE.search(line) else line for line in text.split("\n"))
 
 
 def _mask_markup(text: str) -> str:
@@ -115,7 +127,8 @@ def _typed_label(value: str) -> str:
 
 
 def _mask_line(line: str) -> str:
-    head, _, tail = line.partition(CALL)
+    call = _CALL_RE.search(line)
+    head, tail = line[:call.end()], line[call.end():]
     end = tail.rfind(")")
     spec, rest = (tail[:end], tail[end:]) if end >= 0 else (tail, "")
     inner = spec.strip()
@@ -124,4 +137,4 @@ def _mask_line(line: str) -> str:
         inner = inner[1:-1] if inner.endswith(quote) and len(inner) > 1 else inner[1:]
     if two := _TWO_ARGUMENTS_RE.fullmatch(inner):
         inner = f"{two[1]}={two[2]}"
-    return f"{head}{CALL}{quote}{spec_label(inner)}{quote}{rest}"
+    return f"{head}{quote}{spec_label(inner)}{quote}{rest}"

@@ -38,6 +38,22 @@ class TestJoinArguments:
         spec = BrowseFillMask.join_arguments(["45=Storgatan 1", " lgh 1102", " Uppsala"])
         assert spec.startswith("45=Storgatan 1") and "lgh 1102" in spec and spec.endswith("Uppsala")
 
+    def test_fills_written_as_separate_arguments_are_a_batch_and_each_keeps_its_own_field(self):
+        spec = BrowseFillMask.join_arguments(["10=Marcus", "11=4000 0000 0000 0002", " 12 = 737"])
+        assert [action.partition("=")[::2] for action in BrowseFillMask.split_batch(spec)] == [
+            ("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12 ", " 737")]
+
+    def test_a_comma_piece_between_two_fills_stays_with_the_fill_before_it(self):
+        spec = BrowseFillMask.join_arguments(["45=Storgatan 1", " lgh 1102", "46=Uppsala"])
+        first, second = BrowseFillMask.split_batch(spec)
+        assert first.startswith("45=Storgatan 1") and first.endswith("lgh 1102")
+        assert second == "46=Uppsala"
+
+    @pytest.mark.parametrize("args", [["3=a", "4"], ["7=1", "5"], ["3=a", "4=b", " 5 "]],
+                             ids=["a click behind a fill", "a decimal comma", "a click ending a batch"])
+    def test_an_index_alone_behind_a_fill_is_text_or_a_click_and_is_not_guessed_at(self, args):
+        assert BrowseFillMask.join_arguments(args) is None
+
     @pytest.mark.parametrize("args", [["45", "46", "47"], ["the pay button", "x"], ["", "x"]],
                              ids=["three indices", "no index in front", "an empty index"])
     def test_arguments_that_are_no_index_and_value_make_no_spec(self, args):
@@ -75,6 +91,20 @@ class TestMaskFills:
         masked = BrowseFillMask.mask_fills(line)
         assert "737" not in masked and "12/29" not in masked
         assert "57=" in masked
+
+    @pytest.mark.parametrize("display", ["72, 12/29", "73=12/29", "56=12/29; 57=737", "10=Marcus, 11=12/29"],
+                             ids=["two arguments", "one fill", "a batch", "fills as arguments"])
+    def test_the_label_a_note_names_a_dropped_call_by_leaves_no_typed_value(self, display):
+        from assistant.commands.CommandProcessor import CommandProcessor
+        label = CommandProcessor._label("browse_act", display)
+        masked = BrowseFillMask.mask_fills(f"Reply cut after the stop-and-wait command browse_act: the call {label} "
+                                           f"written before its result existed")
+        assert "12/29" not in masked and "737" not in masked and "Marcus" not in masked
+        assert display.partition("=")[0].partition(",")[0] in masked
+
+    def test_a_click_named_by_its_label_is_shown_as_written(self):
+        line = "Reply cut at the repeated call browse_act (12): written 2 times in a row"
+        assert BrowseFillMask.mask_fills(line) == line
 
     def test_a_value_holding_a_parenthesis_is_masked_whole(self):
         assert "tail" not in BrowseFillMask.mask_fills("Running command: browse_act(4=pw)tail; 5)")
