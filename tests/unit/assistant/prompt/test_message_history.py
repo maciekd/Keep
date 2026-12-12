@@ -732,6 +732,31 @@ class TestBulkyRowsCollapseBeforeTheTrim:
         assert 'began "# Procedure: ha-ui"' in stub and "browser" in stub and "web" in stub
         assert section.loaded_toolkits() == {}
 
+    @pytest.mark.xfail(strict=True, reason="_collapsed_text lists _toolkit_names as they come, one per header: "
+                       "a toolkit the row holds twice is named twice in the stub")
+    def test_a_toolkit_the_row_held_twice_is_named_once(self):
+        """A round that loaded a toolkit on its own and again beside another one."""
+        section = self._section()
+        row = self._command_row("# Procedure: ha-ui", age=2_010, size=1_000)
+        row["content"] += ("\n# Toolkit: browser\n" + "b" * 1_500 + "\n# Toolkit: web\n" + "w" * 500
+                           + "\n# Toolkit: browser\n" + "b" * 1_500)
+        section.history = self._turns(10, age_of_newest=2_000) + [row]
+        stub = next(line for line in self._joined(section).split("\n") if "command result was trimmed" in line)
+        assert (stub.count("browser"), stub.count("web")) == (1, 1)
+
+    def test_the_stub_naming_toolkits_is_the_same_bytes_at_the_next_render(self):
+        """The names are read off the stored row, so a toolkit loaded again further down —
+        which changes what counts as loaded — leaves the collapsed row's line as it was."""
+        section = self._section()
+        row = self._command_row("# Procedure: ha-ui", age=2_010, size=2_000)
+        row["content"] += "\n# Toolkit: browser\n" + "b" * 2_000
+        section.history = self._turns(10, age_of_newest=2_000) + [row]
+        first = next(line for line in self._joined(section).split("\n") if "command result was trimmed" in line)
+        section.history.append(self._command_row("# Toolkit: browser", age=5, size=300))
+        joined = self._joined(section)
+        assert first in joined.split("\n")
+        assert list(section.loaded_toolkits()) == ["browser"], "the reload below is what is loaded"
+
     def test_a_collapsed_row_without_a_toolkit_names_none(self):
         section = self._section()
         section.history = self._turns(10, age_of_newest=2_000) + [self._command_row("# Procedure: ha-ui", age=2_010, size=4_000)]
