@@ -102,6 +102,44 @@ class TestMaskFills:
         assert "12/29" not in masked and "737" not in masked and "Marcus" not in masked
         assert display.partition("=")[0].partition(",")[0] in masked
 
+    @staticmethod
+    def _logged_for(reply: str) -> str:
+        """The masked info lines a real processor writes for *reply*."""
+        from unittest.mock import patch
+        from assistant.commands.CommandProcessor import CommandProcessor
+        from assistant.commands.formats.CommandFormats import CommandFormats
+        processor = CommandProcessor(test_suite_mode=True)
+        processor.format = CommandFormats.BY_NAME["keep"](processor.possible_commands)
+        with patch("assistant.commands.CommandProcessor.info") as info:
+            try:
+                processor.process(reply, None)
+                processor.flush_buffer(None)
+            finally:
+                processor.kill()
+        return BrowseFillMask.mask_fills("\n".join(call.args[0] for call in info.call_args_list))
+
+    @pytest.mark.parametrize("call", ['browse_act("72", "12/29")', "browse_act(73=12/29)",
+                                      'browse_act("10=Marcus", "11=12/29")'],
+                             ids=["two arguments", "one fill", "fills as arguments"])
+    def test_a_call_the_processor_found_inside_a_sentence_is_logged_without_what_it_types(self, call):
+        logged = self._logged_for(f"I will then use {call} on the form.\n")
+        assert "browse_act (" in logged, "the line that names the call by its label"
+        assert "12/29" not in logged and "Marcus" not in logged
+
+    @pytest.mark.xfail(strict=True, reason="_mask_line reads one call a line, from the first to the line's last ')': "
+                       "behind a click nothing in front of the second call's value says it is typed, so a fill "
+                       "written as two arguments after it is shown in the clear")
+    @pytest.mark.parametrize("line", [
+        "2 call(s) written inside a sentence — shown as text, not run: browse_act (12); browse_act (72, 12/29)",
+        'Then browse_act(12) and after it browse_act("72", "12/29") to pay.',
+    ], ids=["two labels", "two calls as written"])
+    def test_a_two_argument_fill_behind_a_click_on_the_same_line_leaves_no_typed_value(self, line):
+        assert "12/29" not in BrowseFillMask.mask_fills(line)
+
+    def test_two_calls_in_one_sentence_are_logged_without_what_the_second_types(self):
+        logged = self._logged_for("First browse_act(12) and then browse_act(72=12/29) on the form.\n")
+        assert "browse_act (12)" in logged and "12/29" not in logged
+
     def test_a_click_named_by_its_label_is_shown_as_written(self):
         line = "Reply cut at the repeated call browse_act (12): written 2 times in a row"
         assert BrowseFillMask.mask_fills(line) == line
