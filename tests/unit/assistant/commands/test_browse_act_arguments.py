@@ -84,8 +84,11 @@ class TestTheReplyToTheBrowser:
                  '<parameter name="value">08/31</parameter>\n</invoke>\n')
         assert actions(commands, reply) == [("71", "08/31")]
 
-    @pytest.mark.parametrize("reply", ['browse_act("45", "46", "47")\n', 'browse_act("the pay button", "now")\n'],
-                             ids=["three indices", "no index in front"])
+    @pytest.mark.parametrize("reply", ['browse_act("45", "46", "47")\n', 'browse_act("the pay button", "now")\n',
+                                       'browse_act("10=Marcus", "11")\n', "browse_act(7=1,5)\n",
+                                       "browse_act(10=Marcus, 11=4000 0000 0000 0002, 12)\n"],
+                             ids=["three indices", "no index in front", "a click behind a fill",
+                                  "a bare decimal comma", "a click ending fills as arguments"])
     def test_a_call_that_is_no_spec_reaches_the_page_as_nothing(self, commands, reply):
         assert actions(commands, reply) == []
 
@@ -94,6 +97,22 @@ class TestTheReplyToTheBrowser:
                              ids=["quoted", "bare"])
     def test_fills_written_as_separate_arguments_each_reach_their_own_field(self, commands, reply):
         assert actions(commands, reply) == [("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12", "737")]
+
+    @pytest.mark.parametrize("name", MARKUP_FORMATS)
+    def test_markup_parameters_that_are_each_a_fill_reach_their_own_fields(self, commands, name):
+        reply = CommandFormats.BY_NAME[name].render_tool_call(
+            "browse_act", {"spec": "10=Marcus", "second": "11=4000 0000 0000 0002", "third": "12=737"}) + "\n"
+        assert actions(commands, reply, name) == [("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12", "737")]
+
+    @pytest.mark.parametrize("reply", ["browse_act(45=Storgatan 1, lgh 1102, 46=Uppsala)\n",
+                                       'browse_act("45=Storgatan 1, lgh 1102", "46=Uppsala")\n'],
+                             ids=["bare", "quoted"])
+    def test_a_comma_in_one_fill_of_several_stays_in_its_own_field(self, commands, reply):
+        assert actions(commands, reply) == [("45", "Storgatan 1, lgh 1102"), ("46", "Uppsala")]
+
+    def test_an_argument_that_is_a_batch_goes_on_where_the_fill_before_it_ended(self, commands):
+        reply = 'browse_act("10=Marcus", "11=4000 0000 0000 0002; 12")\n'
+        assert actions(commands, reply) == [("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12", None)]
 
     @pytest.mark.xfail(strict=True, reason="join_arguments glues an index and its value into 'N=value', which the "
                        "batch split then cuts wherever '; <index>' stands in the value: the rest is clicked or "
@@ -106,8 +125,8 @@ class TestTheReplyToTheBrowser:
         assert done == [("45", value)]
 
     @pytest.mark.xfail(strict=True, reason="the parser strips the pieces of an unquoted fill it split at a comma and "
-                       "join_arguments puts them back with ', ': 1,5 is typed as '1, 5'")
-    @pytest.mark.parametrize("value", ["1,5", "Marcus,Charlotte"], ids=["a decimal comma", "a list without blanks"])
+                       "join_arguments puts them back with ', ': 1,5 kg is typed as '1, 5 kg'")
+    @pytest.mark.parametrize("value", ["1,5 kg", "Marcus,Charlotte"], ids=["a decimal comma", "a list without blanks"])
     def test_an_unquoted_fill_gets_back_the_comma_alone(self, commands, value):
         assert actions(commands, f"browse_act(45={value})\n") == [("45", value)]
 
@@ -128,7 +147,11 @@ class TestTheCommandLineInTheLog:
         ["72", "hunter2, Tr0ub4dor"],
         ["72=hunter2", "Tr0ub4dor"],
         ["72", "73", "hunter2-Tr0ub4dor"],
-    ], ids=["an index and a value", "a comma in the value", "a fill split at its comma", "refused: three arguments"])
+        ["72=hunter2", "73=Tr0ub4dor"],
+        ["72=hunter2", " lgh Tr0ub4dor", "73=Tr0ub4dor"],
+        ["72=hunter2-Tr0ub4dor", "73"],
+    ], ids=["an index and a value", "a comma in the value", "a fill split at its comma", "refused: three arguments",
+            "fills as arguments", "a comma piece between fills", "refused: a click behind a fill"])
     def test_nothing_typed_is_in_the_line(self, commands, params):
         line = self._logged(commands, params)
         assert "browse_act(72" in line
@@ -149,6 +172,19 @@ class TestTheEchoOfACallInArguments:
         browser.fill_is_secret.side_effect = lambda index: index == 72
         text = commands.echo_text("browse_act", ["72", "hunter2-Tr0ub4dor"])
         assert "Password" in text and "hunter2" not in text
+
+    def test_fills_as_arguments_are_each_shown_by_their_own_field(self, commands, browser):
+        """Joined into one fill, the card number stood in the echo as text of the name field."""
+        browser.get_snapshot_label.side_effect = {10: "Namn", 11: "Kortnummer", 12: "CVC"}.get
+        browser.fill_is_secret.side_effect = lambda index: index in (11, 12)
+        text = commands.echo_text("browse_act", ["10=Marcus", "11=4000 0000 0000 0002", "12=737"])
+        assert all(word in text for word in ("Namn", "Marcus", "Kortnummer", "CVC"))
+        assert "4000" not in text and "737" not in text
+
+    def test_a_refused_call_shows_nothing_of_its_arguments(self, commands, browser):
+        browser.fill_is_secret.return_value = False
+        text = commands.echo_text("browse_act", ["72=hunter2-Tr0ub4dor", "73"])
+        assert text and "hunter2" not in text
 
     def test_a_fill_split_at_its_comma_is_described_with_the_whole_value(self, commands, browser):
         browser.get_snapshot_label.return_value = "Adress"
