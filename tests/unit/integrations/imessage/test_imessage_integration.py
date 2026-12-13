@@ -501,8 +501,8 @@ class TestRing2FADetection:
         mock_forward.assert_not_called()
 
     def test_stale_2fa_code_not_forwarded(self, integration):
-        """A backfilled/old 2FA code (older than TFA_CODE_MAX_AGE) must not be auto-submitted."""
-        stale = RECENT - 600  # 10 min old
+        """A code from a message older than TFA_CODE_MAX_AGE must not be auto-submitted."""
+        stale = RECENT - 1800  # half an hour old
         with patch.object(IMessageIntegration, '_forward_ring_2fa_code') as mock_ring, \
              patch.object(IMessageIntegration, '_forward_2fa_code') as mock_apple:
             _poll(integration, [received(1, RING_CODE.format("987654"), ts=stale),
@@ -511,6 +511,25 @@ class TestRing2FADetection:
         mock_ring.assert_not_called()
         mock_apple.assert_not_called()
         assert integration._last_seen_rowid == 2  # still consumed so it won't be reprocessed
+
+    def test_a_code_arriving_minutes_late_is_forwarded_with_its_own_time(self, integration):
+        """SMS forwarding from the phone can lag: the receiver, which knows when it asked,
+        is the one to say whether the code is the one asked for."""
+        late = RECENT - 245
+        with patch.object(IMessageIntegration, '_forward_ring_2fa_code') as mock_ring, \
+             patch.object(IMessageIntegration, '_forward_2fa_code') as mock_apple:
+            _poll(integration, [received(1, RING_CODE.format("987654"), ts=late),
+                                received(2, APPLE_CODE.format("123456"), ts=late)])
+            integration._poll_new_messages()  # settle cycle
+        mock_ring.assert_called_once_with("987654", late)
+        mock_apple.assert_called_once_with("123456", late)
+
+    def test_a_code_minutes_old_in_the_catch_up_is_not_forwarded(self, integration):
+        """A catch-up row has no request to be held against but its age."""
+        with patch.object(IMessageIntegration, '_forward_2fa_code') as mock_apple:
+            _poll(integration, [received(1, APPLE_CODE.format("123456"), ts=RECENT - 245)], backfill=True)
+            integration._poll_new_messages(True)
+        mock_apple.assert_not_called()
 
     def test_only_newest_code_in_batch_forwarded(self, integration):
         """When several 2FA codes land in one poll batch, only the newest may be

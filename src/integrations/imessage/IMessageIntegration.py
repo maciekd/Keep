@@ -30,7 +30,11 @@ POLL_INTERVAL = 5
 FETCH_BATCH_SIZE = 500   # chat.db rows read per fetch; a shorter batch means the catch-up is over
 APPLE_2FA_PATTERN = re.compile(r"Apple Account Code is:\s*(\d{6})")
 RING_2FA_PATTERN = re.compile(r"Your Ring verification code is:\s*(\d{6})")
-TFA_CODE_MAX_AGE = 120  # only auto-submit 2FA codes from messages received within this many seconds
+# A 2FA code is auto-submitted from a message at most this old. The receiver refuses a code older than
+# its own request, so a live message may lag (SMS forwarding from the phone took four minutes once, and
+# Apple took the code nine minutes after sending it); a catch-up row has only its age to tell it from history.
+TFA_CODE_MAX_AGE = 900
+TFA_CODE_MAX_AGE_BACKFILL = 120
 
 # How often a file is asked for again because the host went away over it (a satellite relaunching
 # between the poll and the read, a video too slow to cross) before its row is stored without it.
@@ -378,16 +382,20 @@ class IMessageIntegration(Integration, Feed, SmsCodeReader):
                 ring_match = RING_2FA_PATTERN.search(text)
                 if apple_match or ring_match:
                     code_age = time.time() - unix_ts
-                    if code_age > TFA_CODE_MAX_AGE:
+                    max_age = TFA_CODE_MAX_AGE_BACKFILL if backfill else TFA_CODE_MAX_AGE
+                    if code_age > max_age:
                         if backfill:
                             fine(f"iMessage: old 2FA code in the catch-up, not submitted (rowid={rowid})")
                         else:
                             info(f"iMessage: ignoring stale 2FA code (age={code_age:.0f}s > "
-                                 f"{TFA_CODE_MAX_AGE}s, rowid={rowid})")
+                                 f"{max_age}s, rowid={rowid})")
                     else:
                         if backfill:
                             info(f"iMessage: fresh 2FA code found during catch-up "
                                  f"(age={code_age:.0f}s, rowid={rowid})")
+                        elif code_age > TFA_CODE_MAX_AGE_BACKFILL:
+                            info(f"iMessage: 2FA code arrived {code_age:.0f}s after it was sent — "
+                                 f"its receiver decides whether it is still the one asked for (rowid={rowid})")
                         if apple_match:
                             if apple_code:
                                 info("iMessage: multiple Apple 2FA codes in one poll batch — keeping the newest")
