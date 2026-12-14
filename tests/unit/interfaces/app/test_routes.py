@@ -1005,7 +1005,10 @@ class TestDashboard:
         assert (integrations["ok"], integrations["enabled"]) == (1, 2)
         assert [(row["name"], row["state"], row["attention"]) for row in integrations["rows"]] == [
             ("Gmail", "needs_2fa", True), ("Tesla", "ok", False), ("Oven", "disabled", False), ("Ring", "disabled", False)]
-        assert all(set(row) == {"name", "state", "status", "attention"} and row["status"] for row in integrations["rows"])
+        assert all(set(row) == {"name", "state", "status", "attention", "description", "ask"} and row["status"]
+                   for row in integrations["rows"])
+        asks = {row["name"]: row["ask"] for row in integrations["rows"]}
+        assert asks["Tesla"] == "" and "Ring" in asks["Ring"], "a row with nothing to ask has an empty `ask`, never none"
         prompt = boxes["prompt"]
         assert (prompt["total"], prompt["over_budget"]) == ("8.0 KB", False)
         assert prompt["rows"] == [

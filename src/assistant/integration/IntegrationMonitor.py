@@ -202,18 +202,18 @@ class IntegrationMonitor:
                 error(f"IntegrationMonitor listener {callback} raised {type(exc).__name__}: {exc}")
 
     @staticmethod
-    def _class_of(integration: Integration) -> type:
+    def class_of(integration: Integration) -> type:
         """The integration class, behind a placeholder too."""
         return integration.cls if isinstance(integration, (DisabledIntegration, UnavailableIntegration)) \
             else type(integration)
 
     def folder_integrations(self, folder: str) -> List[Integration]:
         """The registered integrations (placeholders included) of an integration folder."""
-        return [i for i in self._snapshot() if folder_of(self._class_of(i)) == folder]
+        return [i for i in self._snapshot() if folder_of(self.class_of(i)) == folder]
 
     def contract_integrations(self, contract: type) -> List[Integration]:
         """The registered integrations (placeholders included) whose class implements *contract*."""
-        return [i for i in self._snapshot() if issubclass(self._class_of(i), contract)]
+        return [i for i in self._snapshot() if issubclass(self.class_of(i), contract)]
 
     @staticmethod
     def _enabled(integrations: List[Integration]) -> Optional[bool]:
@@ -243,12 +243,12 @@ class IntegrationMonitor:
             if integration.name.lower() == wanted:
                 return integration
         for integration in integrations:
-            if folder_of(self._class_of(integration)) == wanted:
+            if folder_of(self.class_of(integration)) == wanted:
                 trace(f"IntegrationMonitor: '{name}' is the folder of {integration.name}")
                 return integration
         key = integration_key(name)
         for integration in integrations:
-            if key in (integration_key(former) for former in self._class_of(integration).former_names):
+            if key in (integration_key(former) for former in self.class_of(integration).former_names):
                 info(f"IntegrationMonitor: '{name}' is the former name of {integration.name}")
                 return integration
         return None
@@ -263,7 +263,7 @@ class IntegrationMonitor:
             return []
         found = []
         for integration in self._snapshot():
-            label, folder = integration.name.lower(), folder_of(self._class_of(integration))
+            label, folder = integration.name.lower(), folder_of(self.class_of(integration))
             candidates = [c for c in (label, folder) if c and len(c) >= 3]
             if any(wanted in c or c in wanted for c in candidates):
                 found.append((integration.name, folder))
@@ -278,7 +278,7 @@ class IntegrationMonitor:
         if integration is None:
             trace(f"IntegrationMonitor: no integration named '{name}'")
             return None
-        return folder_of(self._class_of(integration))
+        return folder_of(self.class_of(integration))
 
     def restart(self, name: str) -> Optional[dict]:
         """Rebuild the integration behind *name*: drop the singleton (`_on_reset` stops its

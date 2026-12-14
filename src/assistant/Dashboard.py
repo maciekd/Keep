@@ -32,6 +32,13 @@ STATE_WORDS = {
 ATTENTION_STATES = frozenset({IntegrationState.WARNING, IntegrationState.ERROR, IntegrationState.NOT_CONFIGURED,
                               IntegrationState.NEEDS_2FA, IntegrationState.RATE_LIMITED})
 NEEDS_MAC = "needs macOS"   # disabled on a server that is not a Mac, and not to be turned on
+# What the owner asks the assistant about an integration in one of these states: a screen starts
+# a chat with it from the row. A state without one is not the owner's to do something about.
+ASKS = {
+    IntegrationState.DISABLED: "I'm interested in the {name} integration. How does it work and how would I enable it?",
+    IntegrationState.NOT_CONFIGURED: "The {name} integration is not configured. Help me finish setting it up.",
+    IntegrationState.NEEDS_2FA: "The {name} integration needs me to sign in. Help me do that.",
+}
 
 PROMPT_BUDGET_BYTES = 100 * 1024
 PROMPT_RECENT_SECONDS = 30   # a section that changed within these is `recent`: a refresh shows
@@ -185,6 +192,8 @@ class IntegrationRow:
     state: str                  # an IntegrationState value
     status: str                 # how the state reads: "enabled", "needs 2FA", "needs macOS"
     attention: bool             # enabled and not working
+    description: str = ""       # what it is, in a few words
+    ask: str = ""               # what to ask the assistant about it; empty: nothing to ask
 
 
 @dataclass(frozen=True)
@@ -196,8 +205,11 @@ class IntegrationsBox:
 
 def integration_row(integration: Integration) -> IntegrationRow:
     state = integration.state
-    word = NEEDS_MAC if isinstance(integration, MacOnlyIntegration) else STATE_WORDS[state]
-    return IntegrationRow(integration.name, state.value, word, state in ATTENTION_STATES)
+    needs_mac = isinstance(integration, MacOnlyIntegration)
+    word = NEEDS_MAC if needs_mac else STATE_WORDS[state]
+    description = IntegrationMonitor.class_of(integration).description().removesuffix(".")
+    ask = "" if needs_mac else ASKS.get(state, "").format(name=integration.name)
+    return IntegrationRow(integration.name, state.value, word, state in ATTENTION_STATES, description, ask)
 
 
 def integrations() -> IntegrationsBox:

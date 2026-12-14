@@ -6,10 +6,11 @@ import pytest
 
 from assistant import Dashboard
 from assistant.integration.Integration import IntegrationState
+from assistant.integration.IntegrationMonitor import DisabledIntegration
 
 from common import Platform
 
-from .dashboard_fakes import GB, install, needs_mac, prompt_manager, reading, status
+from .dashboard_fakes import GB, OvenIntegration, install, needs_mac, prompt_manager, reading, status
 
 NOW = 1_800_000_000.0
 
@@ -184,6 +185,32 @@ class TestIntegrations:
         oven, ring = Dashboard.integrations().rows
         assert (oven.name, oven.state, oven.attention) == ("Oven", "disabled", False)
         assert oven.status != ring.status and "macOS" in oven.status
+
+    def test_a_row_says_what_the_integration_is_behind_a_stand_in_too(self, monkeypatch):
+        install(monkeypatch, integrations=[DisabledIntegration(OvenIntegration), ("Ring", "ok")])
+        oven, ring = sorted(Dashboard.integrations().rows, key=lambda row: row.name)
+        assert oven.description == "Bakes", "the class's own first paragraph, without its full stop"
+        assert ring.description == "", "a class that says nothing of itself"
+
+    @pytest.mark.parametrize("state", [IntegrationState.DISABLED, IntegrationState.NOT_CONFIGURED, IntegrationState.NEEDS_2FA])
+    def test_a_state_the_owner_can_do_something_about_has_a_question_naming_the_integration(self, monkeypatch, state):
+        install(monkeypatch, integrations=[("Ring", state.value)])
+        assert "Ring" in Dashboard.integrations().rows[0].ask
+
+    def test_each_of_those_states_asks_something_else(self, monkeypatch):
+        install(monkeypatch, integrations=[(f"I{i}", state.value) for i, state in enumerate(Dashboard.ASKS)])
+        rows = Dashboard.integrations().rows
+        assert len({row.ask.replace(row.name, "") for row in rows}) == len(rows) == len(Dashboard.ASKS)
+
+    @pytest.mark.parametrize("state", sorted(set(IntegrationState) - set(Dashboard.ASKS), key=lambda state: state.value))
+    def test_any_other_state_has_nothing_to_ask(self, monkeypatch, state):
+        install(monkeypatch, integrations=[("Ring", state.value)])
+        assert Dashboard.integrations().rows[0].ask == ""
+
+    def test_one_that_needs_macos_cannot_be_turned_on_and_has_nothing_to_ask(self, monkeypatch):
+        install(monkeypatch, integrations=[needs_mac()])
+        oven = Dashboard.integrations().rows[0]
+        assert oven.ask == "" and oven.description == "Bakes"
 
 
 @pytest.mark.unit

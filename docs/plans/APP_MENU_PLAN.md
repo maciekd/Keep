@@ -169,7 +169,7 @@ singletons and drew cells in one step — so the part that is not drawing moved 
   |---|---|---|
   | `machine` | `name` (the chip, or the system's name where none is known), `detail`, `rows` | `name` ("CPU", "GPU", "GPU memory", "CPU temp"), `value`, `share` (0–1 of its bar), `state` (`ok`; a temperature is `warm` from 75°C and `hot` from 95°C) |
   | `feeds` | `rows`, `total` | `name`, `state` (a `FeedState`), `paused`, `progress` (0–1, null while catching up without a count), `count`, `detail` |
-  | `integrations` | `rows` (enabled first, by name), `ok`, `enabled` | `name`, `state` (an `IntegrationState`), `status`, `attention` |
+  | `integrations` | `rows` (enabled first, by name), `ok`, `enabled` | `name`, `state` (an `IntegrationState`), `status`, `attention`, `description` (what it is, in a few words), `ask` (what the owner asks Keep about it — the text of the chat a tap on the row starts; empty for a row with nothing to ask) |
   | `prompt` | `rows`, `total`, `over_budget` | `name`, `bytes`, `size`, `share` (of the largest row), `age`, `recent` |
 
   The fields are a contract with the apps. There is no push: the app asks every two seconds
@@ -193,6 +193,18 @@ scale (110°C) are `Dashboard.py`'s, which the console's temperature chart draws
 reads through the same module. An app treats the box as optional, so it still reads a server
 from before it. Seen in the simulator over a stand-in server handing out a Mac's real readings;
 not yet against a running Keep.
+
+**A row of the integrations starts a chat** (2026-12-14): an install is as useful as the
+integrations it has on, and the ones that are off used to open into dim names and no more.
+A row now carries `description` and `ask`, and the count of the integrations that are off opens
+into one a line, with what each is and "Set up". A tap on a row with an `ask` — one that is
+off, not configured or waiting for a sign-in — starts a new chat with that text in the composer,
+to be sent or changed. The words are `Dashboard.ASKS`, so the wording changes without an app
+release, and the app's whole rule is "a row with `ask` is tappable": one that needs macOS on a
+Linux server has none. Only on the owner's device (the stream's `memory` line, as the Memory tab):
+setting an integration up ends in questions only the owner answers. A server from before the two
+fields leaves the app with the names it had. Built on both sides; not yet seen in the app
+against a running server.
 
 A box added later goes the same way: into `Dashboard.py` first, the console's tile onto it,
 then a field of the snapshot. The Dashboard's charts are the hard ones — their samplers belong
