@@ -26,7 +26,7 @@ Keep learns from your messages and photos and has excellent long-term memory: it
 
 Talks to you through the Keep app, terminal and voice.
 
-[Safe](#safety) by design, not by promise.
+[Safe](#safety) by design.
 
 <img src="docs/images/keep-symbol.png" align="left" width="2000" height="0" alt="">
 </td>
