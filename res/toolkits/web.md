@@ -4,6 +4,7 @@ A long page comes in pages of about 15,000 characters, each headed with its numb
 wanted, and a later page is a slice of the same read, not a new fetch.
 A page with a tab strip comes back with the open tab's panel and the names of the other tabs; the `browser`
 toolkit clicks one of those.
+A URL that is a picture comes back as the picture, kept as a file.
 
 You can also Google things:
 `google(query: str)`
