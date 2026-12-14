@@ -164,6 +164,38 @@ class TestTheCommandLineInTheLog:
     def test_the_value_of_a_call_that_was_refused_is_not_in_the_line_either(self, commands, first):
         assert "hunter2" not in self._logged(commands, [first, "hunter2-Tr0ub4dor"])
 
+    @pytest.mark.xfail(strict=True, reason="mask_fills reads a call line by line and takes the value to end with its "
+                       "first line: of a typed value holding a line break, which reaches the page whole, every "
+                       "line after the first is logged in the clear")
+    @pytest.mark.parametrize("params", [["4", "Hej Alice\nkoden hunter2"], ["4=Hej Alice\nkoden hunter2"],
+                                        ["4=Hej Alice", "5=rad ett\nkoden hunter2"]],
+                             ids=["two arguments", "one fill", "the last fill of a batch"])
+    def test_the_later_lines_of_a_value_typed_over_several_are_not_in_the_line(self, commands, params):
+        line = self._logged(commands, params)
+        assert "browse_act(4" in line
+        assert "hunter2" not in line
+
+
+@pytest.mark.unit
+class TestAValueOverSeveralLines:
+    """A text area takes a message of several lines, and a call may write one in any syntax."""
+    VALUE = "Hej Alice\nkoden 737"
+
+    @pytest.mark.parametrize("reply", [f'browse_act("4", "{VALUE}")\n', f'browse_act("4={VALUE}")\n',
+                                       f"browse_act(4={VALUE})\n"],
+                             ids=["two quoted arguments", "a quoted fill", "an unquoted fill"])
+    def test_a_keep_call_types_every_line_into_the_one_field(self, commands, reply):
+        assert actions(commands, reply) == [("4", self.VALUE)]
+
+    @pytest.mark.parametrize("name", MARKUP_FORMATS)
+    def test_a_markup_call_types_every_line_into_the_one_field(self, commands, name):
+        written = CommandFormats.BY_NAME[name].render_tool_call("browse_act", {"spec": "4", "value": self.VALUE})
+        assert actions(commands, written + "\n", name) == [("4", self.VALUE)]
+
+    def test_a_later_line_that_reads_as_an_action_is_still_text_of_the_two_argument_fill(self, commands):
+        value = "rad ett\n5=rad tva"
+        assert actions(commands, f'browse_act("4", "{value}")\n') == [("4", value)]
+
 
 @pytest.mark.unit
 class TestTheEchoOfACallInArguments:
