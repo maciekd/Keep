@@ -7,7 +7,7 @@ import threading
 from datetime import datetime, timedelta, date
 from pathlib import Path
 
-from .. import Destinations, MemoryFile, WatchList
+from .. import Destinations, MemoryFile, MemoryGrowth, WatchList
 from ..ChannelProfile import SOURCE_VOICE
 from ..Memos import Memos
 from ..Procedures import Procedures
@@ -980,8 +980,7 @@ class LongTermMemoryCurator:
                 f.write(f"- Calendar events: {metadata.get('calendar_events_count', 0)}\n")
                 f.write(f"- Old size: {metadata.get('old_memory_size', 0)} chars\n")
                 f.write(f"- New size: {metadata.get('new_memory_size', 0)} chars\n")
-                for line in MemorySizes.header_lines({"procedures": Procedures.DIR, "memos": Memos.DIR,
-                                                      "watchlist": WatchList.WATCHLIST_DIR}):
+                for line in MemorySizes.header_lines(MemoryGrowth.folders()):
                     f.write(line + "\n")
                 f.write(f"- LLM duration: {metadata.get('llm_duration_seconds', 0):.1f}s\n")
                 if metadata.get('llm_call'):

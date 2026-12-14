@@ -132,6 +132,7 @@ contract with the apps.
 | Field | What |
 |---|---|
 | `notice` | `label`, `text` while the first curation runs, else null |
+| `growth` | the memory's size per day, the chart over the cards: `total` ("153 KB"), `ceiling` (the top of the axis, KB), `days` (ISO dates, oldest first, today last) and `layers` — the stack, the base first, each `key` (`bank`, `procedures`, `memos`, `watchlist`), `name` and `sizes` (KB a day, aligned with `days`; null where the part was not recorded) |
 | `bank`, `procedures`, `memos`, `watch` | each `size` ("12.3 KB"), `facts`, `rows`, `empty` (what to say with no rows: "No memos saved yet.") |
 | a fact | `label`, `value`, `state`, `details` |
 | a row of the first three | `id`, `name`, `size` ("1.2k"), `share` (0–1 of the largest), `accent` (the section's index); the bank's notes row has `kind: "notes"`; the procedures and the memos come the last loaded first, the never loaded after them by name, and each adds `when`, `used` ("3d", "never"), `idle` |
@@ -253,6 +254,16 @@ eight rows; that was taken out the same day — every row is always shown.
   app from before them shows the sections as it did. A part opens through the same route: its
   text alone, the section's name first in the `detail`. The app sets them in under their section,
   gray and without a dot. The procedures and the memos have none.
+- **The growth chart** (2026-12-14). `growth` is the console Dashboard's Long Term Memory chart,
+  read by `assistant/MemoryGrowth.py` for both screens: a past day from the header of that
+  night's curation log, today from the memory as it stands, the axis's top worked out once. The
+  sizes are of the text on disk, unmasked — counts, never text — so today's can differ by a
+  sliver from the `size` of the card under it, which is of the masked text. A part the logs
+  never recorded has no layer; a server with no bank and no log sends no days. The app draws the
+  card over the bank's once there are two days, stacks the layers itself in their cards'
+  colours (a null rests on nothing) and says a day's sizes when the day is tapped — a tap and
+  not a drag, which on the menu is the way back to the chat. An app from before the field
+  ignores it.
 - **The app** has one asking model for both tabs (`CardsModel` in `Cards.swift`). A row of a
   procedure or memo is its name, size and last use over its size bar; the `When:` line is sent
   (`when`) and not drawn — the item's sheet opens with it.

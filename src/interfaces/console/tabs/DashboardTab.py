@@ -11,7 +11,7 @@ from interfaces.console.widgets import Board, ChartImage, Tile
 from interfaces.console.widgets.Board import MeterRow
 from interfaces.console.widgets.ChartImage import Bar, ChartPicture, Rule, Segment
 from interfaces.console.widgets.FeedStrip import SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING
-from common import Machine, MemorySizes, Platform
+from common import Axis, Machine, MemorySizes, Platform
 from common.logging import info
 from common.GpuMonitor import GpuMonitor
 from common.AnthropicCostMonitor import AnthropicCostMonitor
@@ -21,7 +21,7 @@ from common.TempMonitor import TempMonitor
 from common.TTFTMonitor import TTFTMonitor
 from common.STTConfidenceMonitor import STTConfidenceMonitor
 from assistant.integration.Integration import IntegrationState
-from assistant import Dashboard
+from assistant import Dashboard, MemoryGrowth
 from assistant.integration.FeedRunner import FeedState
 from assistant.llm.PrefillTracker import PrefillTracker
 
@@ -93,9 +93,7 @@ class DashboardTab(TabView):
         self.cost_error: str = ""
         self.cost_last_updated: float = 0.0
 
-        self.memory_log_sizes: list = []
-        self.memory_word_count: int = 0
-        self.memory_log_error: str = ""
+        self.memory_growth: MemoryGrowth.Growth = MemoryGrowth.EMPTY    # written by MemoryLogMonitor
 
         self.cache_daily: list = []             # (day, median hit % or None) per calendar day, written by CacheHitLogMonitor
         self.cache_daily_error: str = ""
@@ -418,31 +416,23 @@ class DashboardTab(TabView):
         self._draw_area_chart(screen, cpu_x, y, cpu_w, chart_h, self.cpu_history, Theme.COLOR_YELLOW,
                               "CPU Usage", f"{self.console.system_cpu_percent:.0f}%", **usage)
 
-    LTM_MIN_MAX_KB = 10.0
-    LTM_CEIL_STEPS = (1, 2, 2.5, 5, 10)   # 2.5 too: its axis is labelled at the half, which stays readable
-
-    # The parts of the memory (`MemorySizes.PARTS`) as the chart stacks them, the bank at the base.
-    LTM_LAYERS = ((MemorySizes.BANK, "bank", Theme.COLOR_PINK), ("procedures", "procedures", Theme.COLOR_PURPLE),
-                  ("memos", "memos", Theme.COLOR_BLUE), ("watchlist", "watch list", Theme.COLOR_TEAL))
+    # A part of the memory (`MemoryGrowth.LAYERS`) → its band of the chart's stack.
+    LTM_COLORS = {MemorySizes.BANK: Theme.COLOR_PINK, "procedures": Theme.COLOR_PURPLE, "memos": Theme.COLOR_BLUE,
+                  "watchlist": Theme.COLOR_TEAL}
 
     LTM_Y_AXIS_W = 6            # a quarter-step axis has a half like 12.5KB, a column over the shared width
 
     def _draw_long_term_memory_chart(self, screen: TUIScreen, x: int, y: int, width: int, chart_h: int):
-        """The memory's size per day as a stack: the bank, and on it the procedures, the memos
-        and the watch list from the first day their sizes were recorded. The value is the
-        bank's latest size and its words, with the whole stack's size in grey before it."""
-        readings = [sizes for _, sizes in self.memory_log_sizes]
-        totals = [sum(sizes.values()) for sizes in readings]
-        latest_str = (f"{readings[-1].get(MemorySizes.BANK, 0.0):.0f} KB · {self.memory_word_count:,} words"
-                      if readings else "")
-        peak = max(totals) if totals else 0.0
-        max_kb = self._nice_ceil(peak, self.LTM_CEIL_STEPS) if peak > self.LTM_MIN_MAX_KB else self.LTM_MIN_MAX_KB
-        layers = [(name, [sizes.get(part) for sizes in readings], color) for part, name, color in self.LTM_LAYERS]
-
-        self._draw_area_chart(screen, x, y, width, chart_h, totals, Theme.COLOR_PINK,
-                              "Long Term Memory", latest_str, max_value=max_kb, y_axis_format=self._format_kb,
-                              layers=[layer for layer in layers if any(v is not None for v in layer[1])],
-                              aside=f"{totals[-1]:.0f} KB" if totals else "", y_axis_w=self.LTM_Y_AXIS_W)
+        """The memory's size per day as a stack (`MemoryGrowth`, the reading the app's Memory tab
+        charts too): the bank, and on it the procedures, the memos and the watch list from the
+        first day their sizes were recorded. The value is the bank's latest size and its words,
+        with the whole stack's size in grey before it."""
+        growth = self.memory_growth
+        latest_str = f"{growth.latest(MemorySizes.BANK):.0f} KB · {growth.words:,} words" if growth.days else ""
+        self._draw_area_chart(screen, x, y, width, chart_h, growth.totals, Theme.COLOR_PINK,
+                              "Long Term Memory", latest_str, max_value=growth.ceiling, y_axis_format=self._format_kb,
+                              layers=[(layer.name, layer.sizes, self.LTM_COLORS[layer.key]) for layer in growth.layers],
+                              aside=growth.total, y_axis_w=self.LTM_Y_AXIS_W)
 
     @staticmethod
     def _format_kb(v: float) -> str:
@@ -1238,10 +1228,4 @@ class DashboardTab(TabView):
         fg = self.KEY_COLORS[key_index % len(self.KEY_COLORS)]
         return Theme.mix(Theme.mix(Theme.COLOR_PANEL_BG, Theme.deep(fg), 0.8), fg, t)
 
-    @staticmethod
-    def _nice_ceil(value: float, steps: Sequence[float] = (1, 2, 5, 10)) -> float:
-        if value <= 0:
-            return 1.0
-        magnitude = 10 ** math.floor(math.log10(value))
-        normalized = value / magnitude
-        return next(step for step in steps if normalized <= step) * magnitude
+    _nice_ceil = staticmethod(Axis.nice_ceil)

@@ -526,11 +526,12 @@ def isolated_memory_stores(tmp_path_factory):
     there after 04:00 would make the live server skip the night's curation): the stores'
     default directories are empty ones for the session. A test of the stores passes or
     patches its own tmp_path."""
-    from assistant import VoiceCandidates, WatchList
+    from assistant import MemoryGrowth, VoiceCandidates, WatchList
     from assistant.Memos import Memos
     from assistant.Procedures import Procedures
     from assistant.agents import LongTermMemoryCurator
     root = tmp_path_factory.mktemp("memory")
+    MemoryGrowth.LOG_DIR = root / "log"
     WatchList.WATCHLIST_DIR, WatchList.LOG_DIR = root / "watchlist", root / "log" / "watchlist"
     Procedures.DIR, Procedures.LOG_DIR = root / "procedures", root / "log" / "procedures"
     Memos.DIR, Memos.LOG_DIR = root / "memos", root / "log" / "memos"

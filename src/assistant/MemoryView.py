@@ -12,8 +12,9 @@ the clear and cannot forget to hide one.
 
 A part's reading — the files read, masked and parsed (`common/MarkdownBlocks`) — is kept until
 its text or the vault changes. What depends on the clock ("in 2h 5m", "3d") is worked out at
-every asking. `snapshot` is the four cards as JSON and `document` one row's text as blocks;
-their fields are a contract with the apps (`docs/plans/APP_MEMORY_PLAN.md`).
+every asking. `snapshot` is the four cards as JSON, under the memory's size per day
+(`MemoryGrowth`, the chart over them), and `document` one row's text as blocks; their fields
+are a contract with the apps (`docs/plans/APP_MEMORY_PLAN.md`).
 """
 import dataclasses
 import os
@@ -24,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from assistant import FirstRun, MemoryFile, WatchList
+from assistant import FirstRun, MemoryFile, MemoryGrowth, WatchList
 from assistant.MemoryDocs import MemoryDocs
 from assistant.Memos import Memos
 from assistant.Procedures import Procedures
@@ -723,10 +724,12 @@ class MemoryView:
     # --- The cards ---
 
     def snapshot(self, now: datetime = None) -> dict:
-        """The four cards as the apps read them, in the order they stand on the screen."""
+        """The memory's growth and the four cards as the apps read them, in the order they
+        stand on the screen."""
         now = now or datetime.now()
-        return {"notice": notice(), BANK: self._bank_card(now), PROCEDURES: self._docs_card(Procedures, now),
-                MEMOS: self._docs_card(Memos, now), WATCH: self._watch_card(now)}
+        return {"notice": notice(), "growth": MemoryGrowth.read(now.date()).wire(), BANK: self._bank_card(now),
+                PROCEDURES: self._docs_card(Procedures, now), MEMOS: self._docs_card(Memos, now),
+                WATCH: self._watch_card(now)}
 
     def _bank_card(self, now: datetime) -> dict:
         reading = self.bank()

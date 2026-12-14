@@ -15,6 +15,7 @@ from interfaces.app import routes
 from interfaces.app.AppTransport import AppTransport
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
+from tests.unit.assistant.memory_fakes import NOW
 from tests.unit.interfaces.app.household import PHONE
 
 OWNERS_PHONE, CHARLOTTES_PHONE = "marcus-phone-0001", "charlotte-phone-0002"
@@ -92,8 +93,14 @@ class TestTheCards:
     def test_the_fields_of_the_cards_are_a_contract_with_the_apps(self, transport, memory):
         status, cards, _, _ = get(transport, memory, "/app/memory")
         assert status == 200
-        assert set(cards) == {"notice", "bank", "procedures", "memos", "watch"}
+        assert set(cards) == {"notice", "growth", "bank", "procedures", "memos", "watch"}
         assert cards["notice"] is None
+        growth = cards["growth"]
+        assert set(growth) == {"total", "ceiling", "days", "layers"}
+        assert growth["days"] == [NOW.date().isoformat()], "no night on record: the memory as it stands today"
+        assert all(set(layer) == {"key", "name", "sizes"} and len(layer["sizes"]) == 1 for layer in growth["layers"])
+        assert [layer["key"] for layer in growth["layers"]] == ["bank", "procedures", "memos", "watchlist"]
+        assert growth["ceiling"] >= sum(layer["sizes"][0] for layer in growth["layers"]) > 0
         for box in ("bank", "procedures", "memos", "watch"):
             assert set(cards[box]) == {"size", "detail", "facts", "rows", "empty"}
             for fact in cards[box]["facts"]:

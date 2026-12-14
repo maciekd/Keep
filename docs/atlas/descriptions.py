@@ -159,7 +159,7 @@ MODULES = {
     'src/assistant/GroupWake.py': 'The group wake rule every chat platform shares: which message of a group chat is said to the assistant.',
     'src/integrations/imessage/IMessageIntegration.py': 'The assistant’s side of iMessage: turns the rows a MessagesHost reads from chat.db into history entries as a feed, and sends through it.',
     'src/integrations/telegram_feed/TelegramFeedIntegration.py': 'The personal Telegram account (Telethon) as a feed — catches up on recent dialogs, then queues new messages live — and the sender behind send_telegram.',
-    'src/common/MemoryLogMonitor.py': 'Charts the long-term memory’s size per day for the Dashboard tab.',
+    'src/common/MemoryLogMonitor.py': 'Reads the long-term memory’s size per day on a thread of its own for the Dashboard tab’s chart.',
     'src/interfaces/chat/ChatSession.py': 'One conversation on one chat platform: user messages become assistant requests, and the event stream becomes chat bubbles.',
     'src/interfaces/chat/MediaIntake.py': 'Turns media the user sent into text the LLM can use: voice notes are transcribed, videos described.',
     'src/interfaces/console/tabs/CrystalTab.py': 'A live tuning playground for the Crystal 3D scene: a chamfered, tumbling cube lit per pixel.',

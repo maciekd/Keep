@@ -288,7 +288,7 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
             return refusal
         # The cards read the memory's files and take the vault's lock: off the event loop.
         cards = await asyncio.to_thread((memory or MemoryView.shared()).snapshot)
-        shape = [f"{len(card['rows'])} {name}" for name, card in cards.items() if card and name != "notice"]
+        shape = [f"{len(card['rows'])} {name}" for name, card in cards.items() if card and "rows" in card]
         if shape != memory_shape:
             memory_shape[:] = shape
             trace(f"App memory: serving {', '.join(shape)} rows")
