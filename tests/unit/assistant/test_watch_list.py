@@ -202,6 +202,12 @@ class TestStaleness:
         assert WatchList.staleness(self.item(updated=TODAY - timedelta(days=13)), TODAY) == ""
         assert "STALE" in WatchList.staleness(self.item(updated=TODAY - timedelta(days=14)), TODAY)
 
+    def test_an_item_waiting_for_its_date_is_not_stale_however_long_untouched(self):
+        idle = TODAY - timedelta(days=60)
+        assert WatchList.staleness(self.item(due=(TODAY + timedelta(days=150)).isoformat(), updated=idle), TODAY) == ""
+        assert WatchList.staleness(self.item(due=TODAY.isoformat(), updated=idle), TODAY) == ""
+        assert "STALE" in WatchList.staleness(self.item(due="early next month", updated=idle), TODAY)
+
     def test_a_recent_check_keeps_an_old_note_fresh(self):
         old_note = TODAY - timedelta(days=20)
         assert WatchList.staleness(self.item(updated=old_note, checked=TODAY - timedelta(days=2)), TODAY) == ""

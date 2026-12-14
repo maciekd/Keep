@@ -44,8 +44,9 @@ from common.vault.Redactor import redact_for_storage
 WATCHLIST_DIR = MEMORY_DIR / "watchlist"
 LOG_DIR = MEMORY_LOG_DIR / "watchlist"
 COMMANDS = ("save_watch", "checked_watch", "delete_watch")
-# An item nobody has touched this long, or whose due date passed this long ago, is marked
-# STALE in the prompt: the assistant and the curator then know which ones to look at.
+# An item whose due date passed this long ago, or one without a date that nobody has touched
+# this long, is marked STALE in the prompt: the assistant and the curator then know which ones
+# to look at.
 STALE_AFTER_DAYS = 14
 OVERDUE_AFTER_DAYS = 2
 # The hour a due date without a time is acted at.
@@ -265,12 +266,14 @@ def describe_duration(delta: timedelta) -> str:
 
 
 def staleness(item: Item, today: date = None) -> str:
-    """Why the item needs a look, or '' when it does not. A check is a touch: an item polled on
-    its cadence that keeps finding nothing is current, however old its note."""
+    """Why the item needs a look, or '' when it does not. An item with a due date is judged by
+    the date alone: parked half a year ahead it is waiting, not forgotten, however long nobody
+    touches it. A check is a touch: an item polled on its cadence that keeps finding nothing is
+    current, however old its note."""
     today = today or date.today()
     overdue = _days_since(item.due, today)
-    if overdue is not None and overdue >= OVERDUE_AFTER_DAYS:
-        return f"STALE: due date passed {overdue} days ago"
+    if overdue is not None:
+        return f"STALE: due date passed {overdue} days ago" if overdue >= OVERDUE_AFTER_DAYS else ""
     touched = [d for d in (_days_since(item.updated, today), _days_since(item.checked, today)) if d is not None]
     if touched and min(touched) >= STALE_AFTER_DAYS:
         return f"STALE: not updated or checked for {min(touched)} days"

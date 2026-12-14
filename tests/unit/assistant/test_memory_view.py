@@ -93,6 +93,7 @@ class TestAssess:
         (item(updated_days_ago=WatchList.STALE_AFTER_DAYS), STALE),
         (item(every="when it rains", checked=timedelta(hours=1)), POLLED),
         (item(due_in=5), WAITING),
+        (item(due_in=150, updated_days_ago=WatchList.STALE_AFTER_DAYS + 10), WAITING),
         (item(due_in=0, checked=timedelta(hours=1)), WAITING),
         (item(due_in=0), PAST_DUE),
         (item(), OPEN),
