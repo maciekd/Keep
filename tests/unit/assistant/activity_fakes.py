@@ -1,6 +1,6 @@
 """A timeline of the tests' own for the activity: a database and a checks folder under the
-test's tmp_path, and the two things the timeline is made of — a system row of the history and a
-recorded check."""
+test's tmp_path, and the things the timeline is made of — a system row of the history, a
+recorded check and a spoken turn."""
 import time
 
 from assistant.agents.CheckRecord import CheckRecord
@@ -33,6 +33,21 @@ def message(minutes_ago: float, sender: str, chat: str, text: str, source: str =
 def sent(minutes_ago: float, chat: str, text: str, source: str = "iMessage") -> float:
     """A message the owner wrote, as a feed writes it down."""
     return row(minutes_ago, source, f"{source} sent:\nMarcus to {chat}: {text}")
+
+
+def said(minutes_ago: float, words: str, *replies: str, who: str = "marcus", place: str = None,
+         source: str = "VoiceToVoice") -> float:
+    """A turn somebody spoke `minutes_ago` before NOW, as the history keeps it: the words under
+    the speaker's name, then each round of the reply as the model wrote it, a second apart, with
+    what its commands handed back between two rounds. Returns the turn's moment."""
+    at = NOW - minutes_ago * MINUTE
+    database = FloxyDatabase.get_instance()
+    database.add_history_entry(who, words, at, source, place)
+    for number, reply in enumerate(replies, 1):
+        if number > 1:
+            database.add_history_entry("command", "result: 21.5", at + number - 0.5)
+        database.add_history_entry("assistant", reply, at + number)
+    return at
 
 
 def check(minutes_ago: float, cause: str = "periodic", items=(), rounds=(), ending=None, running=False) -> CheckRecord:

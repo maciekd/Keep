@@ -2,20 +2,25 @@
 
 Two things happen beside the chats: the feeds and the server itself write system rows into the
 dialog history (a message somebody received, who came home, a restart), and the autonomous
-checks run (`agents/CheckRecord`). The app's Recent activity (`GET /app/activity`) lists both
+checks run (`agents/CheckRecord`). A third is no chat of anybody's list: what was said to Keep
+aloud — to a room's microphone or in the app's voice mode — which the dialog history holds as
+the turns of the voice channel. The app's Recent activity (`GET /app/activity`) lists the three
 as one timeline, newest first, and opens one as the items of a chat.
 
 **A row is a run.** What follows one another without anything between is one row with a count:
 the messages of one sender to one chat, the events of one source, the checks that found
 nothing to do. A check that ran a command stands alone. A message the owner sent is one of the
 timeline as anybody's is, and what the owner and somebody wrote each other is one run — titled
-with an arrow both ways once it went both ways. In a group each sender's run is a row.
+with an arrow both ways once it went both ways. In a group each sender's run is a row. What was
+said aloud in one place, turn after turn with no long quiet between two, is one row too, whoever of the household spoke: titled
+with what it began with, and opened as the talk — what was said, the commands Keep ran and what it answered, read
+back from the stored replies (`commands/StoredReplyReader`). A wake word's misfire is no row.
 
 `snapshot` is the few rows under the app's cube — without the rows a server writes as it
 comes and goes, and with the last check that did something among them however many messages
 came after it. `page` is the whole timeline, a kind of it when one is asked for. `detail` is a
 row opened: a check as its rounds — the thinking, the commands, what it wrote to somebody —
-and a run of rows as the rows. The fields of all three are a contract with the apps; an item
+a talk as its turns, and a run of rows as the rows. The fields of all three are a contract with the apps; an item
 of `detail` is the app chat's item (`docs/plans/APP_CHAT_PLAN.md`).
 
 **Masking is here**: every text leaves through `mask_for_display`.
@@ -23,10 +28,10 @@ of `detail` is the app chat's item (`docs/plans/APP_CHAT_PLAN.md`).
 import re
 from dataclasses import dataclass
 from html import escape
-from itertools import groupby
 from typing import Callable, Optional
 
 from assistant.agents import CheckRecord as Checks
+from assistant.ChannelProfile import SOURCE_VOICE
 from assistant.commands.CommandEcho import describe_duration
 from common.FloxyDatabase import FloxyDatabase
 from common.logging import info, trace
@@ -38,12 +43,13 @@ PAGE_ROWS = 40
 # page may cost before it is handed over short.
 READ_ROWS = 300
 READ_CHECKS = 60
+READ_TURNS = 60
 MAX_READS = 8
 RUN_ROWS = 500      # the most rows of a run a detail shows
 
 # What a row is, for the screen's symbol and for the filter of `page`.
-CHECK, MESSAGE, HOME, EVENT, SYSTEM = "check", "message", "home", "event", "system"
-FILTERS = {CHECK: (CHECK,), MESSAGE: (MESSAGE,), HOME: (HOME,), SYSTEM: (EVENT, SYSTEM)}
+CHECK, MESSAGE, HOME, EVENT, SYSTEM, VOICE = "check", "message", "home", "event", "system", "voice"
+FILTERS = {CHECK: (CHECK,), MESSAGE: (MESSAGE,), HOME: (HOME,), SYSTEM: (EVENT, SYSTEM), VOICE: (VOICE,)}
 # An integration's category (`Integration.category`) as the kind of the rows its feed writes.
 CATEGORY_KINDS = {"Messages": MESSAGE, "Home": HOME}
 # The rows a server writes as it comes and goes: in the timeline, never under the cube.
@@ -68,6 +74,15 @@ CAUSE_WORDS = {Checks.PERIODIC: "Periodic check", Checks.WATCH: "Watch items due
 OUTCOME_WORDS = {Checks.NOTHING: "nothing to do", Checks.MESSAGED: "sent a message", Checks.REFUSED: "the model refused",
                  Checks.GAVE_WAY: "gave way to you", Checks.FAILED: "failed", Checks.STOPPED: "the server stopped"}
 KEEP_WROTE = "Keep wrote"
+
+SPOKEN = "spoken"               # what opens the key of a spoken turn's event
+SPOKEN_LABEL = "Voice"
+NOBODY = "user"                 # the role of a turn whose voice was nobody's the server knows
+MISFIRE = "false_positive"      # the command a reply to a wake word's misfire is
+DONE = "done"
+TALK_QUIET = 600.0              # two turns further apart than this are two talks
+# What a spoken reply carries for the voice alone: "[laughs]".
+VOICE_TAG = re.compile(r"\s*\[[^\]\n]*\]\s*")
 
 
 def counted(count: int, noun: str) -> str:
@@ -159,6 +174,30 @@ def row_event(row: dict, kinds: dict[str, str]) -> Event:
                  str(row["id"]), body=content)
 
 
+def misfire(turn: dict) -> bool:
+    """Whether Keep took what it heard for nothing said to it."""
+    return any(MISFIRE in reply["content"] for reply in turn["replies"])
+
+
+def turn_event(turn: dict) -> Event:
+    """A spoken turn of the history as an event: what was said, and who said it where the voice
+    was known. The talk of one place is one run, whoever spoke."""
+    speaker = "" if turn["role"] == NOBODY else turn["role"]
+    return Event(turn["timestamp"], VOICE, (SPOKEN, turn["location"] or ""), SPOKEN_LABEL, one_line(turn["content"]),
+                 speaker.capitalize(), str(turn["id"]), body=turn["content"])
+
+
+def talk_line(talk: list[Event]) -> str:
+    """Under a talk, newest first: who spoke in it, in the order they first did, and where."""
+    speakers = list(dict.fromkeys(event.text for event in reversed(talk) if event.text))
+    return " · ".join(part for part in (", ".join(speakers), talk[0].key[1]) if part)
+
+
+def as_written(said: str) -> str:
+    """A spoken reply as text: without what only the voice reads."""
+    return VOICE_TAG.sub(" ", said).strip()
+
+
 def check_facts(check: dict) -> list[str]:
     """What a line says of a check beside its thought: why it ran, how much it did, how it ended."""
     items = check["items"]
@@ -198,8 +237,10 @@ def check_event(check: dict) -> Event:
 
 def run_title(run: list[Event]) -> str:
     """What a run of system rows is called: its newest row's title, and for messages that
-    went both ways the two who wrote them."""
+    went both ways the two who wrote them. A talk is called by what it began with."""
     newest = run[0]
+    if newest.kind == VOICE:
+        return run[-1].title
     both_ways = newest.kind == MESSAGE and any(event.title != newest.title for event in run)
     return newest.between if both_ways else newest.title
 
@@ -209,8 +250,9 @@ def row_of(run: list[Event]) -> dict:
     newest of it and how far back it reaches, which is all `detail` needs to find it again."""
     newest, oldest = run[0], run[-1]
     if newest.kind != CHECK:
-        row_id = f"s.{newest.ref}.{int(oldest.at * 1000)}"
-        title, text = run_title(run), newest.text
+        talk = newest.kind == VOICE
+        row_id = f"{'v' if talk else 's'}.{newest.ref}.{int(oldest.at * 1000)}"
+        title, text = run_title(run), talk_line(run) if talk else newest.text
     elif newest.key == (CHECK,):
         row_id = f"q.{newest.ref}.{int(oldest.at * 1000)}"
         title, text = (newest.title, newest.text) if len(run) == 1 else (f"{counted(len(run), 'check')}, nothing to do", "")
@@ -222,16 +264,26 @@ def row_of(run: list[Event]) -> dict:
 
 
 def fold(events: list[Event]) -> list[list[Event]]:
-    return [list(run) for _, run in groupby(events, key=lambda event: event.key)]
+    """The events, newest first, as their runs. A talk also ends where nothing was said for a while."""
+    runs = []
+    for event in events:
+        last = runs[-1][-1] if runs else None
+        if last is None or last.key != event.key or (event.kind == VOICE and last.at - event.at > TALK_QUIET):
+            runs.append([event])
+        else:
+            runs[-1].append(event)
+    return runs
 
 
 class ActivityView:
-    """The timeline as a screen asks for it. `kinds` says what kind of rows each feed writes."""
+    """The timeline as a screen asks for it. `kinds` says what kind of rows each feed writes;
+    `reader` is what reads a stored reply back as its commands and its words."""
 
     _shared: Optional["ActivityView"] = None
 
-    def __init__(self, kinds: Callable[[], dict[str, str]] = feed_kinds):
+    def __init__(self, kinds: Callable[[], dict[str, str]] = feed_kinds, reader=None):
         self._kinds = kinds
+        self._reader = reader
 
     @classmethod
     def shared(cls) -> "ActivityView":
@@ -239,23 +291,27 @@ class ActivityView:
             cls._shared = cls()
         return cls._shared
 
-    def _read(self, before: Optional[float], rows: int, checks: int) -> tuple[list[Event], Optional[float]]:
-        """The timeline before `before`, newest first, as far back as both sources were read
+    def _read(self, before: Optional[float], rows: int, checks: int, turns: int) -> tuple[list[Event], Optional[float]]:
+        """The timeline before `before`, newest first, as far back as every source was read
         whole — and where that is, None when nothing older is left. A source asked for nothing
         of is left out."""
         database = FloxyDatabase.get_instance()
         system = database.system_history(before=before, limit=rows) if rows else []
         recorded = Checks.recorded(before=before, limit=checks) if checks else []
+        spoken = database.spoken_turns(SOURCE_VOICE, before=before, limit=turns) if turns else []
         # A source read to its limit has older ones left: the timeline is whole only down to there.
         horizons = []
         if rows and len(system) == rows:
             horizons.append(system[-1]["timestamp"])
         if checks and len(recorded) == checks:
             horizons.append(recorded[-1]["started"])
+        if turns and len(spoken) == turns:
+            horizons.append(spoken[-1]["timestamp"])
         horizon = max(horizons, default=None)
         kinds = self._kinds()
         events = [row_event(row, kinds) for row in system]
         events += [check_event(check) for check in recorded]
+        events += [turn_event(turn) for turn in spoken if not misfire(turn)]
         if horizon is not None:
             events = [event for event in events if event.at >= horizon]
         events.sort(key=lambda event: event.at, reverse=True)
@@ -263,7 +319,7 @@ class ActivityView:
 
     def snapshot(self) -> dict:
         """The rows under the app's cube."""
-        events, _ = self._read(None, READ_ROWS, READ_CHECKS)
+        events, _ = self._read(None, READ_ROWS, READ_CHECKS, READ_TURNS)
         runs = fold([event for event in events if event.key[0] not in ROUTINE_SOURCES])
         shown = runs[:SECTION_ROWS]
         worked = next((run for run in runs if run[0].did_something), None)
@@ -279,11 +335,12 @@ class ActivityView:
         if kind and wanted is None:
             info(f"Activity: '{kind}' is no kind of row, the page holds every kind")
         limit = limit if limit > 0 else PAGE_ROWS
-        rows = 0 if wanted == (CHECK,) else READ_ROWS
-        checks = 0 if wanted is not None and CHECK not in wanted else READ_CHECKS
+        rows = READ_ROWS if wanted is None or set(wanted) - {CHECK, VOICE} else 0
+        checks = READ_CHECKS if wanted is None or CHECK in wanted else 0
+        turns = READ_TURNS if wanted is None or VOICE in wanted else 0
         events, cursor = [], before
         for _ in range(MAX_READS):
-            read, cursor = self._read(cursor, rows, checks)
+            read, cursor = self._read(cursor, rows, checks, turns)
             events += [event for event in read if wanted is None or event.kind in wanted]
             if cursor is None or len(fold(events)) > limit:
                 break
@@ -318,6 +375,8 @@ class ActivityView:
             return self._opened(row_id, counted(len(run), "check"), items)
         if kind == "s" and oldest is not None and ref.isdigit():
             return self._rows_opened(row_id, int(ref), oldest)
+        if kind == "v" and oldest is not None and ref.isdigit():
+            return self._talk_opened(row_id, int(ref), oldest)
         trace(f"Activity: '{row_id}' names no row")
         return None
 
@@ -334,6 +393,38 @@ class ActivityView:
                   "html": escape(mask_for_display(event.body.strip(PLACEHOLDERS + " \n\t") or event.text))}
                  for event in run]
         return self._opened(row_id, run_title(run[::-1]) if message else anchor.source, items)
+
+    def _talk_opened(self, row_id: str, newest_id: int, oldest: float) -> Optional[dict]:
+        database = FloxyDatabase.get_instance()
+        newest = next(iter(database.spoken_turns(SOURCE_VOICE, row_id=newest_id, limit=1)), None)
+        if newest is None:
+            return None
+        anchor = turn_event(newest)
+        turns = database.spoken_turns(SOURCE_VOICE, before=anchor.at + 0.001, since=oldest, limit=RUN_ROWS)
+        talk = [turn for turn in reversed(turns) if turn_event(turn).key == anchor.key and not misfire(turn)]
+        return self._opened(row_id, talk_line([turn_event(turn) for turn in reversed(talk)]) or SPOKEN_LABEL,
+                            [item for turn in talk for item in self._turn_items(turn)])
+
+    def _turn_items(self, turn: dict) -> list[dict]:
+        """A spoken turn as the items of a chat: what was said, then each round of the reply as
+        its stream showed it — the commands it ran and what Keep said."""
+        if self._reader is None:
+            from assistant.commands.StoredReplyReader import StoredReplyReader
+            self._reader = StoredReplyReader()
+        items = [{"kind": "user", "at": turn["timestamp"], "text": mask_for_display(turn["content"].strip()), "images": []}]
+        for reply in turn["replies"]:
+            read = self._reader.read(reply["content"])
+
+            def ran(echoes) -> list[dict]:
+                return [{"kind": "command", "at": reply["timestamp"], "text": mask_for_display(echo.text),
+                         "state": DONE, "detail": "", "result": "", "images": []} for echo in echoes]
+            items += ran(read.before)
+            words = as_written(read.prose)
+            if words:
+                items.append({"kind": "assistant", "at": reply["timestamp"], "html": escape(mask_for_display(words)),
+                              "final": True})
+            items += ran(read.after)
+        return items
 
     @staticmethod
     def _check_items(check: dict, route: Callable[[str], str]) -> list[dict]:

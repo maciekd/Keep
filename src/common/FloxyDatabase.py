@@ -648,6 +648,41 @@ class FloxyDatabase:
                 error(f"Error reading the system rows of the history: {e}")
                 return []
 
+    def spoken_turns(self, source: str, before: float | None = None, limit: int = 100, since: float | None = None,
+                     row_id: int | None = None, within: float = 600.0) -> List[dict]:
+        """What people said under `source` — the rows of it a person wrote, never the server's —
+        newest first and cut as `system_history` is. Each with its `id` and, as `replies`, the
+        assistant's rows of the turn: what it wrote up to the next row of a person or of the
+        clock, and no later than `within` seconds after the turn began."""
+        where, values = [f"source = ? AND role NOT IN ({', '.join('?' * len(SERVER_ROLES))})"], [source, *SERVER_ROLES]
+        for clause, value in (("timestamp < ?", before), ("timestamp >= ?", since), ("id = ?", row_id)):
+            if value is not None:
+                where.append(clause)
+                values.append(value)
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    turns = [dict(row) for row in conn.execute(
+                        f'SELECT id, role, content, timestamp, location FROM history WHERE {" AND ".join(where)} '
+                        f'ORDER BY timestamp DESC, id DESC LIMIT ?', (*values, limit))]
+                    for turn in turns:
+                        # By the time, which is indexed: by the id the feeds' rows of months would be read.
+                        following = conn.execute(
+                            "SELECT role, CASE WHEN role = 'assistant' THEN content ELSE '' END AS content, timestamp "
+                            "FROM history WHERE timestamp > ? AND timestamp <= ? AND role != 'system' ORDER BY timestamp, id",
+                            (turn["timestamp"], turn["timestamp"] + within))
+                        turn["replies"] = []
+                        for row in following:
+                            if row["role"] == "assistant":
+                                turn["replies"].append({"content": row["content"], "timestamp": row["timestamp"]})
+                            elif row["role"] != ROLE_COMMAND:
+                                break
+                    return turns
+            except sqlite3.Error as e:
+                error(f"Error reading the spoken turns of the history: {e}")
+                return []
+
     def save_check(self, check_id: str, started: float, ended: float | None, outcome: str, record: str) -> None:
         """One autonomous check as it stands, written anew at each change of it."""
         with self.lock:
