@@ -22,14 +22,14 @@ class TestSpecLabel:
 
 @pytest.mark.unit
 class TestJoinArguments:
-    @pytest.mark.parametrize("spec", ["71", "71=08/31", "4=2026-05-02; 5=4; 7", "3=query\n", ""])
+    @pytest.mark.parametrize("spec", ["71", "71=12/29", "4=2026-05-02; 5=4; 7", "3=query\n", ""])
     def test_one_argument_is_the_spec_as_written(self, spec):
         assert BrowseFillMask.join_arguments([spec]) == spec
 
     def test_no_argument_is_an_empty_spec(self):
         assert BrowseFillMask.join_arguments([]) == ""
 
-    @pytest.mark.parametrize("value", ["08/31", "42668", "Storgatan 1, lgh 1102", "a=b; 4=c", "KEP 47L\\n"])
+    @pytest.mark.parametrize("value", ["12/29", "12345", "Storgatan 1, lgh 1102", "a=b; 4=c", "KEP 47L\\n"])
     def test_an_index_and_a_value_are_a_fill_of_the_whole_value(self, value):
         spec = BrowseFillMask.join_arguments(["71", value])
         assert spec.partition("=") == ("71", "=", value)
@@ -126,15 +126,44 @@ class TestMaskFills:
         assert "browse_act (" in logged, "the line that names the call by its label"
         assert "12/29" not in logged and "Marcus" not in logged
 
-    @pytest.mark.xfail(strict=True, reason="_mask_line reads one call a line, from the first to the line's last ')': "
-                       "behind a click nothing in front of the second call's value says it is typed, so a fill "
-                       "written as two arguments after it is shown in the clear")
     @pytest.mark.parametrize("line", [
         "2 call(s) written inside a sentence — shown as text, not run: browse_act (12); browse_act (72, 12/29)",
         'Then browse_act(12) and after it browse_act("72", "12/29") to pay.',
     ], ids=["two labels", "two calls as written"])
     def test_a_two_argument_fill_behind_a_click_on_the_same_line_leaves_no_typed_value(self, line):
         assert "12/29" not in BrowseFillMask.mask_fills(line)
+
+    @pytest.mark.parametrize("call", ['browse_act("72", "12/29', "browse_act(72, 12/29", "browse_act(72=12/29"],
+                             ids=["two quoted arguments", "two arguments", "one fill"])
+    def test_a_reply_cut_off_inside_a_fill_is_reported_without_what_it_types(self, call):
+        from unittest.mock import patch
+        from assistant.commands.CommandProcessor import CommandProcessor
+        processor = CommandProcessor(test_suite_mode=True)
+        try:
+            with patch("assistant.commands.CommandProcessor.error") as error, \
+                    patch.object(processor, "_report_not_run"):
+                processor._report_unterminated_command("browse_act", call, None)
+        finally:
+            processor.kill()
+        line = error.call_args.args[0]
+        assert "12/29" in line, "the processor writes the call as the reply had it"
+        masked = BrowseFillMask.mask_fills(line)
+        assert "12/29" not in masked and "72" in masked
+
+    @pytest.mark.parametrize("text", [
+        "Running command: browse_act(5=first line\nsecond SECRET)",
+        "Running command: browse_act(5, first line\nsecond SECRET)",
+        'browse_act("5", "first line (a)\nsecond SECRET")\nlast',
+        'browse_act("5=first line\nsecond SECRET',
+    ], ids=["one fill", "two arguments", "quoted, a parenthesis on the first line", "cut off"])
+    def test_a_value_over_several_lines_is_masked_to_its_last_line(self, text):
+        masked = BrowseFillMask.mask_fills(text)
+        assert "SECRET" not in masked and "first" not in masked
+        assert "browse_act(" in masked and "5=" in masked
+
+    def test_the_lines_behind_a_call_over_several_lines_stay_as_written(self):
+        text = "browse_act(5=first\nsecond)\nlast (x=2)"
+        assert BrowseFillMask.mask_fills(text).endswith(")\nlast (x=2)")
 
     def test_two_calls_in_one_sentence_are_logged_without_what_the_second_types(self):
         logged = self._logged_for("First browse_act(12) and then browse_act(72=12/29) on the form.\n")

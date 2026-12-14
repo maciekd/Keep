@@ -56,8 +56,8 @@ def actions(commands, reply: str, format_name: str = "keep") -> list[tuple[str, 
 @pytest.mark.unit
 class TestTheReplyToTheBrowser:
     @pytest.mark.parametrize("reply, expected", [
-        ('browse_act("71", "08/31")\n', [("71", "08/31")]),
-        ("browse_act(71, 08/31)\n", [("71", "08/31")]),
+        ('browse_act("71", "12/29")\n', [("71", "12/29")]),
+        ("browse_act(71, 12/29)\n", [("71", "12/29")]),
         ('browse_act("45", "Storgatan 1, lgh 1102")\n', [("45", "Storgatan 1, lgh 1102")]),
         ("browse_act(45=Storgatan 1, lgh 1102)\n", [("45", "Storgatan 1, lgh 1102")]),
         ('browse_act("45=Storgatan 1, lgh 1102")\n', [("45", "Storgatan 1, lgh 1102")]),
@@ -71,8 +71,8 @@ class TestTheReplyToTheBrowser:
     @pytest.mark.parametrize("name", MARKUP_FORMATS)
     def test_a_markup_call_with_a_value_parameter_of_its_own_is_a_fill(self, commands, name):
         """The declaration has one parameter, the spec; a second one is the model's guess."""
-        reply = CommandFormats.BY_NAME[name].render_tool_call("browse_act", {"spec": "71", "value": "08/31"}) + "\n"
-        assert actions(commands, reply, name) == [("71", "08/31")]
+        reply = CommandFormats.BY_NAME[name].render_tool_call("browse_act", {"spec": "71", "value": "12/29"}) + "\n"
+        assert actions(commands, reply, name) == [("71", "12/29")]
 
     @pytest.mark.parametrize("name", MARKUP_FORMATS)
     def test_a_markup_spec_with_a_comma_is_not_split_at_it(self, commands, name):
@@ -81,8 +81,8 @@ class TestTheReplyToTheBrowser:
 
     def test_an_invoke_block_under_the_keep_format_is_a_fill_too(self, commands):
         reply = ('<invoke name="browse_act">\n<parameter name="spec">71</parameter>\n'
-                 '<parameter name="value">08/31</parameter>\n</invoke>\n')
-        assert actions(commands, reply) == [("71", "08/31")]
+                 '<parameter name="value">12/29</parameter>\n</invoke>\n')
+        assert actions(commands, reply) == [("71", "12/29")]
 
     @pytest.mark.parametrize("reply", ['browse_act("45", "46", "47")\n', 'browse_act("the pay button", "now")\n',
                                        'browse_act("10=Marcus", "11")\n', "browse_act(7=1,5)\n",
@@ -164,9 +164,6 @@ class TestTheCommandLineInTheLog:
     def test_the_value_of_a_call_that_was_refused_is_not_in_the_line_either(self, commands, first):
         assert "hunter2" not in self._logged(commands, [first, "hunter2-Tr0ub4dor"])
 
-    @pytest.mark.xfail(strict=True, reason="mask_fills reads a call line by line and takes the value to end with its "
-                       "first line: of a typed value holding a line break, which reaches the page whole, every "
-                       "line after the first is logged in the clear")
     @pytest.mark.parametrize("params", [["4", "Hej Alice\nkoden hunter2"], ["4=Hej Alice\nkoden hunter2"],
                                         ["4=Hej Alice", "5=rad ett\nkoden hunter2"]],
                              ids=["two arguments", "one fill", "the last fill of a batch"])
