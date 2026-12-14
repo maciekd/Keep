@@ -53,6 +53,11 @@ ALERT = re.compile(r"\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*")
 ANALYTICS_TOKEN = "f12610155d2c46b5ad1f3319aa27d963"
 ANALYTICS = ("<script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' "
              "data-cf-beacon='{\"token\": \"%s\"}'></script>")
+REPOSITORY = "https://github.com/maciekd/Keep"
+# The beacon reports a visit as its page is left, so the redirect waits for the script to be there; a browser that
+# blocks it goes at once, and one it never answers after the longer wait.
+REDIRECT_AFTER_BEACON_MS = 300
+REDIRECT_WITHOUT_BEACON_MS = 1500
 DEFAULT_PORT = 8765
 POLL_SECONDS = 0.5
 VERSION_PATH = "/__version"
@@ -65,7 +70,8 @@ RELOAD = """<script>(() => { let seen; setInterval(async () => { try {
 
 def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
     """Every page into `out`, each by its own builder in a process of its own; whether all of them were built.
-    A `published` build is the one visitors get, so its pages are counted."""
+    A `published` build is the one visitors get: its pages are counted, and its root is the redirect to the
+    repository where the preview has a front page of its own."""
     built = True
     for name in PAGES:
         page = out / name / "index.html"
@@ -73,6 +79,9 @@ def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
         built = built and done.returncode == 0
         if published and done.returncode == 0 and ANALYTICS_TOKEN:
             page.write_text(counted(page.read_text(encoding="utf-8")), encoding="utf-8")
+    if published:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "index.html").write_text(redirect(), encoding="utf-8")
     for name, source in MEDIA.items():
         out.mkdir(parents=True, exist_ok=True)
         try:
@@ -87,6 +96,22 @@ def counted(text: str) -> str:
     """The page with the analytics tag in it."""
     tag = ANALYTICS % ANALYTICS_TOKEN
     return text.replace("</head>", tag + "</head>", 1) if "</head>" in text else text + tag
+
+
+def redirect() -> str:
+    """The published site's root: on to the repository's readme, counted as a visit on the way."""
+    readme = REPOSITORY + "#readme"
+    head = ('<!doctype html><meta charset="utf-8"><title>Keep</title>\n'
+            '<meta name="color-scheme" content="light dark">\n'
+            f'<link rel="canonical" href="{REPOSITORY}">\n')
+    if not ANALYTICS_TOKEN:
+        return (head + f'<meta http-equiv="refresh" content="0; url={readme}">\n'
+                f'<script>location.replace("{readme}")</script>\n')
+    beacon = (ANALYTICS % ANALYTICS_TOKEN).replace(
+        "<script ", f"<script onload='setTimeout(go, {REDIRECT_AFTER_BEACON_MS})' onerror='go()' ", 1)
+    return (head + f'<noscript><meta http-equiv="refresh" content="0; url={readme}"></noscript>\n'
+            f'<script>function go() {{ location.replace("{readme}") }}\n'
+            f'setTimeout(go, {REDIRECT_WITHOUT_BEACON_MS})</script>\n{beacon}\n')
 
 
 def snapshot(repo: Path = REPO) -> dict[Path, int]:

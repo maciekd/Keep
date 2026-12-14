@@ -29,14 +29,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: python docs/site.py --out _site
-      - run: |
-          cat > _site/index.html <<'EOF'
-          <!doctype html><meta charset="utf-8"><title>Keep</title>
-          <meta name="color-scheme" content="light dark">
-          <meta http-equiv="refresh" content="0; url=https://github.com/maciekd/Keep#readme">
-          <link rel="canonical" href="https://github.com/maciekd/Keep">
-          <script>location.replace("https://github.com/maciekd/Keep#readme")</script>
-          EOF
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

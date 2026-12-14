@@ -79,6 +79,30 @@ def test_the_preview_and_a_site_without_a_token_are_not_counted(site, tmp_path, 
     assert "cloudflareinsights" not in (tmp_path / "again" / "harbour" / "index.html").read_text()
 
 
+def test_the_published_root_leaves_for_the_repository_once_the_beacon_is_there(site, tmp_path, monkeypatch):
+    _one_page(site, tmp_path, monkeypatch)
+
+    assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
+
+    root = (tmp_path / "out" / "index.html").read_text()
+    beacon = root[root.index("cloudflareinsights") - 200:]
+    assert '"token": "f00dfeed"' in beacon and "onload='setTimeout(go" in beacon and "onerror='go()'" in beacon
+    assert f'location.replace("{site.REPOSITORY}#readme")' in root
+    assert root.count("http-equiv") == 1 and "<noscript><meta http-equiv" in root   # or it leaves before the beacon
+
+
+def test_the_root_without_a_token_redirects_at_once_and_the_preview_has_no_redirect(site, tmp_path, monkeypatch):
+    _one_page(site, tmp_path, monkeypatch)
+    assert site.build(tmp_path / "out", tmp_path / "docs") is True
+    assert not (tmp_path / "out" / "index.html").exists()
+
+    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "")
+    assert site.build(tmp_path / "again", tmp_path / "docs", published=True) is True
+    root = (tmp_path / "again" / "index.html").read_text()
+    assert "cloudflareinsights" not in root and "setTimeout" not in root
+    assert f'content="0; url={site.REPOSITORY}#readme"' in root
+
+
 @pytest.mark.parametrize("asked, answered", [
     ("", (0, 99)), ("bytes=0-", (0, 99)), ("bytes=10-19", (10, 19)), ("bytes=90-500", (90, 99)),
     ("bytes=-10", (90, 99)), ("bytes=40-", (40, 99)),
