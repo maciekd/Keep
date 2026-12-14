@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Keep is broken. For questions and ideas, use Discussions.
+description: Something in Keep is broken.
 labels: ["bug"]
 body:
   - type: markdown

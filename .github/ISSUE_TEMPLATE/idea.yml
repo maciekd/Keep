@@ -1,0 +1,16 @@
+name: Idea or feature request
+description: A suggestion or a wish for Keep.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Remove anything private before posting** — names, addresses, phone numbers,
+        mail and message contents, API keys, tokens and hostnames.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What Keep should do, and what you would use it for.
+    validations:
+      required: true

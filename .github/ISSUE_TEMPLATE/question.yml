@@ -1,0 +1,21 @@
+name: Question or help with setup
+description: How do I…, it doesn't work for me, which integration…
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. **Remove anything private before posting** — names, addresses, phone numbers,
+        mail and message contents, API keys, tokens and hostnames.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you are trying to do and, if something did not work, what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Keep version
+      description: Shown at the top of the console (e.g. `Keep v2026.11.4120`), or run `git describe --tags` in the Keep folder.
