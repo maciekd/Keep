@@ -11,6 +11,7 @@ answers "unavailable" — a missing notifier must never let a sensitive command 
 """
 from typing import Any, Callable, Optional, Protocol, runtime_checkable
 
+from assistant.commands.ApprovalCard import ApprovalCard
 from common.logging import info
 
 
@@ -68,14 +69,16 @@ class Notifier(Protocol):
 
     def request_approval(self, title: str, details: str = "", timeout: Optional[float] = None,
                          source: Optional[str] = None, conversation: Any = None,
-                         cancelled: Optional[Callable[[], bool]] = None) -> str:
+                         cancelled: Optional[Callable[[], bool]] = None,
+                         card: Optional[ApprovalCard] = None) -> str:
         """Block until the user answers. Returns "approve", "deny", "timeout", "cancelled" or
         "unavailable". *source* and *conversation* (the RequestContext's) name the chat the
         request came from so the question is asked only there — the person who asked for the
         command is the one who answers for it; without them it is asked everywhere the owner
         is reachable (a voice request has no chat of its own). `cancelled()` is polled while
         waiting: true means the request behind the question is gone, the prompt is withdrawn
-        and "cancelled" comes back."""
+        and "cancelled" comes back. *card* is the same question as rows, for a chat that lays
+        it out; *details* then says the same as text."""
         ...
 
     def request_secret(self, title: str, details: str, accept: Callable[[str], str],
@@ -159,7 +162,8 @@ class NullNotifier:
 
     def request_approval(self, title: str, details: str = "", timeout: Optional[float] = None,
                          source: Optional[str] = None, conversation: Any = None,
-                         cancelled: Optional[Callable[[], bool]] = None) -> str:
+                         cancelled: Optional[Callable[[], bool]] = None,
+                         card: Optional[ApprovalCard] = None) -> str:
         info(f"no notifier configured — approval request for {title!r} dropped, answering 'unavailable'")
         return "unavailable"
 

@@ -34,6 +34,7 @@ from assistant.FileShelf import FileShelf, ShelfFile, KIND_IMAGE, KIND_PDF, KIND
 from assistant.Notifier import SecretRejected, notifier
 from assistant.SystemNote import system_note
 from assistant.Telemetry import Telemetry
+from .ApprovalCard import ApprovalCard
 from .CommandEcho import OwnEcho, describe_completion
 from assistant.integration import CameraProvider as cameras
 from assistant.integration import VehicleProvider as vehicles
@@ -1064,6 +1065,20 @@ class Commands:
             info(f"send_email refused before its approval: {problem}")
             return f"send_email failed: {problem}"
         return ""
+
+    def card_send_email(self, *args: str) -> Optional[ApprovalCard]:
+        """The mail as it will go: the account's own address, the recipient, the subject, the
+        body and the files."""
+        to, subject, body, account_name, files_argument = self._mail_arguments(args)
+        if not to:
+            return None
+        account = self._email_provider.sender(account_name)
+        sender = (account.address or account.name) if account is not None else ""
+        files = FileShelf.shared().resolve(files_argument)[0] if files_argument else []
+        info(f"send_email: approval card from {sender or 'no account'} to {to}, {len(files)} file(s)")
+        return ApprovalCard(source="mail", label="Mail", heading=subject,
+                            fields=(("From", sender),) * bool(sender) + (("To", to),),
+                            body=body, files=self.shelf_rows(files), approve="Send", deny="Don't send")
 
     def cmd_fetch_camera_images(self, *names: str):
         """Stills from every camera of every enabled camera integration, or from the cameras
@@ -2803,6 +2818,41 @@ class Commands:
         except Exception as e:
             error(f"refuse_{command_name} raised: {e}")
             return ""
+
+    def approval_card(self, command_name: str, params) -> Optional[ApprovalCard]:
+        """What the command is about to do as the rows of a card — its owner's
+        `card_<name>(*params)` — for a chat that lays an approval out. None for a command
+        without the hook and for arguments the hook makes nothing of: the approval then shows
+        the arguments as written."""
+        f = getattr(self._owner(command_name), "card_" + command_name, None)
+        if f is None:
+            return None
+        try:
+            card = f(*(params if isinstance(params, list) else [params]))
+        except Exception as e:
+            error(f"card_{command_name} raised: {e}")
+            return None
+        if card is None:
+            trace(f"Approval card: card_{command_name} made nothing of the arguments, they are shown as written")
+        return card
+
+    def message_card(self, label: str, args: tuple, addressee: Callable[[str], str]) -> Optional[ApprovalCard]:
+        """The approval card of a command whose arguments are a recipient and a message: who
+        it goes to as *addressee* words the recipient — the number beside the name, never a
+        bare name — and the text as it will go, the AI footer included. None for arguments
+        that are not the two."""
+        recipient = args[0].strip() if args else ""
+        body = normalize_llm_escapes(", ".join(args[1:]).strip())
+        if not recipient or not body:
+            return None
+        return ApprovalCard(source="message", label=label, fields=(("To", addressee(recipient)),),
+                            body=self.with_ai_footer(body), approve="Send", deny="Don't send")
+
+    @staticmethod
+    def shelf_rows(files) -> tuple:
+        """Files of the shelf as an approval card's file rows: each as a person reads it, and
+        where it came from."""
+        return tuple((file.described(), file.origin or "") for file in files)
 
     @staticmethod
     def approval_details(params, plain=str) -> str:

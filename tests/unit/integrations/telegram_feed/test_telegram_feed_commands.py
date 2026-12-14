@@ -140,6 +140,36 @@ class TestCmdSendTelegram:
         with self._with_feed(feed):
             assert owner.describe_send_telegram("Carol, hi") == "Sending Telegram message to Carol — unknown recipient: Carol"
 
+    def test_the_laid_out_card_names_the_chat_as_the_title_does(self, commands_instance):
+        params = ["Bob", "On my way\\nhome"]
+        feed = Mock()
+        feed.resolve_recipient.return_value = (Mock(username="bobby"), "Bob Example", None)
+        with self._with_feed(feed):
+            card = commands_instance.approval_card("send_telegram", params)
+            title = commands_instance.describe("send_telegram", params)
+        to = dict(card.fields)["To"]
+        assert "Bob Example" in to and "@bobby" in to
+        assert title.endswith(to), "the card and the title name the same addressee"
+        assert card.label == "Telegram"
+        assert card.body.startswith("On my way\nhome") and card.body.endswith(commands_instance.AI_MESSAGE_SUFFIX)
+
+    def test_the_laid_out_card_says_why_nobody_answers_to_the_name(self, commands_instance):
+        feed = Mock()
+        feed.resolve_recipient.return_value = (None, None, "unknown recipient: Carol")
+        with self._with_feed(feed):
+            to = dict(commands_instance.approval_card("send_telegram", ["Carol", "hi"]).fields)["To"]
+        assert "Carol" in to and "unknown recipient" in to
+
+    def test_the_laid_out_card_shows_the_name_as_written_without_a_feed(self, commands_instance):
+        with self._with_feed(None):
+            assert dict(commands_instance.approval_card("send_telegram", ["Bob", "hi"]).fields)["To"] == "Bob"
+
+    def test_a_call_without_a_message_has_no_laid_out_card(self, commands_instance):
+        feed = Mock()
+        with self._with_feed(feed):
+            assert commands_instance.approval_card("send_telegram", ["Bob"]) is None
+        feed.resolve_recipient.assert_not_called()
+
     def test_the_card_survives_a_lookup_failure_and_an_absent_feed(self, commands_instance):
         owner = commands_instance._owner("send_telegram")
         feed = Mock()

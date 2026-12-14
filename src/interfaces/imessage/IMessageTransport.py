@@ -1439,7 +1439,7 @@ class IMessageTransport(Integration, ChatTransport):
         info(f"iMessage chat [{conversation}]: {what} asked in {places} — the chat is told it waits")
         self.deliver(conversation, line)
 
-    def send_approval_prompt(self, conversation, token: str, title: str, details: str) -> Any:
+    def send_approval_prompt(self, conversation, token: str, title: str, details: str, card=None) -> Any:
         info(f"iMessage chat [{conversation}]: an approval prompt is never shown in iMessage [{token[:8]}]")
         return None
 

@@ -33,6 +33,7 @@ def mail():
     access.named.side_effect = lambda name: Mock() if name.strip().strip("'\"").lower() in ("personal", "work") else None
     access.send.return_value = ""
     access.files_problem.return_value = ""
+    access.sender.return_value = Mock(address="m@mlab.test")
     with patch.object(Commands, "_mail_access", return_value=access):
         yield access
 
@@ -193,6 +194,7 @@ class TestTheGateWithFiles:
         params = ["bob@example.com", "The invoice", "Here it is.", invoice.ref]
         _, ran, asked = self._gate(params, mail)
         assert len(asked) == 1 and invoice.described() in asked[0] and MAIL_ORIGIN in asked[0]
+        assert invoice.ref not in asked[0]
         assert ran == [("send_email", params)]
 
     def test_a_file_that_is_not_kept_refuses_the_mail_before_anybody_is_asked(self, mail, shelf):
@@ -208,9 +210,12 @@ class TestTheGateWithFiles:
         assert mail.files_problem.call_args.args[1] == "Work", "the limit asked is the sending account's"
         assert any("23.0 MB" in reply for reply in processor._sync_replies)
 
-    def test_a_mail_without_files_is_asked_about_as_before(self, mail):
+    def test_a_mail_without_files_is_asked_about_as_the_mail_it_is_and_names_no_file(self, mail):
         _, ran, asked = self._gate(["bob@example.com", "Hi", "Line one\\nLine two"], mail)
-        assert asked == ["bob@example.com, Hi, Line one\nLine two"]
+        (details,) = asked
+        assert "m@mlab.test" in details and "bob@example.com" in details and "Hi" in details
+        assert "Line one\nLine two" in details, "the preview breaks its lines where the mail will"
+        assert "file" not in details.lower()
         assert len(ran) == 1
 
 

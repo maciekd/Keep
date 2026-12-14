@@ -82,24 +82,30 @@ class WhatsAppCommands(CommandSet):
     # when the owner has never written with it — the user approves a number, never a bare name.
     def describe_send_whatsapp(self, p):
         recipient = p.split(",", 1)[0].strip().strip('"\'') if p else ""
-        if not recipient:
-            return "Sending WhatsApp message"
+        return f"Sending WhatsApp message to {self._addressee(recipient)}" if recipient else "Sending WhatsApp message"
+
+    def card_send_whatsapp(self, *args: str):
+        return self.commands.message_card("WhatsApp", args, self._addressee)
+
+    @staticmethod
+    def _addressee(recipient: str) -> str:
+        recipient = recipient.strip('"\'')
         try:
             from integrations.whatsapp.WhatsAppIntegration import WhatsAppIntegration
             whatsapp = WhatsAppIntegration.get_instance()
             jid, display, err = whatsapp.resolve_recipient(recipient)
             if err:
-                return f"Sending WhatsApp message to {recipient} — {err}"
+                return f"{recipient} — {err}"
             number = whatsapp.phone_for(jid)
             if jid_parts(jid)[1] == SERVER_GROUP:
-                line = f"Sending WhatsApp message to the group {display}"
+                line = f"the group {display}"
             elif number is None or display == number:
-                line = f"Sending WhatsApp message to {display}"
+                line = display
             else:
-                line = f"Sending WhatsApp message to {display} ({number})"
+                line = f"{display} ({number})"
             if not whatsapp.is_known(recipient):
                 line += " — no earlier chat with this number"
             return line
         except Exception as e:
-            trace(f"describe_send_whatsapp: lookup failed for '{recipient}': {e}")
-        return f"Sending WhatsApp message to {recipient}"
+            trace(f"send_whatsapp: lookup failed for '{recipient}': {e}")
+        return recipient

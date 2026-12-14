@@ -495,7 +495,7 @@ class ChatHub(SingletonMixin):
 
     def request_approval(self, title: str, details: str = "", timeout: Optional[float] = None,
                          source: Optional[str] = None, conversation: Any = None,
-                         cancelled: Optional[Callable[[], bool]] = None) -> str:
+                         cancelled: Optional[Callable[[], bool]] = None, card=None) -> str:
         """Ask the chat the request came from (every owner conversation for a request from
         outside the chat layer), block until the first answer, the timeout, or — when no chat
         can show the question — return "unavailable" at once. While waiting, `cancelled()` is
@@ -519,7 +519,7 @@ class ChatHub(SingletonMixin):
 
         for transport, conv in targets:
             try:
-                ref = transport.send_approval_prompt(conv, token, title, details)
+                ref = transport.send_approval_prompt(conv, token, title, details, card)
             except Exception as e:
                 error(f"{transport.name} [{conv}]: approval prompt failed: {e}")
                 ref = None

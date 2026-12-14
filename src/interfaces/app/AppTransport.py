@@ -1007,11 +1007,13 @@ class AppTransport(ChatTransport):
         if html:
             trace("App chat: a status line is not shown, the app's command echoes are lines of their own")
 
-    def send_approval_prompt(self, conversation, token: str, title: str, details: str) -> Any:
+    def send_approval_prompt(self, conversation, token: str, title: str, details: str, card=None) -> Any:
         info(f"App chat [{conversation}]: showing approval prompt [{token[:8]}]: {title}")
         self._push_question(conversation, KIND_APPROVAL, APPROVAL_NEEDED, title)
+        laid_out = {"card": card.as_dict()} if card is not None else {}
         return self.transcript_of(conversation).upsert(self._prompt_id(KIND_APPROVAL, token), KIND_APPROVAL,
-                                                       token=token, title=title, details=details, outcome="")
+                                                       token=token, title=title, details=details, outcome="",
+                                                       **laid_out)
 
     def close_approval_prompt(self, conversation, prompt_ref, outcome_text: str) -> None:
         self._close_prompt(conversation, KIND_APPROVAL, prompt_ref, outcome_text)

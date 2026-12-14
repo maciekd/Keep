@@ -170,10 +170,12 @@ class ChatTransport(ABC):
     # --- approvals ------------------------------------------------------------------------
 
     @abstractmethod
-    def send_approval_prompt(self, conversation, token: str, title: str, details: str) -> Any:
+    def send_approval_prompt(self, conversation, token: str, title: str, details: str, card=None) -> Any:
         """Show an approve/deny question. Returns a reference for `close_approval_prompt`, or
         None when nothing was shown. The platform later calls
-        `hub.resolve_approval(token, decision, who)` with the user's answer."""
+        `hub.resolve_approval(token, decision, who)` with the user's answer. *card* — an
+        `ApprovalCard`, None for most commands — is the same question as rows, for a platform
+        that lays it out; *details* already says it as text."""
 
     @abstractmethod
     def close_approval_prompt(self, conversation, prompt_ref, outcome_text: str) -> None:

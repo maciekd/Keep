@@ -1635,9 +1635,10 @@ class TestCommandProcessorSensitiveGate:
 
         fake_bot = MagicMock()
 
-        def fake_request_approval(title, details="", timeout=None, source=None, conversation=None, cancelled=None):
+        def fake_request_approval(title, details="", timeout=None, source=None, conversation=None, cancelled=None,
+                                  card=None):
             approval_calls.append({"title": title, "details": details, "source": source,
-                                   "conversation": conversation, "cancelled": cancelled})
+                                   "conversation": conversation, "cancelled": cancelled, "card": card})
             if callable(decision):
                 # The card is open: what the user does meanwhile, with the request's dialog
                 # manager and the kill probe the hub would poll.
@@ -1734,7 +1735,22 @@ class TestCommandProcessorSensitiveGate:
         )
         assert len(approval_calls) == 1
         assert "\\n" not in approval_calls[0]["details"]
-        assert approval_calls[0]["details"] == "Charlotte, Dinner at seven\n\nBring the salad"
+        assert "Dinner at seven\n\nBring the salad" in approval_calls[0]["details"]
+        assert "Charlotte" in approval_calls[0]["details"]
+
+    def test_a_command_with_a_card_hands_it_to_the_notifier_with_its_text_as_the_details(self, monkeypatch):
+        _, _, approval_calls, _ = self._run_with_decision(
+            "approve", monkeypatch, params=["Charlotte", "Dinner at seven"])
+        card = approval_calls[0]["card"]
+        assert dict(card.fields)["To"] == "Charlotte"
+        assert card.body.startswith("Dinner at seven")
+        assert approval_calls[0]["details"] == card.as_text()
+
+    def test_a_command_without_a_card_hands_none_and_its_arguments_as_the_details(self, monkeypatch):
+        _, _, approval_calls, _ = self._run_with_decision(
+            "deny", monkeypatch, params=["12", "tested, the dimmer still jumps"], command="pr_feedback")
+        assert approval_calls[0]["card"] is None
+        assert approval_calls[0]["details"] == "12, tested, the dimmer still jumps"
 
     def test_restart_server_asks_first_with_a_note_instead_of_empty_details(self, monkeypatch):
         # No parameters to preview, so the prompt explains what approving does — the

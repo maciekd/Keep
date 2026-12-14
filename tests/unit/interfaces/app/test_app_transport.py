@@ -9,6 +9,7 @@ from PIL import Image
 
 from assistant.AssistantEvents import Done, RoundEnd, Thinking, ThinkingDone, Token
 from assistant.commands import CommandResult
+from assistant.commands.ApprovalCard import ApprovalCard
 from interfaces.app import AppTransport as app_transport
 from interfaces.app import Chats as chats_module
 from interfaces.app import Transcript as transcript_module
@@ -696,6 +697,22 @@ class TestPrompts:
         assert first == again
         (card,) = transcript.items()
         assert card["details"] == "To Alice and Bob"
+
+    def test_an_approvals_card_is_an_item_field_the_apps_lay_out(self, transport, transcript):
+        """`card` on an `approval` item is a contract with the apps (docs/plans/APP_CHAT_PLAN.md)."""
+        card = ApprovalCard(source="mail", label="Mail", heading="Dinner on Friday",
+                            fields=(("From", "m@mlab.test"), ("To", "alice@example.com")), body="At seven?",
+                            files=(("menu.pdf (PDF, 84 KB)", "the mail PE-AB from bob@example.com"),),
+                            approve="Send", deny="Don't send")
+        transport.send_approval_prompt(CONVERSATION, "t1", "Sending email to alice@example.com", card.as_text(), card)
+        (item,) = transcript.items()
+        assert item["card"] == card.as_dict()
+        assert item["details"] == card.as_text(), "an app from before the card still reads the same question"
+
+    def test_an_approval_without_a_card_has_no_card_field(self, transport, transcript):
+        transport.send_approval_prompt(CONVERSATION, "t1", "Restarting server", "Pulls the latest code")
+        (item,) = transcript.items()
+        assert "card" not in item
 
     def test_an_approval_and_a_secret_under_one_token_are_two_cards(self, transport, transcript):
         transport.send_approval_prompt(CONVERSATION, "t1", "Send?", "")

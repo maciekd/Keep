@@ -423,12 +423,14 @@ class CommandProcessor:
             self.append_command_reply(error_msg)
             return True
         title = self.commands.describe(command_name, params) or self._label(command_name, params_display)
-        details = (self.commands.approval_details(params, normalize_llm_escapes)
+        card = self.commands.approval_card(command_name, params)
+        details = (card.as_text() if card is not None
+                   else self.commands.approval_details(params, normalize_llm_escapes)
                    or self.commands.approval_note(command_name))
         info(f"Sensitive command '{command_name}' awaiting user approval: {title}")
         ctx = self._context_for(dialog_manager)
         decision = notifier().request_approval(
-            title=title, details=details,
+            title=title, details=details, card=card,
             source=getattr(ctx, 'source', None), conversation=getattr(ctx, 'conversation', None),
             cancelled=lambda: self._killed(dialog_manager))
 

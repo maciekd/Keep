@@ -223,7 +223,7 @@ class ConsoleTransport(ChatTransport):
     def set_status_line(self, conversation, html: Optional[str]) -> None:
         self.pane.set_status(html)
 
-    def send_approval_prompt(self, conversation, token: str, title: str, details: str) -> Any:
+    def send_approval_prompt(self, conversation, token: str, title: str, details: str, card=None) -> Any:
         info(f"Console chat: showing approval prompt [{token[:8]}]: {title}")
         return self.pane.add_approval(token, title, details)
 

@@ -138,6 +138,38 @@ class TestCmdSendWhatsapp:
             wa.resolve_recipient.return_value = (None, None, "unknown contact: Carol")
             assert owner.describe_send_whatsapp("Carol, hi") == "Sending WhatsApp message to Carol — unknown contact: Carol"
 
+    def test_the_laid_out_card_names_the_addressee_as_the_title_does(self, commands_instance):
+        params = ["Bob", "On my way\\nhome"]
+        with patch("integrations.whatsapp.WhatsAppIntegration.WhatsAppIntegration") as cls:
+            wa = cls.get_instance.return_value
+            wa.resolve_recipient.return_value = ("46701740611@s.whatsapp.net", "Bob Berg", None)
+            wa.phone_for.return_value = "+46701740611"
+            wa.is_known.return_value = False
+            card = commands_instance.approval_card("send_whatsapp", params)
+            title = commands_instance.describe("send_whatsapp", params)
+        to = dict(card.fields)["To"]
+        assert "Bob Berg" in to and "+46701740611" in to and "no earlier chat" in to
+        assert title.endswith(to), "the card and the title name the same addressee"
+        assert card.label == "WhatsApp"
+        assert card.body.startswith("On my way\nhome") and card.body.endswith(commands_instance.AI_MESSAGE_SUFFIX)
+
+    def test_the_laid_out_card_shows_a_group_without_a_number_and_an_unknown_contact_with_the_reason(self, commands_instance):
+        with patch("integrations.whatsapp.WhatsAppIntegration.WhatsAppIntegration") as cls:
+            wa = cls.get_instance.return_value
+            wa.resolve_recipient.return_value = ("120363000000000001@g.us", "Family", None)
+            wa.phone_for.return_value = None
+            wa.is_known.return_value = True
+            to = dict(commands_instance.approval_card("send_whatsapp", ["Family", "hi"]).fields)["To"]
+            assert "group" in to and "Family" in to and "120363" not in to
+            wa.resolve_recipient.return_value = (None, None, "unknown contact: Carol")
+            to = dict(commands_instance.approval_card("send_whatsapp", ["Carol", "hi"]).fields)["To"]
+            assert "Carol" in to and "unknown contact" in to
+
+    def test_a_call_without_a_message_has_no_laid_out_card(self, commands_instance):
+        with patch("integrations.whatsapp.WhatsAppIntegration.WhatsAppIntegration") as cls:
+            assert commands_instance.approval_card("send_whatsapp", ["Bob"]) is None
+            cls.get_instance.assert_not_called()
+
     def test_the_card_survives_a_lookup_failure(self, commands_instance):
         owner = commands_instance._owner("send_whatsapp")
         with patch("integrations.whatsapp.WhatsAppIntegration.WhatsAppIntegration") as cls:

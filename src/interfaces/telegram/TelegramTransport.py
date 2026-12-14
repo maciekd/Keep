@@ -1565,7 +1565,7 @@ class TelegramTransport(Integration, ChatTransport):
 
     APPROVAL_CUT_NOTE = "\n[… cut to fit the message; the full text is in the server log …]"
 
-    def send_approval_prompt(self, conversation, token: str, title: str, details: str) -> Any:
+    def send_approval_prompt(self, conversation, token: str, title: str, details: str, card=None) -> Any:
         head = f"<b>Approval needed</b>\n{escape(title)}"
         body = head
         if details:

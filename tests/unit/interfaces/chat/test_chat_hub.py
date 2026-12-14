@@ -9,6 +9,7 @@ import pytest
 from assistant import Destinations
 from assistant.AssistantEvents import RoundEnd, Token
 from assistant.Notifier import Notifier
+from assistant.commands.ApprovalCard import ApprovalCard
 from interfaces.chat.ChatHub import ChatHub
 from interfaces.chat.ChatTypes import IncomingMessage
 
@@ -428,6 +429,17 @@ class TestApprovals:
         assert transport.calls[0][3:] == ("test", "details")
         assert transport.calls[1] == ("close", 111, 101, "⏱ Timed out")
         assert hub.pending_approvals() == 0
+
+    def test_the_card_of_a_question_reaches_every_chat_it_is_asked_in(self, hub, transport):
+        other = FakeTransport(owners=[9], name="Other")
+        hub.register(other)
+        card = ApprovalCard(source="mail", label="Mail", heading="Dinner", fields=(("To", "alice@example.com"),))
+        hub.request_approval("Sending email to alice@example.com", card.as_text(), timeout=0, card=card)
+        assert transport.cards == [card] and other.cards == [card]
+
+    def test_a_question_without_a_card_hands_the_chats_none(self, hub, transport):
+        hub.request_approval("Restarting server", "", timeout=0)
+        assert transport.cards == [None]
 
     def test_first_answer_wins_and_every_prompt_is_closed(self, hub, transport):
         other = FakeTransport(owners=[9], name="Other")

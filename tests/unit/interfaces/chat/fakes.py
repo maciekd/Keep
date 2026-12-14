@@ -73,6 +73,7 @@ class FakeTransport(ChatTransport):
         self.turned = []            # (conversation, message ids) of the guest turns turned away as busy
         self.accept = True
         self.prompt_ref = 101
+        self.cards = []             # the card of each approval prompt, None for one without
         self.hub = None
         self.attended_now = True
 
@@ -128,8 +129,9 @@ class FakeTransport(ChatTransport):
     def reply_finished(self, conversation):
         self.calls.append(("reply_finished", conversation))
 
-    def send_approval_prompt(self, conversation, token, title, details):
+    def send_approval_prompt(self, conversation, token, title, details, card=None):
         self.calls.append(("approval", conversation, token, title, details))
+        self.cards.append(card)
         return self.prompt_ref
 
     def close_approval_prompt(self, conversation, prompt_ref, outcome_text):

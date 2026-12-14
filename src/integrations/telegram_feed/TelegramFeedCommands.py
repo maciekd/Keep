@@ -38,19 +38,24 @@ class TelegramFeedCommands(CommandSet):
     # The approval card names the chat the message goes to, or why there is none.
     def describe_send_telegram(self, p):
         recipient = p.split(",", 1)[0].strip().strip('"\'') if p else ""
-        if not recipient:
-            return "Sending Telegram message"
+        return f"Sending Telegram message to {self._addressee(recipient)}" if recipient else "Sending Telegram message"
+
+    def card_send_telegram(self, *args: str):
+        return self.commands.message_card("Telegram", args, self._addressee)
+
+    def _addressee(self, recipient: str) -> str:
+        recipient = recipient.strip('"\'')
         try:
             feed, _ = self._feed()
             if feed is not None:
                 entity, display, err = feed.resolve_recipient(recipient)
                 if err:
-                    return f"Sending Telegram message to {recipient} — {err}"
+                    return f"{recipient} — {err}"
                 username = getattr(entity, "username", None)
-                return f"Sending Telegram message to {display}" + (f" (@{username})" if username else "")
+                return display + (f" (@{username})" if username else "")
         except Exception as e:
-            trace(f"describe_send_telegram: lookup failed for '{recipient}': {e}")
-        return f"Sending Telegram message to {recipient}"
+            trace(f"send_telegram: lookup failed for '{recipient}': {e}")
+        return recipient
 
     # --- telegram_login ---------------------------------------------------------------------------
 

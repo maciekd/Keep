@@ -28,20 +28,25 @@ class IMessageCommands(CommandSet):
     # why there is none: the user approves a number, never a bare name.
     def describe_send_imessage(self, p, args=None):
         recipient = (args[0] if args else self.commands.first_argument(p or "")).strip()
-        if not recipient:
-            return "Sending iMessage"
+        return f"Sending iMessage to {self._addressee(recipient)}" if recipient else "Sending iMessage"
+
+    def card_send_imessage(self, *args: str):
+        return self.commands.message_card("iMessage", args, self._addressee)
+
+    @staticmethod
+    def _addressee(recipient: str) -> str:
         try:
             from integrations.imessage.IMessageIntegration import IMessageIntegration
             imessage = IMessageIntegration.get_instance()
             handle, err = imessage.resolve_recipient(recipient)
             if err:
-                return f"Sending iMessage to {recipient} — {err}"
+                return f"{recipient} — {err}"
             if imessage.is_group_guid(handle):
                 group = imessage.group_for_handle(handle)
-                return f"Sending iMessage to the group {group.describe() if group else recipient}"
+                return f"the group {group.describe() if group else recipient}"
             if handle.lower() != recipient.lower():
                 display = imessage.display_name_for_handle(handle) or recipient
-                return f"Sending iMessage to {display} ({handle})"
+                return f"{display} ({handle})"
         except Exception as e:
-            trace(f"describe_send_imessage: handle lookup failed for '{recipient}': {e}")
-        return f"Sending iMessage to {recipient}"
+            trace(f"send_imessage: handle lookup failed for '{recipient}': {e}")
+        return recipient

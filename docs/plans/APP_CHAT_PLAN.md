@@ -63,8 +63,17 @@ appeared under, which a later change does not move), and by kind —
 | `command` | `text`, `state` (`running` `done` `failed`), `detail`; once it has ended `result` (the route to the text it handed back, under `/app/media/`; `""` for none) and `images` (its pictures, as a `user` item's) | `send_command_line` / `finish_command_line` |
 | `notice` | `html`; `reaction` as an `assistant` item's | `send_text` — `post_message`, the check's findings, apologies; `/app/reaction` |
 | `media` | `media` (`photo` `video`), `url`, `poster`, `caption`, `width`, `height`, `album` | `send_photo` / `_album` / `send_video` |
-| `approval` | `token`, `title`, `details`, `outcome` | `send_approval_prompt` / `close_…` |
+| `approval` | `token`, `title`, `details`, `outcome`; `card` when the command lays its question out — below | `send_approval_prompt` / `close_…` |
 | `secret` | `token`, `title`, `details`, `outcome` | `send_secret_prompt` / `close_…` |
+
+An approval's `card` (`assistant/commands/ApprovalCard.py`, from the command's `card_<name>` hook:
+`send_email`, `send_imessage`, `send_whatsapp`, `send_telegram`) is the question as rows, every
+value plain text: `source` (the kind of thing, which the app picks its mark by — `mail`, `message`;
+an unknown one gets the plain mark), `label` (the same in words: "Mail"), `heading` (a mail's
+subject), `fields` (each `label`, `value`: From, To), `body`, `files` (each `name` — the file as a
+person reads it — and `note`, where it came from) and `approve` / `deny`, the words on the two
+buttons ("Send", "Don't send"). An empty value is a row left out. `details` says the same as text,
+for an app from before the card.
 
 `working` is `Progress` as it is: `phase` (`waiting` `prefill` `queued` `thinking` `commands`),
 `elapsed`, `output_tokens`, `rate`, `prefill`, `commands`. The app words it; the server sends facts.
@@ -178,8 +187,12 @@ Dark, the console's palette, the v1 layout. A turn reads top to bottom the way i
   arrived while the app was away stands under a hairline marked "New".
 - **Photos and videos** are inline with rounded corners and the caption under them, an album as
   a grid; a tap opens them full screen.
-- **An approval** is a glass card: title, details, Deny and Approve (cyan). Answered — here or
-  in another chat — it folds to one line, "Approved · 14:02".
+- **An approval** is a glass card laid out as the thing about to go: a mark and what it is
+  ("Mail"), the heading, the From / To rows between hairlines, the body (twelve lines, then
+  "Show more"), the files, and at its foot the two answers in the card's own words — the plain
+  one and the cyan one ("Don't send", "Send"). Without a `card` it is the title, the details,
+  Deny and Approve. Answered — here or in another chat — it folds to one line, "Mail · Updated
+  pricing — Approved".
 - **A secret** is a glass card with a masked field and an eye. The value never enters the list
   or the app's log.
 - **The right button** stays voice / send / stop; stop now cancels on the server.
