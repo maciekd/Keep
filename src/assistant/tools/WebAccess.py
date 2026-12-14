@@ -4,6 +4,7 @@ import base64
 import concurrent.futures
 import io
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -26,7 +27,7 @@ from nodriver import cdp
 from nodriver.core.connection import ProtocolException, Transaction
 from bs4 import BeautifulSoup, Comment, NavigableString
 
-from ..FileShelf import FileShelf
+from ..FileShelf import FILE_MAX_BYTES, FileShelf, size_words
 from ..integration.Integration import HealthWarning, Integration
 from common import BrowseFillMask, Platform
 from common.logging import info, trace, note, fine, error
@@ -3268,6 +3269,65 @@ class WebAccess(Integration):
                                          origin=f"the site {urlparse(url).netloc or url[:80]}")
         return shelved.label() if shelved else ""
 
+    # What a direct link to a picture ends in, or names as its `format` (pbs.twimg.com/media/<id>?format=jpg).
+    _IMAGE_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.heic', '.bmp', '.tif', '.tiff')
+
+    @classmethod
+    def _is_image_url(cls, url: str) -> bool:
+        parsed = urlparse(url)
+        if parsed.path.lower().endswith(cls._IMAGE_EXTENSIONS):
+            return True
+        return any(f".{value.lower()}" in cls._IMAGE_EXTENSIONS for value in parse_qs(parsed.query).get('format', []))
+
+    def _fetch_image(self, url: str):
+        """The picture *url* answers with, put on the file shelf and handed over as blocks the model
+        sees — or an error text for one too large. None when the URL answers with anything else
+        (a page, an SVG, an error), which is then read as a page."""
+        try:
+            response = cffi_requests.get(url, impersonate="chrome131", timeout=20, stream=True)
+        except Exception as e:
+            trace(f"Picture fetch failed for {url}: {e}")
+            return None
+        try:
+            mime_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if response.status_code != 200 or not mime_type.startswith("image/") or mime_type == "image/svg+xml":
+                trace(f"{url} answers {response.status_code} {mime_type or 'with no type'} — not a picture")
+                return None
+            data = bytearray()
+            for chunk in response.iter_content():
+                data.extend(chunk)
+                if len(data) > FILE_MAX_BYTES:
+                    note(f"Picture at {url} is over {size_words(FILE_MAX_BYTES)}, not read")
+                    return f"ERROR: The picture is too large (over {size_words(FILE_MAX_BYTES)})."
+        except Exception as e:
+            trace(f"Picture download failed for {url}: {e}")
+            return None
+        finally:
+            response.close()
+        data = bytes(data)
+
+        name = unquote(urlparse(url).path.rsplit("/", 1)[-1]) or "picture"
+        if not os.path.splitext(name)[1]:
+            name += {"image/jpeg": ".jpg"}.get(mime_type) or mimetypes.guess_extension(mime_type) or ""
+        shelved = FileShelf.shared().put(data, name, mime_type, origin=f"the site {urlparse(url).netloc or url[:80]}")
+        named = shelved.label() if shelved else f"{name} ({size_words(len(data))}; it could not be kept, so it cannot be sent on)"
+        info(f"Picture at {url}: {len(data)} bytes ({mime_type}), {shelved.ref if shelved else 'not shelved'}")
+
+        from .ImageAnalyzer import resize_to_jpeg
+        try:
+            jpeg = resize_to_jpeg(data)
+        except Exception as e:
+            trace(f"Picture at {url} could not be converted: {e}")
+            jpeg = None
+        if jpeg is None:
+            info(f"Picture at {url} does not decode — named without being shown")
+            return f"Picture at {url} — {named}. It could not be read as a picture."
+        return [
+            {"type": "text", "text": f"Picture at {url} — {named}."},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                         "data": base64.b64encode(jpeg).decode("ascii")}},
+        ]
+
     def _fetch_pdf_content(self, url: str) -> str:
         """The text of the PDF at *url* under a line naming the file on the shelf — a PDF whose
         text cannot be read is on the shelf all the same, and the error names it."""
@@ -6159,9 +6219,14 @@ class WebAccess(Integration):
         if kept is not None:
             info(f"Page {page} of {key} served from the kept text")
             return self._paged(key, kept, page)
-        return self._paged(key, self._fetch_webpage_text(url), page)
+        fetched = self._fetch_webpage_text(url)
+        if not isinstance(fetched, str):
+            return fetched
+        return self._paged(key, fetched, page)
 
-    def _fetch_webpage_text(self, url: str) -> str:
+    def _fetch_webpage_text(self, url: str):
+        """The text of the page at *url* — or, for a URL that answers with a picture, the picture
+        as blocks (`_fetch_image`)."""
         try:
             url = self._normalize_url(url)
             self._link_base_url = url
@@ -6170,6 +6235,13 @@ class WebAccess(Integration):
 
             if self._is_pdf_url(url):
                 return self._fetch_pdf_content(url)
+
+            looks_like_picture = self._is_image_url(url)
+            if looks_like_picture:
+                picture = self._fetch_image(url)
+                if picture is not None:
+                    return picture
+                info(f"{url} is named like a picture but answers with none, reading it as a page")
 
             # Tier 1: nodriver (best for JS-heavy sites)
             page_source = self._fetch_via_chrome(url)
@@ -6201,6 +6273,12 @@ class WebAccess(Integration):
                         info(f"Appended {len(iframe_text)} chars from iframes")
                     info(f"Downloaded {len(full_text)} chars via nodriver.")
                     return full_text
+
+            # A picture behind a URL that does not say so: Chrome shows it in a page without text.
+            if not looks_like_picture:
+                picture = self._fetch_image(url)
+                if picture is not None:
+                    return picture
 
             # Tier 2: cloudscraper (handles Cloudflare challenges)
             note(f"nodriver result looks blocked for {url}, trying cloudscraper...")
