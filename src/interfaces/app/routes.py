@@ -2,7 +2,7 @@
 object per line, and plain POSTs for what the app does — so each has a status the app
 can show. A message with pictures is the one POST that is a form and not JSON; one written as
 a reply names the text it answers (`quote`), one typed on the page of an earlier chat that chat
-(`chat`). `/app/reaction` is a thumb put on a message of
+(`chat`), one begun from an entry of the memory that entry (`about`). `/app/reaction` is a thumb put on a message of
 Keep's, or taken back. `/app/device` is where a phone says how its notifications reach it
 (`docs/plans/APP_PUSH_PLAN.md`). `/app/dashboard` is the boxes of the app's Dashboard tab as they
 stand now (`assistant/Dashboard.py`), asked again for as long as the tab is on screen.
@@ -149,7 +149,7 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
             taken = await asyncio.to_thread(transport.submit, str(body.get('id') or ''), str(body.get('text') or ''),
                                             str(body.get('user') or ''), pictures, str(body.get('device') or ''),
                                             str(body.get('quote') or ''), _flag(body.get('returning')),
-                                            str(body.get('chat') or ''))
+                                            str(body.get('chat') or ''), str(body.get('about') or ''))
         except PicturesRefused as e:
             return {"error": str(e)}, 400
         if not taken:

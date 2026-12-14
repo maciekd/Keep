@@ -1,7 +1,7 @@
 """The phone app as a chat transport: what the chat layer renders (drafts, command lines,
 notices, photos, approval and secret prompts) becomes items of the `Transcript` the apps draw,
-and what is typed in an app — with the pictures staged beside it, and the message it answers when it is
-a reply to one — goes to the hub as an `IncomingMessage`. So does a thumb put on a message of
+and what is typed in an app — with the pictures staged beside it, the message it answers when it is
+a reply to one, and the entry of the memory it is about when it was begun from one (`Subjects`) — goes to the hub as an `IncomingMessage`. So does a thumb put on a message of
 Keep's: the reaction stands on the item, and is a turn as a reaction in Telegram is.
 
 A conversation per user of the app (`Users`, `docs/plans/APP_USERS_PLAN.md`), each with a
@@ -49,6 +49,7 @@ from assistant.Destinations import plain_text
 from assistant.Telemetry import Telemetry
 from common.ConfigManager import config
 from common.logging import error, info, trace
+from interfaces.app import Subjects
 from interfaces.app.Chats import IDLE_SECONDS, USER_KIND, Arrival
 from interfaces.app.Devices import Devices
 from interfaces.app.Push import Sender
@@ -288,8 +289,9 @@ class AppTransport(ChatTransport):
     channel = "app"
 
     def __init__(self, transcript: Transcript, devices: Optional[Devices] = None, sender: Optional[Sender] = None,
-                 users: Optional[Users] = None, splitter=None):
+                 users: Optional[Users] = None, splitter=None, memory=None):
         self.transcript = transcript            # the owner's; the media of every list is served from it
+        self._memory = memory                   # where a message's subject is read; None: the process's own view
         self.devices = devices if devices is not None else Devices()
         self.users = users if users is not None else Users()
         self.users.created = self._user_created
@@ -676,7 +678,7 @@ class AppTransport(ChatTransport):
     # --- from the apps ------------------------------------------------------------------------
 
     def submit(self, item_id: str, text: str, user: str = "", pictures: list = (), device: str = "",
-               quote: str = "", returning: bool = False, chat: str = "") -> bool:
+               quote: str = "", returning: bool = False, chat: str = "", about: str = "") -> bool:
         """A message typed in an app, under the id the app gave its bubble, with the pictures
         staged beside it (their bytes): a text message, or a photo message carrying every
         picture with the text as its caption, as the console sends one. *device* is the phone
@@ -689,7 +691,10 @@ class AppTransport(ChatTransport):
         so it lands in the chat the app drew it in. *chat* is the id of the earlier chat whose
         page it was typed on: it lands in the chat in progress all the same, the turn is told
         which chat that was (`written_under`), and a message that is no reply to one carries
-        what was said last there as its quote. False for an empty message;
+        what was said last there as its quote. *about* names what the message is about — an
+        entry of the memory, opened in the app (`Subjects`): the bubble carries its name and
+        the turn is told which entry it is; the owner's alone, as the memory is. False for an
+        empty message;
         `PicturesRefused` for pictures that cannot be taken. An id the list already holds is
         an app sending again what did arrive: taken, and no second turn."""
         text = (text or "").strip()
@@ -708,10 +713,12 @@ class AppTransport(ChatTransport):
         if returning:
             self._returned(conversation)
         under = self._under(conversation, chat)
+        subject = self._subject(conversation, who, about)
         answered = quote or (under or {}).get("said", "")
         shown = {"quote": answered if len(answered) <= QUOTE_CHARS else answered[:QUOTE_CHARS] + "…"} if answered else {}
         transcript.upsert(item_id or new_id(), KIND_USER, text=text,
-                          images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown)
+                          images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown,
+                          **({"about": subject.item()} if subject else {}))
         self._await_pass(conversation)
         if self._hub is None:
             info("App chat: no chat hub attached, cannot send the message")
@@ -725,10 +732,13 @@ class AppTransport(ChatTransport):
             return True
         info(f"App chat [{conversation}]: {text or '[no text]'}" + (f" (+{len(jpegs)} picture(s))" if jpegs else "")
              + (f" (a reply to a message of {len(quote)} chars)" if quote else "")
-             + (f" (typed under the earlier chat {under['id'][:8]})" if under else ""))
+             + (f" (typed under the earlier chat {under['id'][:8]})" if under else "")
+             + (f" (about {subject.ref})" if subject else ""))
+        told = [written_under(under, time.time(), ended=not quote)] if under else []
+        told += [subject.told] if subject else []
         message = IncomingMessage(conversation=conversation, sender=self._writer(who, user), message_id=item_id,
                                   text=text, reply_to_text=quote or None,
-                                  context=written_under(under, time.time(), ended=not quote) if under else None)
+                                  context="\n".join(told) or None)
         if jpegs:
             message.kind = KIND_PHOTO
             message.attachments = [Attachment(jpeg, "image/jpeg", "photo") for jpeg in jpegs]
@@ -740,6 +750,15 @@ class AppTransport(ChatTransport):
             with self._turns:
                 self._turns_of(conversation).asked_by = None    # dropped on the spot: no reply will start for it
         return True
+
+    def _subject(self, conversation: str, who: str, about: str) -> Optional[Subjects.Subject]:
+        """What a message of *who* says it is about; None for nothing, and for anybody but the
+        owner: the memory is the owner's to read, and a name of it is not told on request."""
+        if about and who != FIRST_OWNER:
+            info(f"App chat [{conversation}]: the message names a subject and {self.users.name_of(who)} is not "
+                 f"the owner — the turn is told of none")
+            return None
+        return Subjects.resolve(about, self._memory)
 
     def _under(self, conversation: str, chat_id: str) -> Optional[dict]:
         """The earlier chat of *conversation* a message was typed under, as the apps are sent

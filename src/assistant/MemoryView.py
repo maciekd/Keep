@@ -802,17 +802,31 @@ class MemoryView:
                 "facts": [], "blocks": wire_blocks(blocks), "text": text.strip() + "\n"}
 
     def _watch_document(self, row_id: str, now: datetime) -> Optional[dict]:
+        entry = self._watch_entry(row_id, now)
+        if entry is None:
+            info(f"Memory view: no watch item '{row_id}' (closed since the cards were read?)")
+            return None
+        blocks = self.note(entry.item).blocks
+        trace(f"Memory view: the watch item '{row_id}' as {len(blocks)} block(s)")
+        return {"title": entry.item.name, "detail": entry.kind.label, "accent": 0, "kind": ROW_SECTION,
+                "state": entry.kind.state, "facts": [asdict(f) for f in item_facts(entry, now)],
+                "blocks": wire_blocks(blocks), "text": entry.item.note.strip() + "\n"}
+
+    def _watch_entry(self, row_id: str, now: datetime) -> Optional[Entry]:
         taken: set = set()
-        for entry in self.entries(now):
-            if _unique(WatchList.slug(entry.item.name), taken) != row_id:
-                continue
-            blocks = self.note(entry.item).blocks
-            trace(f"Memory view: the watch item '{row_id}' as {len(blocks)} block(s)")
-            return {"title": entry.item.name, "detail": entry.kind.label, "accent": 0, "kind": ROW_SECTION,
-                    "state": entry.kind.state, "facts": [asdict(f) for f in item_facts(entry, now)],
-                    "blocks": wire_blocks(blocks), "text": entry.item.note.strip() + "\n"}
-        info(f"Memory view: no watch item '{row_id}' (closed since the cards were read?)")
-        return None
+        return next((entry for entry in self.entries(now)
+                     if _unique(WatchList.slug(entry.item.name), taken) == row_id), None)
+
+    def named(self, box: str, row_id: str, now: datetime = None) -> Optional[Tuple[str, str]]:
+        """The row `row_id` of the card `box` as (its name, its kind — a `ROW_*`), both as the
+        cards have them; None when there is no such row (any more)."""
+        if box == WATCH:
+            entry = self._watch_entry(row_id, now or datetime.now())
+            return (entry.item.name, ROW_SECTION) if entry else None
+        if box not in STORES and box != BANK:
+            return None
+        row = (self.bank() if box == BANK else self.docs(STORES[box])).row(row_id)
+        return (row.name, row.kind) if row else None
 
 
 def _unique(wanted: str, taken: set) -> str:

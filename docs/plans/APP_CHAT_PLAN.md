@@ -57,7 +57,7 @@ appeared under, which a later change does not move), and by kind —
 
 | Kind | Fields | Comes from |
 |---|---|---|
-| `user` | `text`, `images` (each `url`, `width`, `height`; the bytes under `/app/media/`); `quote` when it was written as a reply — the text of the message it answers, 300 characters at most — or on the page of an earlier chat: what was said last there | `/app/send` (the id is the app's) |
+| `user` | `text`, `images` (each `url`, `width`, `height`; the bytes under `/app/media/`); `quote` when it was written as a reply — the text of the message it answers, 300 characters at most — or on the page of an earlier chat: what was said last there; `about` when it was begun from an entry of the memory — `ref` (as `/app/send` was given it) and `name` (the entry's, as the Memory tab shows it) | `/app/send` (the id is the app's) |
 | `assistant` | `html`, `final`; `reaction` once it has been given one (`👍` `👎`, `""` for one taken back) | a `Draft`: `update` / `finalize` / `discard`; `/app/reaction` |
 | `thinking` | `text`, `done`, `seconds` | `Progress.thinking_text` |
 | `command` | `text`, `state` (`running` `done` `failed`), `detail`; once it has ended `result` (the route to the text it handed back, under `/app/media/`; `""` for none) and `images` (its pictures, as a `user` item's) | `send_command_line` / `finish_command_line` |
@@ -78,7 +78,7 @@ state wins). Whole, not appended: `RichText.repair_markdown` rewrites text that 
 
 | Route | Body |
 |---|---|
-| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — the message goes to the list of the user that device is linked to, and the reply's end is a notification there) and, for a reply to a message, `quote` (that message's text as the app shows it) and, from the page of an earlier chat, `chat` (its id — `APP_CHATS_PLAN.md`) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
+| `POST /app/send` | `id`, `text`, `user`, `device` (the phone's id, as `/app/device` has it — the message goes to the list of the user that device is linked to, and the reply's end is a notification there) and, for a reply to a message, `quote` (that message's text as the app shows it) and, from the page of an earlier chat, `chat` (its id — `APP_CHATS_PLAN.md`) and, for a message about an entry of the memory, `about` (`memory/<box>/<row>`, the entry as `GET /app/memory` listed it) as JSON; with pictures a multipart form of the same fields and an `image` part per picture (10 at most) |
 | `POST /app/reaction` | `id` (an `assistant` item that is final, or a `notice`), `reaction` (`👍`, `👎`, or `""` to take it back), `user`, `device` |
 | `POST /app/stop` | `device` — `ChatSession.cancel()` of that device's conversation |
 | `POST /app/approval` | `token`, `decision` |
@@ -96,6 +96,14 @@ reacted 👍 to message: …" — which a bare NO answers without a word in the 
 in flight it waits for that reply's end. One taken back is no turn. A reaction to an item the
 list no longer holds is a 410; to anything but a finished message of Keep's, or one that is
 neither thumb, a 400.
+
+A message can be about something: the sheet of a memory entry has a button that starts a new chat
+(`POST /app/chat`) with that entry over the composer, and the message then sent names it in
+`about`. The app sends the reference and never the text: `Subjects.resolve` reads the entry in the
+server's own memory, the item keeps `about` for the bubble, and the assistant — which has the
+memory — is told only which entry it is, as `[About the memo "…"]` over the text
+(`IncomingMessage.context`). A reference from a device that is not the owner's, of a kind the
+server does not know or to an entry that is gone is dropped, and the message is sent without it.
 
 A message's pictures are re-encoded on the way in (`picture_as_jpeg`: any format, 2048 px at
 most) and go to the session as one photo message with the text as its caption. A send under an
