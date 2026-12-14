@@ -47,6 +47,38 @@ def test_the_build_puts_the_media_at_the_root_and_fails_without_a_file_of_it(sit
     assert (tmp_path / "out" / "sails.mp4").read_bytes() == b"frames"
 
 
+def _one_page(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(site, "PAGES", {"harbour": "The harbour."})
+    monkeypatch.setattr(site, "MEDIA", {})
+    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "f00dfeed")
+    builder = tmp_path / "docs" / "harbour" / "build.py"
+    builder.parent.mkdir(parents=True)
+    builder.write_text("import sys, pathlib\nout = pathlib.Path(sys.argv[2])\nout.parent.mkdir(parents=True)\n"
+                       "out.write_text('<html><head><title>Harbour</title></head><body>boats</body></html>')\n")
+    return tmp_path / "out" / "harbour" / "index.html"
+
+
+def test_a_published_page_carries_the_analytics_tag_in_its_head(site, tmp_path, monkeypatch):
+    page = _one_page(site, tmp_path, monkeypatch)
+
+    assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
+
+    head = page.read_text().split("</head>")[0]
+    assert "cloudflareinsights.com/beacon.min.js" in head and '"token": "f00dfeed"' in head
+    assert page.read_text().endswith("<body>boats</body></html>")
+
+
+def test_the_preview_and_a_site_without_a_token_are_not_counted(site, tmp_path, monkeypatch):
+    page = _one_page(site, tmp_path, monkeypatch)
+
+    assert site.build(tmp_path / "out", tmp_path / "docs") is True
+    assert "cloudflareinsights" not in page.read_text()
+
+    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "")
+    assert site.build(tmp_path / "again", tmp_path / "docs", published=True) is True
+    assert "cloudflareinsights" not in (tmp_path / "again" / "harbour" / "index.html").read_text()
+
+
 @pytest.mark.parametrize("asked, answered", [
     ("", (0, 99)), ("bytes=0-", (0, 99)), ("bytes=10-19", (10, 19)), ("bytes=90-500", (90, 99)),
     ("bytes=-10", (90, 99)), ("bytes=40-", (40, 99)),

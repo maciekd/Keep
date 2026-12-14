@@ -48,6 +48,11 @@ REPO_PATH = "/repo/"
 SITE_URL = "https://keep-ai.dev/"
 GITHUB_CSS = "https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.8.1/github-markdown.min.css"
 ALERT = re.compile(r"\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*")
+# Cloudflare Web Analytics, which counts the visits of the published pages without a cookie: the token is the site's
+# in the Cloudflare dashboard and is public, as every visitor's browser reads it. The preview's pages carry no tag.
+ANALYTICS_TOKEN = "f12610155d2c46b5ad1f3319aa27d963"
+ANALYTICS = ("<script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' "
+             "data-cf-beacon='{\"token\": \"%s\"}'></script>")
 DEFAULT_PORT = 8765
 POLL_SECONDS = 0.5
 VERSION_PATH = "/__version"
@@ -58,12 +63,16 @@ RELOAD = """<script>(() => { let seen; setInterval(async () => { try {
   seen = now; } catch {} }, 500); })()</script>""" % VERSION_PATH
 
 
-def build(out: Path, docs: Path = HERE) -> bool:
-    """Every page into `out`, each by its own builder in a process of its own; whether all of them were built."""
+def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
+    """Every page into `out`, each by its own builder in a process of its own; whether all of them were built.
+    A `published` build is the one visitors get, so its pages are counted."""
     built = True
     for name in PAGES:
-        done = subprocess.run([sys.executable, str(docs / name / "build.py"), "--out", str(out / name / "index.html")])
+        page = out / name / "index.html"
+        done = subprocess.run([sys.executable, str(docs / name / "build.py"), "--out", str(page)])
         built = built and done.returncode == 0
+        if published and done.returncode == 0 and ANALYTICS_TOKEN:
+            page.write_text(counted(page.read_text(encoding="utf-8")), encoding="utf-8")
     for name, source in MEDIA.items():
         out.mkdir(parents=True, exist_ok=True)
         try:
@@ -72,6 +81,12 @@ def build(out: Path, docs: Path = HERE) -> bool:
             print(f"site: {name} not built: {error}")
             built = False
     return built
+
+
+def counted(text: str) -> str:
+    """The page with the analytics tag in it."""
+    tag = ANALYTICS % ANALYTICS_TOKEN
+    return text.replace("</head>", tag + "</head>", 1) if "</head>" in text else text + tag
 
 
 def snapshot(repo: Path = REPO) -> dict[Path, int]:
@@ -322,7 +337,7 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="do not open the browser")
     args = parser.parse_args()
     if args.out:
-        return 0 if build(args.out) else 1
+        return 0 if build(args.out, published=True) else 1
     return preview(args.port, not args.no_open)
 
 
