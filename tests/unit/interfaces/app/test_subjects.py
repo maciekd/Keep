@@ -6,7 +6,7 @@ import asyncio
 import pytest
 from quart import Quart
 
-from assistant import Destinations
+from assistant import Destinations, MemoryFile
 from assistant.AssistantEvents import Done, RoundEnd
 from assistant.Memos import Memos
 from interfaces.app import Subjects, routes
@@ -63,6 +63,12 @@ class TestTheEntryNamed:
         assert "memo" in told[MEMO] and "procedure" in told[PROCEDURE] and "watch" in told[WATCHED]
         assert "memory bank" in told[PEOPLE] and "memory bank" in told[NOTES]
         assert len(set(told.values())) == len(told)
+
+    def test_a_part_of_a_section_is_named_with_the_section_it_is_of(self, memory):
+        MemoryFile.write("# The Family\n## Charlotte\n- plays the cello\n\n# Rules\nQuiet.\n", MemoryFile.MEMORY_FILE)
+        part = Subjects.resolve("memory/bank/the-family.charlotte", memory)
+        assert part.name == "Charlotte" and '"Charlotte"' in part.told and '"The Family"' in part.told
+        assert part.told != Subjects.resolve("memory/bank/the-family", memory).told
 
     def test_the_notes_since_the_curation_are_named_as_what_they_are_not_by_the_cards_title(self, memory):
         notes = Subjects.resolve(NOTES, memory)

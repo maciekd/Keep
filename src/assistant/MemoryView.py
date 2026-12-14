@@ -61,7 +61,8 @@ USED_TODAY, USED_WEEK, USED_MONTH, USED_IDLE, USED_NEVER = "today", "week", "mon
 
 BANK, PROCEDURES, MEMOS, WATCH = "bank", "procedures", "memos", "watch"
 STORES = {PROCEDURES: Procedures, MEMOS: Memos}
-ROW_SECTION, ROW_NOTES, ROW_TOP = "section", "notes", "top"
+ROW_SECTION, ROW_NOTES, ROW_TOP, ROW_PART = "section", "notes", "top", "part"
+PART_DEPTH = 1               # a section's parts are the headings one level under it, as in the console's outline
 BANK_TOP = "Memory bank"     # the row of what stands above the first section, when that has no title
 
 
@@ -427,14 +428,17 @@ def _watching_fact(entries: List[Entry]) -> Fact:
 
 @dataclass(frozen=True)
 class Row:
-    """One entry of a text part: a section of the bank, the notes after it, a procedure, a memo."""
+    """One entry of a text part: a section of the bank, a part of one, the notes after them, a
+    procedure, a memo."""
     id: str
     name: str
     size: int                   # characters
     accent: int                 # the section's index, which a screen takes its colour by
-    kind: str                   # ROW_SECTION, ROW_NOTES or ROW_TOP
+    kind: str                   # ROW_SECTION, ROW_NOTES, ROW_TOP or ROW_PART
     start: int                  # its lines in the reading
     until: int
+    parts: Tuple["Row", ...] = ()   # a section's: the headings one level under it, each a row of its own
+    within: str = ""            # a part's: the name of its section
 
 
 @dataclass(frozen=True)
@@ -450,7 +454,8 @@ class Reading:
     missing: bool = False                   # there is no such part yet: the text says so
 
     def row(self, row_id: str) -> Optional[Row]:
-        return next((row for row in self.rows if row.id == row_id), None)
+        """The row of that id, a section's part included."""
+        return next((row for section in self.rows for row in (section, *section.parts) if row.id == row_id), None)
 
 
 def bank_text(path: str = None) -> Tuple[str, bool]:
@@ -653,8 +658,10 @@ class MemoryView:
             bands[len(lines)] = (NOTES_BAND, f"{counted(count, 'note')} since the last curation")
             lines += mask(notes).splitlines(keepends=True)
         document = self._parse(lines, bands)
-        trace(f"Memory view: bank read, {len(lines)} line(s), {count} note(s) after the curated part")
-        return Reading(lines, bands, count, measure(lines), document, [] if missing else _bank_rows(document), missing=missing)
+        rows = [] if missing else _bank_rows(document)
+        trace(f"Memory view: bank read, {len(lines)} line(s), {count} note(s) after the curated part, "
+              f"{len(rows)} row(s) with {sum(len(row.parts) for row in rows)} part(s)")
+        return Reading(lines, bands, count, measure(lines), document, rows, missing=missing)
 
     def docs(self, store) -> Reading:
         """Every procedure, or every memo, in full: each a section under its name, the last used first."""
@@ -788,7 +795,7 @@ class MemoryView:
         blocks = [block for block in reading.document.blocks if row.start <= block.line < row.until
                   and block.kind != MarkdownBlocks.BAND_KIND and not (titled and block.line == row.start)]
         entries = sum(1 for block in blocks if block.kind in (MarkdownBlocks.BULLET_KIND, MarkdownBlocks.NUMBERED_KIND))
-        detail = [f"{amount(row.size)} chars"]
+        detail = ([row.within] if row.within else []) + [f"{amount(row.size)} chars"]
         if box in STORES:
             words, state = used_words(STORES[box].last_used().get(row.name), now)
             detail.append("never loaded" if state == USED_NEVER else f"loaded {words} ago" if words != "now" else "loaded just now")
@@ -817,16 +824,16 @@ class MemoryView:
         return next((entry for entry in self.entries(now)
                      if _unique(WatchList.slug(entry.item.name), taken) == row_id), None)
 
-    def named(self, box: str, row_id: str, now: datetime = None) -> Optional[Tuple[str, str]]:
-        """The row `row_id` of the card `box` as (its name, its kind — a `ROW_*`), both as the
-        cards have them; None when there is no such row (any more)."""
+    def named(self, box: str, row_id: str, now: datetime = None) -> Optional[Tuple[str, str, str]]:
+        """The row `row_id` of the card `box` as (its name, its kind — a `ROW_*` —, the section a
+        part is in), as the cards have them; None when there is no such row (any more)."""
         if box == WATCH:
             entry = self._watch_entry(row_id, now or datetime.now())
-            return (entry.item.name, ROW_SECTION) if entry else None
+            return (entry.item.name, ROW_SECTION, "") if entry else None
         if box not in STORES and box != BANK:
             return None
         row = (self.bank() if box == BANK else self.docs(STORES[box])).row(row_id)
-        return (row.name, row.kind) if row else None
+        return (row.name, row.kind, row.within) if row else None
 
 
 def _unique(wanted: str, taken: set) -> str:
@@ -842,7 +849,7 @@ def _unique(wanted: str, taken: set) -> str:
 
 def _bank_rows(document: MarkdownBlocks.Document) -> List[Row]:
     """The bank's rows: what stands above its first section when that is more than a title,
-    its sections, and the notes taken since the last curation."""
+    its sections — each with its parts —, and the notes taken since the last curation."""
     sections = [heading for heading in document.headings if heading.depth == 0]
     first = sections[0].line if sections else len(document.lines)
     taken = {ROW_NOTES, ROW_TOP}
@@ -857,15 +864,22 @@ def _bank_rows(document: MarkdownBlocks.Document) -> List[Row]:
             rows.append(Row(ROW_NOTES, heading.title, heading.size, MarkdownBlocks.BAND, ROW_NOTES, heading.line, heading.until))
             break
         else:
-            rows.append(Row(_unique(slug(heading.title), taken), heading.title, heading.size, heading.accent, ROW_SECTION,
-                            heading.line, heading.until))
+            row_id = _unique(slug(heading.title), taken)
+            # A part's id is under its section's: two sections may each have a part of one name.
+            parts = tuple(Row(_unique(f"{row_id}.{slug(part.title) or ROW_PART}", taken), part.title, part.size, part.accent,
+                              ROW_PART, part.line, part.until, within=heading.title)
+                          for part in document.headings
+                          if part.depth == PART_DEPTH and heading.line < part.line < heading.until)
+            rows.append(Row(row_id, heading.title, heading.size, heading.accent, ROW_SECTION, heading.line, heading.until, parts))
     return rows
 
 
 def _text_row(row: Row, reading: Reading) -> dict:
+    """A row as the apps read it. Every share is of the largest row, a part's too, so a part's
+    bar reads against its section's: a part of half the section is half as long."""
     largest = max((other.size for other in reading.rows), default=0) or 1
     return {"id": row.id, "name": row.name, "size": amount(row.size), "share": row.size / largest, "accent": row.accent,
-            "kind": row.kind}
+            "kind": row.kind, "parts": [_text_row(part, reading) for part in row.parts]}
 
 
 def _card(reading: Reading, facts: List[Fact], detail: List[str], empty: str, rows: List[dict]) -> dict:

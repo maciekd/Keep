@@ -21,6 +21,11 @@ PHONE = "+46701740605"
 BANK = ("# The Family\n\n"
         "## People\n- Marcus likes tea.\n- Charlotte plays the cello.\n\n"
         "## Rules\nLights off at midnight.\n")
+# A bank whose sections have parts: the people under the family, and a heading under one of them.
+FAMILY = ("# The Family\nFour people.\n\n"
+          "## Marcus\n- likes tea\n### Work\n- writes software\n\n"
+          "## Charlotte\n- plays the cello\n\n"
+          "# Rules\nQuiet.\n")
 
 
 @pytest.fixture(autouse=True)
@@ -216,6 +221,38 @@ class TestBankCard:
         bank("## Människor\nMarcus\n\n## 家族\nCharlotte\n\n## 規則\nQuiet.\n")
         ids = [row["id"] for row in self.rows(view)]
         assert all(ids) and len(set(ids)) == 3
+
+    def test_a_sections_sub_headings_are_its_parts_and_no_rows_of_the_card(self, view):
+        bank(FAMILY)
+        family, rules = self.rows(view)
+        assert [(part["id"], part["name"], part["kind"]) for part in family["parts"]] == \
+            [("the-family.marcus", "Marcus", "part"), ("the-family.charlotte", "Charlotte", "part")]
+        assert rules["parts"] == [] and (rules["id"], rules["accent"]) == ("rules", 1)
+
+    def test_a_part_has_its_sections_accent_and_a_bar_on_the_sections_scale(self, view):
+        bank(FAMILY.replace("# Rules\nQuiet.\n", "# Rules\n" + "Quiet at night.\n" * 40))
+        family, rules = self.rows(view)
+        marcus = family["parts"][0]
+        chars = len("## Marcus") + len("- likes tea") + len("### Work") + len("- writes software")
+        assert marcus["size"] == str(chars) and marcus["accent"] == family["accent"]
+        assert rules["share"] == 1.0 and marcus["share"] == pytest.approx(chars / (len("# Rules") + 40 * len("Quiet at night.")))
+
+    def test_a_heading_under_a_part_is_of_the_part_and_no_part_itself(self, view):
+        bank(FAMILY)
+        assert "Work" not in [part["name"] for row in self.rows(view) for part in row["parts"]]
+        assert "writes software" in view.document("bank", "the-family.marcus", NOW)["text"]
+
+    def test_parts_of_one_name_in_two_sections_get_ids_apart(self, view):
+        bank("# Home\n## Notes\none\n## Notes\ntwo\n# Work\n## Notes\nthree\n")
+        ids = [part["id"] for row in self.rows(view) for part in row["parts"]]
+        assert len(set(ids)) == 3 and not set(ids) & {row["id"] for row in self.rows(view)}
+        assert "three" in view.document("bank", ids[2], NOW)["text"]
+
+    def test_a_heading_among_the_notes_is_no_part_of_the_last_section(self, view):
+        bank(FAMILY)
+        note("## Ingeborg\n- waters the plants")
+        rows = self.rows(view)
+        assert rows[-1]["kind"] == "notes" and "Ingeborg" not in [part["name"] for row in rows for part in row["parts"]]
 
     def test_an_install_without_a_bank_has_no_rows_and_says_so(self, view):
         card = view.snapshot(NOW)["bank"]
@@ -465,6 +502,20 @@ class TestDocument:
         note("Frances is allergic to cats.")
         rules = view.document("bank", "rules", NOW)
         assert [block["spans"][0]["text"] for block in rules["blocks"]] == ["Lights off at midnight."]
+
+    def test_a_part_opens_as_its_own_text_under_its_name_and_says_which_section_it_is_of(self, view):
+        bank(FAMILY)
+        charlotte = view.document("bank", "the-family.charlotte", NOW)
+        assert (charlotte["title"], charlotte["kind"]) == ("Charlotte", "part")
+        assert charlotte["text"] == "## Charlotte\n- plays the cello\n"
+        assert [block["kind"] for block in charlotte["blocks"]] == ["bullet"]
+        assert charlotte["detail"].startswith("The Family") and "1 entry" in charlotte["detail"]
+
+    def test_a_section_still_opens_whole_with_its_parts_in_it(self, view):
+        bank(FAMILY)
+        family = view.document("bank", "the-family", NOW)
+        assert "Four people." in family["text"] and "plays the cello" in family["text"] and "Quiet." not in family["text"]
+        assert not family["detail"].startswith("The Family")
 
     def test_the_document_takes_the_accent_of_the_row_that_was_tapped(self, view):
         bank()

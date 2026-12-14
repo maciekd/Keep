@@ -8,6 +8,7 @@ import threading
 import pytest
 from quart import Quart
 
+from assistant import MemoryFile
 from assistant.MemoryView import ON_TRACK
 from assistant.Procedures import Procedures
 from interfaces.app import routes
@@ -104,12 +105,15 @@ class TestTheCards:
         assert cards["bank"]["size"] == "0.1 KB" and "1 new note" in cards["bank"]["detail"]
         assert [fact["key"] for fact in cards["bank"]["facts"]] == ["size", "sections", "curation", "notes"]
         assert cards["bank"]["rows"] == [
-            {"id": "people", "name": "People", "size": str(people), "share": 1.0, "accent": 0, "kind": "section"},
-            {"id": "rules", "name": "Rules", "size": str(rules), "share": rules / people, "accent": 1, "kind": "section"},
-            {"id": "notes", "name": "New notes", "size": str(notes), "share": notes / people, "accent": -1, "kind": "notes"}]
+            {"id": "people", "name": "People", "size": str(people), "share": 1.0, "accent": 0, "kind": "section",
+             "parts": []},
+            {"id": "rules", "name": "Rules", "size": str(rules), "share": rules / people, "accent": 1, "kind": "section",
+             "parts": []},
+            {"id": "notes", "name": "New notes", "size": str(notes), "share": notes / people, "accent": -1, "kind": "notes",
+             "parts": []}]
         assert [fact["key"] for fact in cards["procedures"]["facts"]] == ["size", "sections", "used", "unused"]
         assert cards["procedures"]["rows"] == [
-            {"id": "courier", "name": "courier", "share": 1.0, "accent": 0, "kind": "section",
+            {"id": "courier", "name": "courier", "share": 1.0, "accent": 0, "kind": "section", "parts": [],
              "size": str(len("## courier" + "When: rebooking a delivery" + "call the courier")),
              "when": "rebooking a delivery", "used": "never", "used_state": "never"}]
         assert "1 procedure" in cards["procedures"]["detail"] and "1 memo" in cards["memos"]["detail"]
@@ -120,6 +124,17 @@ class TestTheCards:
         assert row == {"id": "festival-tickets", "name": "festival-tickets", "state": "on_track", "status": ON_TRACK.label,
                        "next": "in 3h", "next_state": "", "progress": 0.5, "last": "3h ago", "every": "6h",
                        "due": "Mar 13 · in 3d", "due_state": "ahead"}
+
+    def test_the_fields_of_a_sections_part_are_a_contract_with_the_apps(self, transport, memory):
+        MemoryFile.write("# People\n## Charlotte\n- plays the cello\n\n# Rules\nLights off at midnight.\n", MemoryFile.MEMORY_FILE)
+        people, rules = get(transport, memory, "/app/memory")[1]["bank"]["rows"]
+        part = len("## Charlotte" + "- plays the cello")
+        assert people["parts"] == [{"id": "people.charlotte", "name": "Charlotte", "size": str(part),
+                                    "share": part / len("# People" + "## Charlotte" + "- plays the cello"),
+                                    "accent": 0, "kind": "part", "parts": []}]
+        assert rules["parts"] == []
+        status, document, _, _ = get(transport, memory, "/app/memory/bank/people.charlotte")
+        assert status == 200 and (document["title"], document["kind"], document["accent"]) == ("Charlotte", "part", 0)
 
     def test_the_heads_up_of_the_first_curation_is_a_contract_with_the_apps(self, transport, memory, monkeypatch):
         from assistant import FirstRun

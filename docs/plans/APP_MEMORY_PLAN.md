@@ -139,7 +139,8 @@ contract with the apps.
 
 An `id` is a slug: a file's name, `WatchList.slug`, a section's title slugged (a second section
 of the same title gets `-2`), `notes` for the notes. What stands above the bank's first section
-is a row of its own when it holds more than a title.
+is a row of its own when it holds more than a title. A part's id is its section's, a dot and
+its own title slugged (`the-family.marcus`), and opens as any row's does.
 
 **`GET /app/memory/<box>/<id>`** — `MemoryView.document(box, id)`:
 
@@ -245,6 +246,13 @@ eight rows; that was taken out the same day — every row is always shown.
   is what the app draws from.
 - **A watch row draws no due date.** The server still sends `due` and `due_state`; the app shows
   the date only in the item's sheet, among its facts.
+- **A section's parts** (2026-12-14). A section row of the bank carries `parts`: the headings one
+  level under it, the ones the console's outline sets in under a section, each a row of the same
+  fields with `kind: "part"`, the section's `accent` and a `share` of the largest section — a
+  part's bar reads against its section's. They are nested, not rows of the card's own list, so an
+  app from before them shows the sections as it did. A part opens through the same route: its
+  text alone, the section's name first in the `detail`. The app sets them in under their section,
+  gray and without a dot. The procedures and the memos have none.
 - **The app** has one asking model for both tabs (`CardsModel` in `Cards.swift`). A row of a
   procedure or memo is its name, size and last use over its size bar; the `When:` line is sent
   (`when`) and not drawn — the item's sheet opens with it.
@@ -253,6 +261,5 @@ eight rows; that was taken out the same day — every row is always shown.
 
 - The bank's history: what each curation changed, with the console's diff.
 - The whole bank, or every procedure, as one document from a card's title.
-- The outline's parts (a section's sub-headings) as rows.
 - The Vault.
 - Search; editing or deleting from the app.

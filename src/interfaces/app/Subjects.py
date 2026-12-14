@@ -8,7 +8,7 @@ which entry it is. The item keeps the reference and the name for the apps' bubbl
 from dataclasses import dataclass
 from typing import Optional
 
-from assistant.MemoryView import BANK, ROW_NOTES, ROW_TOP, STORES, WATCH, MemoryView
+from assistant.MemoryView import BANK, ROW_NOTES, ROW_PART, ROW_TOP, STORES, WATCH, MemoryView
 from common.logging import info, trace
 
 MEMORY = "memory"
@@ -41,12 +41,12 @@ def resolve(ref: str, view: Optional[MemoryView] = None) -> Optional[Subject]:
         info(f"App chat: a message is about the {box} entry '{row[:80]}', which the memory does not hold (any more) — "
              f"the turn is told of no subject")
         return None
-    name, kind = named
+    name, kind, within = named
     trace(f"App chat: a message is about the {box} entry '{row}'")
-    return Subject(ref, name, f"[About {_what(box, kind, name)}]")
+    return Subject(ref, name, f"[About {_what(box, kind, name, within)}]")
 
 
-def _what(box: str, kind: str, name: str) -> str:
+def _what(box: str, kind: str, name: str, within: str = "") -> str:
     if box == WATCH:
         return f'the watch list item "{name}"'
     if box in STORES:
@@ -56,4 +56,6 @@ def _what(box: str, kind: str, name: str) -> str:
         return "the notes saved since the long term memory bank was last curated"
     if kind == ROW_TOP:
         return "the top of the long term memory bank"
+    if kind == ROW_PART:
+        return f'the part "{name}" of the section "{within}" of the long term memory bank'
     return f'the section "{name}" of the long term memory bank'
