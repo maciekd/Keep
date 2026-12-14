@@ -152,6 +152,16 @@ class TestEvents:
         assert weekly.recurring and occurrence.recurring
 
     @patch(CALDAV)
+    def test_the_location_property_is_the_events_location_and_an_event_without_it_has_none(self, mock_caldav):
+        home = _calendar("Home", ("Dentist", 9), ("Standup", 10))
+        home.date_search.return_value[0].vobject_instance.vevent.contents['location'] = [Mock(value="Storgatan 5\nStockholm")]
+        _serve(mock_caldav, home)
+
+        dentist, standup = _account().events(["Home"], date(2025, 6, 15), date(2025, 6, 20))
+
+        assert (dentist.location, standup.location) == ("Storgatan 5\nStockholm", "")
+
+    @patch(CALDAV)
     def test_a_duration_instead_of_an_end_gives_the_end_and_neither_makes_an_instant(self, mock_caldav):
         home = _calendar("Home", ("Timed", (datetime(2025, 6, 15, 10, 0, tzinfo=UTC), None)),
                          ("Bare", (datetime(2025, 6, 15, 12, 0, tzinfo=UTC), None)))

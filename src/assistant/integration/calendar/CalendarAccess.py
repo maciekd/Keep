@@ -13,6 +13,7 @@ for a placeholder over an outage that passes. `load` is the `load_calendar` comm
 `Account/Name` when two accounts have one by that name. An existing event is named the way the
 user names it, by title and date — `_find` reads that day and insists on one match — and goes
 back to the account that read it, whose handle its `id` is."""
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -294,7 +295,7 @@ class CalendarAccess:
             local_start = event.start.astimezone(local_tz)
             start = local_tz.localize(datetime.combine(day, local_start.time()))
             end, all_day = start + (event.end - event.start), False
-        moved = Event(start, end, event.title, event.calendar, event.account, all_day, event.id, event.recurring)
+        moved = replace(event, start=start, end=end, all_day=all_day)
         account.move_event(event.calendar, event, start, end, all_day)
         info(f"Moved calendar event '{event.title}' from {when(event, local_tz)} to {when(moved, local_tz)} "
              f"in {account.name}/{event.calendar}")

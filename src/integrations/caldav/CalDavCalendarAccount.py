@@ -88,7 +88,7 @@ class CalDavCalendarAccount(CalendarAccount):
                     self._hrefs[uid] = str(event.url)
                 found.append(Event(dtstart, dtend, vevent.summary.value, calendar=str(calendar.name),
                                    account=self.name, all_day=all_day, id=uid,
-                                   recurring=self._is_recurring(vevent)))
+                                   recurring=self._is_recurring(vevent), location=self._location(vevent)))
         trace(f"{self.name}: {len(found)} event(s) in {sorted(wanted)} between {start} and {end}")
         return found
 
@@ -105,6 +105,10 @@ class CalDavCalendarAccount(CalendarAccount):
     @staticmethod
     def _uid(vevent) -> str:
         return str(vevent.contents['uid'][0].value) if 'uid' in vevent.contents else ""
+
+    @staticmethod
+    def _location(vevent) -> str:
+        return str(vevent.contents['location'][0].value or "") if 'location' in vevent.contents else ""
 
     @staticmethod
     def _is_recurring(vevent) -> bool:

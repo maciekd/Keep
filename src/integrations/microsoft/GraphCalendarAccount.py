@@ -14,7 +14,7 @@ from assistant.integration.calendar.Event import Event
 from common.logging import info, trace
 from integrations.microsoft.GraphClient import GraphClient, GraphError
 
-EVENT_SELECT = "id,subject,start,end,isAllDay,type"
+EVENT_SELECT = "id,subject,start,end,isAllDay,type,location"
 # The Graph event types that belong to a series: the master, an occurrence, a changed occurrence.
 RECURRING_TYPES = ("seriesMaster", "occurrence", "exception")
 PAGE_SIZE = 250
@@ -90,7 +90,8 @@ class GraphCalendarAccount(CalendarAccount):
                 found.append(Event(self._as_datetime(item.get("start") or {}, all_day),
                                    self._as_datetime(item.get("end") or {}, all_day),
                                    str(item.get("subject") or ""), calendar=name, account=self.name, all_day=all_day,
-                                   id=str(item.get("id") or ""), recurring=str(item.get("type") or "") in RECURRING_TYPES))
+                                   id=str(item.get("id") or ""), recurring=str(item.get("type") or "") in RECURRING_TYPES,
+                                   location=str((item.get("location") or {}).get("displayName") or "")))
         trace(f"{self.name}: {len(found)} event(s) in {sorted(wanted)} between {start} and {end}")
         return found
 

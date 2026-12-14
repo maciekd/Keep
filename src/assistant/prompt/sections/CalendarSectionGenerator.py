@@ -13,7 +13,8 @@ class CalendarSectionGenerator(PromptSectionGenerator):
     heading = "# CALENDAR EVENTS COMING WEEK"
     intro = ("The coming week of the calendars shown by default: one line per calendar account naming the calendars "
              "it shows and the account's other calendars, which it leaves out, then the events of every account in "
-             "one list; an event names its calendar in brackets when more than one is shown. The `calendar` toolkit "
+             "one list; an event names its calendar in brackets when more than one is shown, and its location, when "
+             "it has one, after its title and ` @ `. The `calendar` toolkit "
              "fetches a calendar that is not shown, and creates, moves or deletes an event.")
 
     UPDATE_INTERVAL = 5 * 60

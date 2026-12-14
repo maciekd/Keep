@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import pytz
 
-from assistant.integration.calendar.Event import Event, covers, render, when, NO_EVENTS
+from assistant.integration.calendar.Event import Event, covers, render, when, LOCATION_MAX_CHARS, NO_EVENTS
 
 UTC = pytz.UTC
 
@@ -58,6 +58,26 @@ class TestRender:
         text = render(events, date(2025, 6, 15), date(2025, 6, 20), tag_calendars=True)
         assert text.splitlines() == ["2025-06-15 09:00 - 10:00 [Work]: Standup", "2025-06-17 [Home]: Holiday"]
         assert "[" not in render(events, date(2025, 6, 15), date(2025, 6, 20))
+
+    def test_a_location_follows_the_title_and_an_event_without_one_ends_at_its_title(self):
+        events = [_event("Dentist", datetime(2025, 6, 15, 7, 0, tzinfo=UTC), datetime(2025, 6, 15, 8, 0, tzinfo=UTC),
+                         calendar="Home", location="Storgatan 5"),
+                  _event("Standup", datetime(2025, 6, 16, 7, 0, tzinfo=UTC), datetime(2025, 6, 16, 8, 0, tzinfo=UTC), location="  ")]
+        text = render(events, date(2025, 6, 15), date(2025, 6, 20), tag_calendars=True)
+        assert text.splitlines() == ["2025-06-15 09:00 - 10:00 [Home]: Dentist @ Storgatan 5", "2025-06-16 09:00 - 10:00: Standup"]
+
+    def test_an_address_over_several_lines_is_one_line_of_the_list(self):
+        text = render([_event("Dinner", datetime(2025, 6, 15, 17, 0, tzinfo=UTC), datetime(2025, 6, 15, 19, 0, tzinfo=UTC),
+                              location="Restaurant Example\nStorgatan 5,\n\n111 22  Stockholm")],
+                      date(2025, 6, 15), date(2025, 6, 20))
+        assert text == "2025-06-15 19:00 - 21:00: Dinner @ Restaurant Example, Storgatan 5, 111 22 Stockholm"
+
+    def test_a_long_location_is_cut_to_the_limit_and_says_so(self):
+        link = "https://meet.example/" + "a" * 200
+        text = render([_event("Review", datetime(2025, 6, 15, 10, 0, tzinfo=UTC), datetime(2025, 6, 15, 11, 0, tzinfo=UTC), location=link)],
+                      date(2025, 6, 15), date(2025, 6, 20))
+        shown = text.split(" @ ")[1]
+        assert len(shown) == LOCATION_MAX_CHARS and shown.endswith("…") and link.startswith(shown[:-1])
 
     def test_events_come_in_start_order_whatever_the_input_order(self):
         text = render([_event("Afternoon", datetime(2025, 6, 15, 14, 0, tzinfo=UTC), datetime(2025, 6, 15, 15, 0, tzinfo=UTC)),

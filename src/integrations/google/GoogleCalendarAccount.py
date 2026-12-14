@@ -202,7 +202,8 @@ class GoogleCalendarAccount(CalendarAccount):
                 end_dt, _ = self._as_datetime(item.get("end") or item.get("start") or {})
                 found.append(Event(start_dt, end_dt, str(item.get("summary") or "(no title)"),
                                    calendar=name, account=self.name, all_day=all_day, id=str(item.get("id") or ""),
-                                   recurring=bool(item.get("recurringEventId"))))
+                                   recurring=bool(item.get("recurringEventId")),
+                                   location=str(item.get("location") or "")))
         trace(f"{self.name}: {len(found)} event(s) in {calendar_names} between {start} and {end}")
         return found
 

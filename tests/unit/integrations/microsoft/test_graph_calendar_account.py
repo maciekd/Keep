@@ -79,6 +79,20 @@ class TestEvents:
 
         assert (dentist.id, dentist.recurring) == ("ev-1", False) and (standup.id, standup.recurring) == ("ev-2", True)
 
+    def test_the_location_is_asked_for_and_is_the_display_name_or_nothing(self, graph):
+        graph.route("GET", "/me/calendars", CALENDARS)
+        graph.route("GET", "/me/calendars/c-1/calendarView",
+                    view(("Dentist", "2026-06-15T09:00:00.0000000", "2026-06-15T10:00:00.0000000", False,
+                          ("location", {"displayName": "Storgatan 5", "locationType": "default"})),
+                         ("Standup", "2026-06-16T09:00:00.0000000", "2026-06-16T09:15:00.0000000", False, ("location", {"displayName": ""})),
+                         ("Lunch", "2026-06-17T12:00:00.0000000", "2026-06-17T13:00:00.0000000", False)))
+
+        events = account().events(["Calendar"], date(2026, 6, 15), date(2026, 6, 22))
+
+        call, = graph.sent("GET", "/me/calendars/c-1/calendarView")
+        assert "location" in call.params["$select"].split(",")
+        assert [event.location for event in events] == ["Storgatan 5", "", ""]
+
     def test_an_all_day_event_becomes_midnight_utc_bounds(self, graph):
         graph.route("GET", "/me/calendars", CALENDARS)
         graph.route("GET", "/me/calendars/c-2/calendarView",

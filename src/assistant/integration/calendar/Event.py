@@ -5,7 +5,9 @@ days, `all_day` set); `render` sorts the events, keeps those touching the window
 line each in the home timezone — the text of the CALENDAR EVENTS COMING WEEK section and of
 `load_calendar`. `covers` says whether an event falls on a home-timezone date, the way
 `delete_event` / `move_event` name one. With `tag_calendars` each line names its calendar in brackets after the time,
-which the section asks for when more than one calendar is shown.
+which the section asks for when more than one calendar is shown. An event with a `location` ends its
+line with it, after the title and ` @ ` — the title is what the commands name an event by, so it
+stays the part before.
 
 `id` is the backend's handle on the event (a CalDAV UID, a Google or Graph event id), opaque to
 everything but the account that read it: `delete_event` and `move_event` hand the event back
@@ -20,6 +22,8 @@ from common.ConfigManager import config
 from common.logging import trace
 
 NO_EVENTS = "(No upcoming events)"
+# A location is one line of the prompt's list: an address book entry or a call link can run long.
+LOCATION_MAX_CHARS = 80
 
 
 @dataclass(frozen=True)
@@ -32,13 +36,14 @@ class Event:
     all_day: bool = False
     id: str = ""
     recurring: bool = False
+    location: str = ""
 
 
 def render(events: list[Event], start_date: date, end_date: date, tag_calendars: bool = False) -> str:
     """The events that touch [start_date, end_date] (midnight UTC to midnight UTC, both ends
     inclusive), in start order, one line each: `YYYY-MM-DD HH:MM - HH:MM: title` for a same-day
     event, both dates written out otherwise, an all-day event as its date (or dates) with no
-    times. NO_EVENTS when none."""
+    times, ` @ location` after the title of an event that has one. NO_EVENTS when none."""
     local_tz = pytz.timezone(config.get_home_timezone())
     start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=pytz.UTC)
     end_dt = datetime.combine(end_date, datetime.min.time()).replace(tzinfo=pytz.UTC)
@@ -48,10 +53,22 @@ def render(events: list[Event], start_date: date, end_date: date, tag_calendars:
         if start_dt <= event.start <= end_dt or start_dt <= event.end <= end_dt:
             tag = f" [{event.calendar}]" if tag_calendars and event.calendar else ""
             title = event.title.replace("\n", " ")
-            lines.append(f"{when(event, local_tz)}{tag}: {title}")
+            lines.append(f"{when(event, local_tz)}{tag}: {title}{place(event)}")
     if not lines:
         trace(f"Calendar: none of {len(events)} event(s) fall between {start_date} and {end_date}")
     return "\n".join(lines) if lines else NO_EVENTS
+
+
+def place(event: Event) -> str:
+    """The location part of an event's line: ` @ ` and the location as one line (an address
+    written over several lines joined by commas), cut at LOCATION_MAX_CHARS; empty without one."""
+    parts = [" ".join(part.split()) for part in event.location.splitlines()]
+    location = ", ".join(part.rstrip(",") for part in parts if part)
+    if not location:
+        return ""
+    if len(location) > LOCATION_MAX_CHARS:
+        location = location[:LOCATION_MAX_CHARS - 1].rstrip() + "…"
+    return f" @ {location}"
 
 
 def covers(event: Event, day: date, local_tz) -> bool:

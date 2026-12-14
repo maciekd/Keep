@@ -91,6 +91,15 @@ class TestEvents:
         assert (dentist.id, dentist.recurring) == ("ev-1", False)
         assert (standup.id, standup.recurring) == ("ev-2_20260616T070000Z", True)
 
+    def test_the_location_comes_back_and_an_event_without_one_has_none(self, google):
+        google.route("GET", FAMILY_PATH, events_page(
+            timed("Dentist", "2026-06-15T09:00:00+02:00", "2026-06-15T10:00:00+02:00", location="Storgatan 5, Stockholm"),
+            timed("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:15:00+02:00")))
+
+        dentist, standup = account().events(["Family"], date(2026, 6, 15), date(2026, 6, 22))
+
+        assert (dentist.location, standup.location) == ("Storgatan 5, Stockholm", "")
+
     def test_the_pages_are_followed_through_next_page_token_and_cancelled_instances_left_out(self, google):
         pages = {None: events_page(timed("One", "2026-06-15T09:00:00+02:00", "2026-06-15T10:00:00+02:00"), next_page_token="p2"),
                  "p2": events_page(timed("Gone", "2026-06-15T11:00:00+02:00", "2026-06-15T12:00:00+02:00", status="cancelled"),
