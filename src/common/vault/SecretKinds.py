@@ -8,6 +8,8 @@ import re
 from datetime import date
 
 KINDS = ("phone", "card", "personal_id", "plate", "account", "email", "password", "api_key", "text")
+# What opens an account or pays: no chat shows one of these in the clear, the owner's included.
+CREDENTIAL_KINDS = frozenset({"password", "card", "api_key"})
 MIN_LENGTH = 6
 DEFAULT_COUNTRY_CODE = 46
 

@@ -26,6 +26,7 @@ from assistant.llm.PrefillTracker import PrefillTracker
 from common.ConfigManager import config
 from common.logging import error, info, note, trace
 from common.vault.Redactor import Redactor
+from common.vault.SecretKinds import CREDENTIAL_KINDS
 from common.vault.Vault import Vault
 from interfaces.chat import MediaIntake, RichText
 from interfaces.chat.ChatTypes import (KIND_DOCUMENT, KIND_PHOTO, KIND_REACTION, KIND_TEXT, KIND_VIDEO, KIND_VOICE,
@@ -595,15 +596,21 @@ class ChatSession:
             events.put(None)
 
     def _shield(self, buffer: str, masked_count: int, guest: bool) -> tuple[str, int]:
-        """*buffer* with every vault value swapped for its masked form, and how many masks it
-        holds now — logged when a new one appeared."""
+        """*buffer* with the vault values this chat must not show swapped for their masked form
+        — every one for a guest or a group, the credentials for the owner alone — and how many
+        masks it holds now, logged when a new one appeared."""
         if self._redactor is None:
             self._redactor = Redactor(Vault.get_instance())
-        masked = self._redactor.mask(buffer)
+        everything = guest or bool(self._chat_name)
+        masked = self._redactor.mask(buffer, None if everything else CREDENTIAL_KINDS)
+        if masked == buffer:
+            return buffer, masked_count
         count = len(self._redactor.masked_spans(masked))
         if count > masked_count:
+            whose = "a guest" if guest else "a group" if everything else None
             info(f"{self._log_prefix()}: a vault value in the reply is masked — "
-                 f"{'a guest' if guest else 'a group'} never gets one in the clear")
+                 + (f"{whose} never gets one in the clear" if whose else
+                    "no chat shows a password, a card or an API key in the clear"))
         return masked, count
 
     def _reply(self, request: _Request, query: str, sender: str, images: Optional[list], suppress_no: bool,
@@ -619,10 +626,10 @@ class ChatSession:
 
         max_len = transport.max_message_length
         # A vault value is restored into the LLM's text at the LLM boundary, so it would reach
-        # the chat in the clear. A guest or a group never gets one: the reply shows the masked
-        # form instead (`•••• 1234`). The whole buffer is masked after every chunk, so a value
-        # split across chunks is caught once it is complete.
-        shield = guest or bool(self._chat_name)
+        # the chat in the clear. A guest or a group never gets one, and nobody gets a credential
+        # (`CREDENTIAL_KINDS` — the owner's private chat keeps a phone number, not a password):
+        # the reply shows the masked form instead (`•••• 1234`). The whole buffer is masked
+        # after every chunk, so a value split across chunks is caught once it is complete.
         masked_count = 0
         buffer = ""
         draft = transport.begin_draft(conversation)
@@ -764,8 +771,7 @@ class ChatSession:
                     transport.set_status_line(conversation, None)
 
                 buffer += chunk
-                if shield:
-                    buffer, masked_count = self._shield(buffer, masked_count, guest)
+                buffer, masked_count = self._shield(buffer, masked_count, guest)
                 if suppress_no and self._is_no_prefix(buffer):
                     continue
                 repaired = RichText.repair_markdown(buffer)

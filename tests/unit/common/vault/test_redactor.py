@@ -258,6 +258,10 @@ class TestMask:
         assert masked == "m•••@mlab.test / ••••••••"
         assert [masked[s:e] for s, e in redactor.masked_spans(masked)] == ["m•••@mlab.test", "••••••••"]
 
+    def test_only_the_kinds_asked_for_are_masked(self, redactor):
+        text = "call 070-174 06 05, card 4111-1111-1111-1111, mail m@mlab.test."
+        assert redactor.mask(text, {"card"}) == "call 070-174 06 05, card •••• 1111, mail m@mlab.test."
+
     def test_empty_vault_is_an_identity(self, vault):
         assert Redactor(vault).mask(MOBILE) == MOBILE
         assert Redactor(vault).masked_spans("•••• 0605") == []

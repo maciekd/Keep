@@ -1922,8 +1922,8 @@ class Commands:
                 return (f"That value is already in the vault as {{{{secret:{outcome['duplicate']}}}}} — "
                         f"nothing new was stored.")
             secret = outcome["secret"]
-            return (f"Stored as {{{{secret:{secret.id}}}}} ({kind}: {description}). Use that placeholder from "
-                    f"now on; the value itself was never shown to you.")
+            return (f"Stored as {{{{secret:{secret.id}}}}} ({kind}: {description}). The placeholder stands for the "
+                    f"value wherever you write it, a reply included; the entry's name is {secret.id}.")
         info(f"vault_request: {decision} for '{description}' ({kind}) — nothing stored")
         messages = {
             "cancel": "The user cancelled the prompt — nothing was stored.",

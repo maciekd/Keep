@@ -136,14 +136,20 @@ class Redactor:
             return []
         return [match.span() for match in built.pattern.finditer(text)]
 
-    def mask(self, text: str) -> str:
+    def mask(self, text: str, kinds: Iterable[str] | None = None) -> str:
         """`text` with every secret occurrence swapped for its `Secret.masked` form (`•••• 1234`,
-        `a•••@example.com`) — for a UI that must never show a value in the clear. Not logged: it
+        `a•••@example.com`) — for a UI that must never show a value in the clear. With `kinds`
+        only the secrets of those kinds are masked and every other value stays. Not logged: it
         runs whenever such a UI reloads its text."""
         built = self._ensure_built()
         if built.pattern is None:
             return text
-        return built.pattern.sub(lambda m: built.secret_for(m).masked, text)
+
+        def swap(match: re.Match) -> str:
+            secret = built.secret_for(match)
+            return secret.masked if kinds is None or secret.kind in kinds else match.group(0)
+
+        return built.pattern.sub(swap, text)
 
     def masked_spans(self, text: str) -> list[tuple[int, int]]:
         """(start, end) of every masked form in `text` — the pieces `mask` swapped in — for a

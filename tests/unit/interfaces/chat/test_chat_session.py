@@ -1208,3 +1208,12 @@ class TestVaultValuesInGroups:
     def test_a_private_chat_with_an_owner_gets_the_value(self, shielded, hub, transport):
         self._reply(shielded, hub, [Token(f"It is {self.MOBILE}"), RoundEnd(), None], guest=False)
         assert self.MOBILE in transport.texts[-1]
+
+    def test_a_private_chat_with_an_owner_gets_no_password(self, shielded, hub, transport):
+        password = "Kx7!plum-Orchard"
+        shielded._redactor.vault.add("password", "Marcus airline password", password, id="marcus-airline-password")
+        self._reply(shielded, hub, [Token(f"It is in the vault as <code>{password}</code>, her number is {self.MOBILE}"),
+                                    RoundEnd(), None], guest=False)
+        text = transport.texts[-1]
+        assert password not in text and self.MOBILE in text
+        assert password not in hub.transcript[-1][4]

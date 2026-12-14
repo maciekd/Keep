@@ -141,6 +141,7 @@ instead of the value. Every placeholder that exists is listed at the end of this
 
 - Copy a placeholder verbatim wherever the value is needed: in your reply, or as a command argument, e.g.
   `send_imessage("Anna", "{{secret:alex-mobile}}")`. The system substitutes the real value after you.
+- A password, a card number or an API key is shown masked in every chat; the Vault tab of the console reveals it.
 
 What belongs in the vault: personal identity numbers (personnummer), card numbers, car registration plates, passwords,
 bank account numbers, API keys, e-mail addresses and phone numbers. 
