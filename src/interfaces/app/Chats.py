@@ -333,6 +333,7 @@ class Chats:
             for index in range(len(self._chats) - 1, -1, -1):
                 if self._chats[index]["id"] == chat_id:
                     chat = self._chats[index]
+                    self._recall(chat)
                     return self._wire(chat), chat["start"], self._end(index), chat["archived"]
         trace(f"{self._name}: no chat {chat_id[:8]}")
         return None

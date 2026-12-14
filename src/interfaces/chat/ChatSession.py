@@ -452,7 +452,7 @@ class ChatSession:
 
         query = self._with_reply_context(msg.reply_to_text, user_text)
         if msg.context:
-            trace(f"{prefix}: {len(msg.context)} chars of the chat's earlier messages go in front of the query")
+            trace(f"{prefix}: {len(msg.context)} chars of what the transport says of the chat go in front of the query")
             query = f"{msg.context}\n{query}"
         shown = shown if msg.kind == KIND_DOCUMENT else user_text
         info(f"{prefix}: {shown}")

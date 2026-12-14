@@ -290,6 +290,19 @@ class TestSend:
         assert transport.transcript.item("bubble-1")["quote"] == "The parcel arrives tomorrow."
         assert wait_until(lambda: not hub.session_for(transport, CONVERSATION).busy)
 
+    @pytest.mark.parametrize("as_form", [False, True])
+    def test_a_message_names_the_earlier_chat_it_was_typed_under_a_contract_with_the_apps(self, app, hub, transport, as_form):
+        hub.assistant = FakeAssistant([Done("Done.")])
+        transport.send_text(CONVERSATION, "The laundry is done.")
+        (laundry,) = transport.transcript.chats.before()[0]
+        transport.new_chat()
+        fields = {"id": "bubble-1", "text": "Since when?", "chat": laundry["id"]}
+        sent = post_form(app, "/app/send", fields, [jpeg(8, 8)]) if as_form else post(app, "/app/send", fields)
+        assert sent[0] == 200
+        assert wait_until(lambda: hub.assistant.requests)
+        assert laundry["title"] and laundry["title"] in hub.assistant.requests[0][1]
+        assert wait_until(lambda: not hub.session_for(transport, CONVERSATION).busy)
+
     def test_a_form_with_pictures_is_one_turn_carrying_them_a_contract_with_the_apps(self, app, hub, transport):
         hub.assistant = FakeAssistant([Token("A lawn"), RoundEnd("A lawn"), Done("A lawn")])
         fields = {"id": "bubble-1", "text": "what is this?", "user": "Charlotte"}

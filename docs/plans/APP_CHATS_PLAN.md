@@ -49,7 +49,12 @@ and what was said by voice or in Telegram is in no chat.
   tap puts that chat in the chat pane, with its title in the bar and a way back to the current
   one. Side by side (a Mac, an iPad) the list stands beside the chat and marks the one shown.
 - **An earlier chat is for reading.** What is sent from its page lands in the current chat, and
-  the screen goes there with it.
+  the screen goes there with it. The assistant, which knows nothing of chats, is told which one
+  it was typed under (added 2026-12-14): the message names the chat (`chat` on `/app/send`), the
+  turn reads `[Under the chat "Trip to Lisbon" of 3 Dec, which ended: "…"]` over it — the title,
+  the day of the chat's last item and how the last thing said in it begins, the `said` of its
+  row — and the bubble carries those last words as its quote. A message that is a reply to one
+  of that chat's keeps its own quote, and the line then ends at the day.
 - **A title** is the first line of the chat's first message until the server has read the chat,
   and a few words about its subject after. A chat with nothing in it is "New chat". The server's
   notice that it is up again is a title only while nothing else is said in the chat: the first
@@ -231,6 +236,7 @@ and the button and the tab's list once it has had one.
 |---|---|
 | `POST /app/chat` | `device`. Starts a chat at the end of that device's user's list: 200 with `{"chat": {…}}`; 409 while a reply is being written. With `"returning": true` it is the app coming on screen and never refused: 200 with the chat in progress — a new, empty one when the last was quiet — or `{"chat": null}` for a list with none |
 | `POST /app/send` | `returning` (`true`), from an app that came on screen and has not heard yet: the return's rule is applied before the message is added |
+| `POST /app/send` | `chat`, from the page of an earlier chat: that chat's id. The message lands in the chat in progress, and the turn is told which chat it was typed under. Ignored when it names the chat in progress or no chat of the list's |
 | `GET /app/chats?device=…&before=<start>&limit=<n>` | `{"chats": […], "more": bool}`: the chats that start before `before`, newest first, and whether there are older ones — the tab's older pages (50 a page, 200 at most). The app asks from the oldest chat the stream gave it, so everything it is handed is archived and may be kept for good |
 | `GET /app/chat/<id>?device=…` | `{"chat": {…}, "items": […]}`: the chat and its items, in order — from the archive when archived, from the log before. 404 for an id that is none of that user's |
 | `GET /app/search?device=…&q=<words>&before=<order>&limit=<n>` | `{"hits": […], "more": bool}`: what `q` finds in that user's chats, newest first — 30 a page, 100 at most; `before` is the `order` of the last hit of the page before. A hit is `{"chat": {…}, "item": <id> or null, "order", "at", "kind", "snippet"}`: the chat as above, the item found (null: the chat's title answered, `kind` is then `chat` and `order` the chat's `start`), and the stretch of its words around the first hit as spans in order, `{"text": …}` with `"hit": true` on what a word of the question found. A server from before the search answers 404 |
@@ -300,7 +306,8 @@ When built: the `app/` paragraph of `CLAUDE.md` and the wire tables of `APP_CHAT
 ## To look at with the build in hand
 
 - **Sending from an earlier chat's page.** It lands in the current chat and the screen follows.
-  If the jump surprises, that page has no composer.
+  If the jump surprises, that page has no composer. Whether the one line the turn is told is
+  enough for a chat the dialog history no longer holds, or the model has to be handed more of it.
 - **Thirty minutes and ten.** Both are constants. At thirty minutes what Keep sends on its own
   half an hour after a request — a timer, "tell me when it is done" — opens a chat of its own,
   and only a message of the user's brings the idle pass that may join it back.

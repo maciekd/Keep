@@ -37,6 +37,7 @@ The item kinds and their fields are a contract with the apps (`docs/plans/APP_CH
 """
 import threading
 import time
+from datetime import datetime
 from html import escape
 from typing import Any, Callable, Optional
 
@@ -64,6 +65,18 @@ MAX_PICTURES = 10       # in one message, as many as the console's composer stag
 REACTIONS = ("👍", "👎")
 # The most of the message it answers a bubble carries; the turn is given the whole.
 QUOTE_CHARS = 300
+
+
+def written_under(chat: dict, now: float, ended: bool = True) -> str:
+    """What a turn is told of a message typed on the page of an earlier chat — *chat* as the
+    apps are sent one —, since the assistant knows nothing of chats: its title, the day of its
+    last item (with the year when that is not *now*'s) and, with *ended*, how the last thing
+    said in it begins."""
+    day = datetime.fromtimestamp(chat["last"])
+    date = f"{day.day} {day:%b}" + ("" if day.year == datetime.fromtimestamp(now).year else f" {day.year}")
+    name = f'the chat "{chat["title"]}"' if chat["title"] else "an earlier chat"
+    ending = f', which ended: "{chat["said"]}"' if ended and chat.get("said") else ""
+    return f"[Under {name} of {date}{ending}]"
 
 
 def conversation_of(user_id: str) -> str:
@@ -663,7 +676,7 @@ class AppTransport(ChatTransport):
     # --- from the apps ------------------------------------------------------------------------
 
     def submit(self, item_id: str, text: str, user: str = "", pictures: list = (), device: str = "",
-               quote: str = "", returning: bool = False) -> bool:
+               quote: str = "", returning: bool = False, chat: str = "") -> bool:
         """A message typed in an app, under the id the app gave its bubble, with the pictures
         staged beside it (their bytes): a text message, or a photo message carrying every
         picture with the text as its caption, as the console sends one. *device* is the phone
@@ -673,7 +686,10 @@ class AppTransport(ChatTransport):
         was written as a reply to, as the app showed it: the bubble carries it and the turn
         is told, as for a reply in Telegram. *returning* says the app came on screen and has
         not yet heard which chat is in progress: the message is its return too (`returned`),
-        so it lands in the chat the app drew it in. False for an empty message;
+        so it lands in the chat the app drew it in. *chat* is the id of the earlier chat whose
+        page it was typed on: it lands in the chat in progress all the same, the turn is told
+        which chat that was (`written_under`), and a message that is no reply to one carries
+        what was said last there as its quote. False for an empty message;
         `PicturesRefused` for pictures that cannot be taken. An id the list already holds is
         an app sending again what did arrive: taken, and no second turn."""
         text = (text or "").strip()
@@ -689,9 +705,11 @@ class AppTransport(ChatTransport):
             return True
         jpegs = self._as_jpegs(pictures)
         quote = (quote or "").strip()
-        shown = {"quote": quote if len(quote) <= QUOTE_CHARS else quote[:QUOTE_CHARS] + "…"} if quote else {}
         if returning:
             self._returned(conversation)
+        under = self._under(conversation, chat)
+        answered = quote or (under or {}).get("said", "")
+        shown = {"quote": answered if len(answered) <= QUOTE_CHARS else answered[:QUOTE_CHARS] + "…"} if answered else {}
         transcript.upsert(item_id or new_id(), KIND_USER, text=text,
                           images=[self._keep_picture(jpeg) for jpeg in jpegs], **shown)
         self._await_pass(conversation)
@@ -706,9 +724,11 @@ class AppTransport(ChatTransport):
             self.send_text(conversation, DEBUG_IS_THE_OWNERS)
             return True
         info(f"App chat [{conversation}]: {text or '[no text]'}" + (f" (+{len(jpegs)} picture(s))" if jpegs else "")
-             + (f" (a reply to a message of {len(quote)} chars)" if quote else ""))
+             + (f" (a reply to a message of {len(quote)} chars)" if quote else "")
+             + (f" (typed under the earlier chat {under['id'][:8]})" if under else ""))
         message = IncomingMessage(conversation=conversation, sender=self._writer(who, user), message_id=item_id,
-                                  text=text, reply_to_text=quote or None)
+                                  text=text, reply_to_text=quote or None,
+                                  context=written_under(under, time.time(), ended=not quote) if under else None)
         if jpegs:
             message.kind = KIND_PHOTO
             message.attachments = [Attachment(jpeg, "image/jpeg", "photo") for jpeg in jpegs]
@@ -720,6 +740,24 @@ class AppTransport(ChatTransport):
             with self._turns:
                 self._turns_of(conversation).asked_by = None    # dropped on the spot: no reply will start for it
         return True
+
+    def _under(self, conversation: str, chat_id: str) -> Optional[dict]:
+        """The earlier chat of *conversation* a message was typed under, as the apps are sent
+        one; None for no id, the chat in progress and an id that is no chat of the list's (the
+        idle pass joined it to another since the app drew it)."""
+        if not chat_id:
+            return None
+        chats = self.transcript_of(conversation).chats
+        current = chats.current()
+        if current is not None and current["id"] == chat_id:
+            trace(f"App chat [{conversation}]: the message names the chat in progress, nothing to tell the turn")
+            return None
+        found = chats.find(chat_id)
+        if found is None:
+            info(f"App chat [{conversation}]: the message names chat {chat_id[:8]}, which is none of the list's — "
+                 f"the turn is told of no earlier chat")
+            return None
+        return found[0]
 
     def _writer(self, who: str, user: str) -> str:
         """Who a device's user is to the assistant; for a device that is nobody's, the name it sent."""
