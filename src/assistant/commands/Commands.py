@@ -554,7 +554,7 @@ class Commands:
         self.background_command(self.web_access.browse_open, parameter_string, lane=self.BROWSER_LANE)
 
     def cmd_browse_act(self, *args: str):
-        # A fill written as two arguments (`"71", "08/31"`) ran as a bare click while only the
+        # A fill written as two arguments (`"71", "12/29"`) ran as a bare click while only the
         # first one was handed over: the pay button was pressed on an empty card form (prod
         # 2026-12-11). The arguments are read as one spec, or refused — never cut.
         spec = BrowseFillMask.join_arguments(args)

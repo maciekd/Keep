@@ -421,7 +421,7 @@ class TestBackgroundLanes:
             assert call.kwargs.get("lane") == Commands.CONFIG_LANE, call
 
     @pytest.mark.parametrize("params, spec", [
-        (["71", "08/31"], "71=08/31"),
+        (["71", "12/29"], "71=12/29"),
         (["45", "752 28"], "45=752 28"),
         (["12", "Storgatan 1, lgh 1102"], "12=Storgatan 1, lgh 1102"),
         (["71"], "71"),

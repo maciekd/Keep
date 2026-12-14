@@ -21,7 +21,7 @@ MASK = "•••"
 _BATCH_SPLIT_RE = re.compile(r';\s*(?=\d+\s*(?:=|;|$))')
 _QUOTES = "\"'"
 # The call written with two arguments, an index and what to type there, as a line shows it:
-# `71, 08/31` or, between the call's outer quotes, `71", "08/31`.
+# `71, 12/29` or, between the call's outer quotes, `71", "12/29`.
 _TWO_ARGUMENTS_RE = re.compile(r'(\d+)\s*["\']?\s*,\s*["\']?(.*)', re.DOTALL)
 NAME = CALL.rstrip("(")
 # The call named in markup: `<function=browse_act>` (qwen), `invoke name="browse_act"` (dsml, invoke).
@@ -77,14 +77,25 @@ def _action_label(action: str) -> str:
 
 
 def mask_fills(text: str) -> str:
-    """*text* with the typed values of every `browse_act` call in it masked. A call ends at the
-    last ')' of its line: a value may hold one, and masking too much costs a few words of a log
-    line where masking too little leaves a card's code in it."""
+    """*text* with the typed values of every `browse_act` call in it masked. A call runs to
+    where the next one is named, and in that stretch to the last ')' of the first line that
+    closes it — its own line, or a later one for a value typed over several: a value may hold a
+    ')', and masking too much costs a few words of a log line where masking too little leaves a
+    card's code in it. A call nothing closes is masked to the end of its stretch."""
     if NAME not in text:
         return text
     if _MARKUP_CALL_RE.search(text):
         text = _mask_markup(text)
-    return "\n".join(_mask_line(line) if _CALL_RE.search(line) else line for line in text.split("\n"))
+    calls = list(_CALL_RE.finditer(text))
+    if not calls:
+        return text
+    out = [text[:calls[0].end()]]
+    for call, following in zip(calls, calls[1:] + [None]):
+        stretch = text[call.end():following.start() if following else len(text)]
+        out.append(_mask_call(stretch))
+        if following:
+            out.append(following[0])
+    return "".join(out)
 
 
 def _mask_markup(text: str) -> str:
@@ -126,15 +137,35 @@ def _typed_label(value: str) -> str:
     return f"{MASK} ({len(value)} chars)"
 
 
-def _mask_line(line: str) -> str:
-    call = _CALL_RE.search(line)
-    head, tail = line[:call.end()], line[call.end():]
-    end = tail.rfind(")")
-    spec, rest = (tail[:end], tail[end:]) if end >= 0 else (tail, "")
+def _mask_call(stretch: str) -> str:
+    """What follows one call's opening parenthesis, its typed values masked."""
+    end = _call_end(stretch)
+    spec, rest = stretch[:end], stretch[end:]
     inner = spec.strip()
     quote = inner[0] if inner[:1] in _QUOTES and inner else ""
     if quote:
         inner = inner[1:-1] if inner.endswith(quote) and len(inner) > 1 else inner[1:]
-    if two := _TWO_ARGUMENTS_RE.fullmatch(inner):
-        inner = f"{two[1]}={two[2]}"
-    return f"{head}{quote}{spec_label(inner)}{quote}{rest}"
+    two = _TWO_ARGUMENTS_RE.fullmatch(inner)
+    label = spec_label(f"{two[1]}={two[2]}" if two else inner)
+    if not two and label == inner:      # nothing typed: a click stays as written
+        return stretch
+    return f"{quote}{label}{quote}{rest}"
+
+
+def _call_end(stretch: str) -> int:
+    """Where the spec of the call *stretch* opens with ends: at the last closing parenthesis of
+    the first line that has one — behind the quote the spec opened with, when a line has that —
+    or at the end of a call that is never closed."""
+    opening = stretch.lstrip()[:1]
+    if opening in _QUOTES and opening:
+        closings = list(re.finditer(re.escape(opening) + r'[ \t]*\)', stretch))
+        if closings:
+            line_end = stretch.find("\n", closings[0].end())
+            line_end = len(stretch) if line_end < 0 else line_end
+            return [closing.end() - 1 for closing in closings if closing.end() <= line_end][-1]
+    at = 0
+    for line in stretch.split("\n"):
+        if ")" in line:
+            return at + line.rfind(")")
+        at += len(line) + 1
+    return len(stretch)
