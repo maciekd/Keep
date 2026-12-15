@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from assistant import Telemetry
 from common.Paths import REPO_DIR
 
 from .git_sandbox import empty_repo, spawn
@@ -50,7 +51,7 @@ def test_the_build_puts_the_media_at_the_root_and_fails_without_a_file_of_it(sit
 def _one_page(site, tmp_path, monkeypatch):
     monkeypatch.setattr(site, "PAGES", {"harbour": "The harbour."})
     monkeypatch.setattr(site, "MEDIA", {})
-    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "f00dfeed")
+    monkeypatch.setattr(site, "POSTHOG_PROJECT_KEY", "phc_fictional")
     builder = tmp_path / "docs" / "harbour" / "build.py"
     builder.parent.mkdir(parents=True)
     builder.write_text("import sys, pathlib\nout = pathlib.Path(sys.argv[2])\nout.parent.mkdir(parents=True)\n"
@@ -64,42 +65,46 @@ def test_a_published_page_carries_the_analytics_tag_in_its_head(site, tmp_path, 
     assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
 
     head = page.read_text().split("</head>")[0]
-    assert "cloudflareinsights.com/beacon.min.js" in head and '"token": "f00dfeed"' in head
+    assert "https://eu-assets.i.posthog.com/static/array.js" in head and 'posthog.init("phc_fictional"' in head
     assert page.read_text().endswith("<body>boats</body></html>")
 
 
-def test_the_preview_and_a_site_without_a_token_are_not_counted(site, tmp_path, monkeypatch):
+def test_the_visits_go_to_the_project_the_telemetry_goes_to(site):
+    assert (site.POSTHOG_HOST, site.POSTHOG_PROJECT_KEY) == (Telemetry.POSTHOG_HOST, Telemetry.POSTHOG_PROJECT_KEY)
+
+
+def test_the_preview_and_a_site_without_a_key_are_not_counted(site, tmp_path, monkeypatch):
     page = _one_page(site, tmp_path, monkeypatch)
 
     assert site.build(tmp_path / "out", tmp_path / "docs") is True
-    assert "cloudflareinsights" not in page.read_text()
+    assert "posthog" not in page.read_text()
 
-    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "")
+    monkeypatch.setattr(site, "POSTHOG_PROJECT_KEY", "")
     assert site.build(tmp_path / "again", tmp_path / "docs", published=True) is True
-    assert "cloudflareinsights" not in (tmp_path / "again" / "harbour" / "index.html").read_text()
+    assert "posthog" not in (tmp_path / "again" / "harbour" / "index.html").read_text()
 
 
-def test_the_published_root_leaves_for_the_repository_once_the_beacon_is_there(site, tmp_path, monkeypatch):
+def test_the_published_root_leaves_for_the_repository_once_the_visit_is_sent(site, tmp_path, monkeypatch):
     _one_page(site, tmp_path, monkeypatch)
 
     assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
 
     root = (tmp_path / "out" / "index.html").read_text()
-    beacon = root[root.index("cloudflareinsights") - 200:]
-    assert '"token": "f00dfeed"' in beacon and "onload='setTimeout(go" in beacon and "onerror='go()'" in beacon
+    assert root.index("posthog.init(") < root.index("posthog.capture('$pageview'") < root.index("; go() }")
+    assert 'onerror="go()"' in root
     assert f'location.replace("{site.REPOSITORY}#readme")' in root
-    assert root.count("http-equiv") == 1 and "<noscript><meta http-equiv" in root   # or it leaves before the beacon
+    assert root.count("http-equiv") == 1 and "<noscript><meta http-equiv" in root   # or it leaves before the visit is sent
 
 
-def test_the_root_without_a_token_redirects_at_once_and_the_preview_has_no_redirect(site, tmp_path, monkeypatch):
+def test_the_root_without_a_key_redirects_at_once_and_the_preview_has_no_redirect(site, tmp_path, monkeypatch):
     _one_page(site, tmp_path, monkeypatch)
     assert site.build(tmp_path / "out", tmp_path / "docs") is True
     assert not (tmp_path / "out" / "index.html").exists()
 
-    monkeypatch.setattr(site, "ANALYTICS_TOKEN", "")
+    monkeypatch.setattr(site, "POSTHOG_PROJECT_KEY", "")
     assert site.build(tmp_path / "again", tmp_path / "docs", published=True) is True
     root = (tmp_path / "again" / "index.html").read_text()
-    assert "cloudflareinsights" not in root and "setTimeout" not in root
+    assert "posthog" not in root and "setTimeout" not in root
     assert f'content="0; url={site.REPOSITORY}#readme"' in root
 
 

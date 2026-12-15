@@ -15,6 +15,7 @@ or new and not ignored): the checkout also holds an install's config, memory and
 import argparse
 import html
 import importlib.util
+import json
 import mimetypes
 import os
 import re
@@ -48,16 +49,16 @@ REPO_PATH = "/repo/"
 SITE_URL = "https://keep-ai.dev/"
 GITHUB_CSS = "https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.8.1/github-markdown.min.css"
 ALERT = re.compile(r"\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*")
-# Cloudflare Web Analytics, which counts the visits of the published pages without a cookie: the token is the site's
-# in the Cloudflare dashboard and is public, as every visitor's browser reads it. The preview's pages carry no tag.
-ANALYTICS_TOKEN = "f12610155d2c46b5ad1f3319aa27d963"
-ANALYTICS = ("<script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' "
-             "data-cf-beacon='{\"token\": \"%s\"}'></script>")
+# PostHog counts the visits of the published pages, in the project the telemetry goes to (assistant/Telemetry.py has
+# the same two values; the key is write-only and public). Cookieless: nothing is stored in the visitor's browser, and
+# PostHog drops every event unless the project has "Enable cookieless tracking" on. The preview's pages carry no tag.
+POSTHOG_HOST = "https://eu.i.posthog.com"
+POSTHOG_PROJECT_KEY = "phc_nvbSSUXHLCDv5oDic5ULNwQXTJT2Xk4SrdMSQbMGjyCk"
+POSTHOG_OPTIONS = {"defaults": "2026-08-30", "cookieless_mode": "always", "person_profiles": "never",
+                   "disable_session_recording": True, "disable_surveys": True}
 REPOSITORY = "https://github.com/maciekd/Keep"
-# The beacon reports a visit as its page is left, so the redirect waits for the script to be there; a browser that
-# blocks it goes at once, and one it never answers after the longer wait.
-REDIRECT_AFTER_BEACON_MS = 300
-REDIRECT_WITHOUT_BEACON_MS = 1500
+# How long the root waits for PostHog's script before it redirects uncounted.
+REDIRECT_WITHOUT_ANALYTICS_MS = 1500
 DEFAULT_PORT = 8765
 POLL_SECONDS = 0.5
 VERSION_PATH = "/__version"
@@ -77,7 +78,7 @@ def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
         page = out / name / "index.html"
         done = subprocess.run([sys.executable, str(docs / name / "build.py"), "--out", str(page)])
         built = built and done.returncode == 0
-        if published and done.returncode == 0 and ANALYTICS_TOKEN:
+        if published and done.returncode == 0 and POSTHOG_PROJECT_KEY:
             page.write_text(counted(page.read_text(encoding="utf-8")), encoding="utf-8")
     if published:
         out.mkdir(parents=True, exist_ok=True)
@@ -92,10 +93,19 @@ def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
     return built
 
 
+def analytics(then: str = "", otherwise: str = "", **options) -> str:
+    """The tag that loads PostHog and starts it; `then` is JavaScript to run once it has started, `otherwise` when
+    the script cannot be loaded."""
+    script = POSTHOG_HOST.replace(".i.posthog.com", "-assets.i.posthog.com") + "/static/array.js"
+    start = json.dumps({"api_host": POSTHOG_HOST, **POSTHOG_OPTIONS, **options})
+    failed = f' onerror="{otherwise}"' if otherwise else ""
+    return (f"<script>function countVisit() {{ posthog.init({json.dumps(POSTHOG_PROJECT_KEY)}, {start}); {then} }}</script>"
+            f'<script async src="{script}" onload="countVisit()"{failed}></script>')
+
+
 def counted(text: str) -> str:
     """The page with the analytics tag in it."""
-    tag = ANALYTICS % ANALYTICS_TOKEN
-    return text.replace("</head>", tag + "</head>", 1) if "</head>" in text else text + tag
+    return text.replace("</head>", analytics() + "</head>", 1) if "</head>" in text else text + analytics()
 
 
 def redirect() -> str:
@@ -104,14 +114,16 @@ def redirect() -> str:
     head = ('<!doctype html><meta charset="utf-8"><title>Keep</title>\n'
             '<meta name="color-scheme" content="light dark">\n'
             f'<link rel="canonical" href="{REPOSITORY}">\n')
-    if not ANALYTICS_TOKEN:
+    if not POSTHOG_PROJECT_KEY:
         return (head + f'<meta http-equiv="refresh" content="0; url={readme}">\n'
                 f'<script>location.replace("{readme}")</script>\n')
-    beacon = (ANALYTICS % ANALYTICS_TOKEN).replace(
-        "<script ", f"<script onload='setTimeout(go, {REDIRECT_AFTER_BEACON_MS})' onerror='go()' ", 1)
+    # Sent as a beacon, past PostHog's queue: the request outlives the page, so the redirect need not wait for it.
+    visit = "posthog.capture('$pageview', {}, {send_instantly: true, transport: 'sendBeacon'}); go()"
+    tag = analytics(visit, "go()", capture_pageview=False, capture_pageleave=False, autocapture=False,
+                    advanced_disable_flags=True)
     return (head + f'<noscript><meta http-equiv="refresh" content="0; url={readme}"></noscript>\n'
             f'<script>function go() {{ location.replace("{readme}") }}\n'
-            f'setTimeout(go, {REDIRECT_WITHOUT_BEACON_MS})</script>\n{beacon}\n')
+            f'setTimeout(go, {REDIRECT_WITHOUT_ANALYTICS_MS})</script>\n{tag}\n')
 
 
 def snapshot(repo: Path = REPO) -> dict[Path, int]:
