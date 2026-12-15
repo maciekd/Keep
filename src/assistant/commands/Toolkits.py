@@ -366,8 +366,22 @@ def render_index(monitor=None) -> str:
 
 def render(toolkit: Toolkit, substitute: Callable[[str], str] = lambda text: text) -> str:
     """A toolkit as the LLM receives it: the header MessageHistory looks for, then the file
-    with the prompt placeholders ({WAKE_INTERVAL_MINUTES}, {PHOTO_COUNT}) filled in."""
-    return f"{HEADER_PREFIX}{toolkit.name}\n{substitute(toolkit.text()).rstrip()}\n"
+    with the prompt placeholders ({WAKE_INTERVAL_MINUTES}, {PHOTO_COUNT}) filled in, then
+    which of its commands the user approves first."""
+    return f"{HEADER_PREFIX}{toolkit.name}\n{substitute(toolkit.text()).rstrip()}\n{approval_passage(toolkit)}"
+
+
+def approval_passage(toolkit: Toolkit) -> str:
+    """What a rendered reference ends with when commands of the toolkit go through the approval
+    gate: their names, from the commands' own flags (Commands.approval_commands), so the text
+    cannot say less than the code enforces. Empty for a toolkit without one."""
+    from assistant.commands.Commands import Commands
+    gated = [c for c in toolkit.offered_commands() if c in Commands.approval_commands()]
+    if not gated:
+        return ""
+    trace(f"Toolkit {toolkit.name}: {', '.join(gated)} named as needing the user's approval")
+    return ("\n### Approval\n" + ", ".join(f"`{c}`" for c in gated)
+            + ": approval dialog will be shown for the user with the entire contents of the command\n")
 
 
 def render_sections(toolkit: Toolkit, contents: dict[str, str]) -> str:

@@ -2803,6 +2803,16 @@ class Commands:
             return bool(ConfigManager.get_instance().get(self.APPROVE_GUARDED_KEY, False))
         return False
 
+    @classmethod
+    def approval_commands(cls) -> frozenset[str]:
+        """Every command that goes through the approval gate as the config stands, core and
+        discovered sets, for a caller without an instance (the toolkit texts say it of theirs)."""
+        guarded = bool(ConfigManager.get_instance().get(cls.APPROVE_GUARDED_KEY, False))
+        names = set()
+        for owner in (cls, *CommandSet.discover()):
+            names |= owner.SENSITIVE_COMMANDS | (owner.GUARDED_COMMANDS if guarded else frozenset())
+        return frozenset(names)
+
     def approval_note(self, command_name: str) -> str:
         return self._owner(command_name).APPROVAL_NOTES.get(command_name, "")
 

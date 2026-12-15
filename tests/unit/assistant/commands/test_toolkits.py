@@ -248,3 +248,45 @@ class TestStopAndWait:
         for t in Toolkits.TOOLKITS:
             assert t.stop_and_wait() <= whole
         assert "remember" not in whole and "post_message" not in whole
+
+
+@pytest.mark.unit
+class TestApprovalPassage:
+    """A rendered toolkit says which of its commands the user approves first, from the flags
+    the gate itself reads — the email toolkit said nothing of the card (2026-12-15)."""
+
+    @staticmethod
+    def _passage(name: str) -> str:
+        return Toolkits.render(Toolkits.by_name(name)).partition("### Approval")[2]
+
+    def test_the_email_toolkit_names_send_email_and_no_command_that_runs_at_once(self):
+        passage = self._passage("email")
+        assert "`send_email`" in passage
+        assert "search_email" not in passage
+
+    def test_a_toolkit_without_a_gated_command_says_nothing(self):
+        assert "### Approval" not in Toolkits.render(Toolkits.by_name("weather"))
+
+    @staticmethod
+    def _guarded(value):
+        import common.ConfigManager as config_module
+        real_get = config_module.config.get
+        return patch.object(config_module.config, "get", lambda key, *args, **kwargs: (
+            value if key == Commands.APPROVE_GUARDED_KEY else real_get(key, *args, **kwargs)))
+
+    @pytest.mark.parametrize("asked", [True, False])
+    def test_the_browser_actions_are_named_only_while_the_install_gates_them(self, asked):
+        with self._guarded(asked):
+            assert ("`browse_act`" in self._passage("browser")) is asked
+
+    def test_every_gated_command_has_a_toolkit_to_say_so(self):
+        with self._guarded(True):
+            gated = Commands.approval_commands()
+        assert gated and all(Toolkits.owner_of(command) for command in gated)
+
+    @pytest.mark.parametrize("asked", [True, False])
+    def test_the_gate_and_the_passage_agree_on_every_command(self, asked):
+        commands = Commands(None)
+        with self._guarded(asked):
+            gated = Commands.approval_commands()
+            assert gated == {name for name in commands.list_commands() if commands.is_sensitive(name)}
