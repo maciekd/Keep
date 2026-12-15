@@ -23,6 +23,7 @@ from typing import Callable, Optional
 from assistant import FirstRun
 from assistant.integration.music.SpotifyAuth import TOKEN_PATH as SPOTIFY_TOKEN_PATH
 from common import Backup
+from common.ChatGPTLogin import TOKEN_PATH as CHATGPT_TOKEN_PATH
 from common.ConfigManager import config
 from common.logging import info, error
 from common.Paths import AISERVER_DIR, CACHE_DIR, CONFIG_PATH, ICLOUD_SESSION_DIR, MEMORY_DIR, VAULT_PATH, VOICE_ID_DIR
@@ -45,6 +46,7 @@ STATE = [
     (FirstRun.STATE_FILE, "first-run pipeline state"),
     (ICLOUD_SESSION_DIR, "iCloud session, trust token and cookies"),
     (SPOTIFY_TOKEN_PATH, "Spotify sign-in (refresh token) — the account every speaker system shares"),
+    (CHATGPT_TOKEN_PATH, "ChatGPT plan sign-in (tokens) — what cloud_backend: chatgpt_plan thinks with"),
     (CACHE_DIR / "config-backups", "config backups (hold the old credentials)"),
     (CACHE_DIR / "last_startup.json", "startup tracker"),
     (CACHE_DIR / "tui_state.json", "TUI state"),

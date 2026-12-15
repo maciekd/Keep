@@ -15,6 +15,7 @@ from common.FloxyDatabase import CHECK_OPENING
 from common.logging import trace, info, note, error, fine
 from assistant import Destinations, MemoryFile, Reactivation, WatchList
 from assistant.Memos import Memos
+from assistant.PlanUsage import PlanUsage
 from assistant.Procedures import Procedures
 from assistant.Telemetry import Telemetry
 from common.Paths import CACHE_DIR
@@ -460,7 +461,17 @@ class AutonomousActionManager:
             time.sleep(max(0.0, next_check_at - time.time()))
 
             now = datetime.now()
-            if now.hour >= CURATION_HOUR and last_memory_curation_date != now.date():
+            # A plan near its limit keeps what is left for the chat (`PlanUsage.background_hold`):
+            # the curation and the periodic check wait for the reset and are asked again each
+            # time round. A wake-up and a watch item's due time are the owner's own asks and run.
+            try:
+                hold = PlanUsage.shared().background_hold()
+            except Exception as e:      # a reading this loop cannot make sense of must not end it
+                error(f"Plan usage: no answer on whether background work waits ({type(e).__name__}: {e}) — it runs")
+                hold = None
+            if now.hour >= CURATION_HOUR and last_memory_curation_date != now.date() and hold:
+                trace(f"Rem: no curation for now — {hold}")
+            elif now.hour >= CURATION_HOUR and last_memory_curation_date != now.date():
                 last_memory_curation_date = now.date()
                 if self._nightly_curation_due(now):
                     # On a thread of its own: the batch it waits for can be over an hour away,
@@ -477,6 +488,11 @@ class AutonomousActionManager:
                 after_night = True
                 continue
             night_skip_logged = False
+
+            if hold:
+                next_check_at = time.time() + PERIODIC_CHECK_INTERVAL_SECONDS
+                info(f"Periodic activity check skipped — {hold}")
+                continue
 
             if self.is_user_interaction_active():
                 next_check_at = time.time() + POSTPONED_CHECK_RETRY_SECONDS

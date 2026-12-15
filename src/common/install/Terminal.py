@@ -1,4 +1,6 @@
 """The installer's lines, questions, progress and log, as `install.sh` draws them."""
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -74,6 +76,18 @@ class Terminal:
         except OSError:
             return False
 
+    def device(self) -> str:
+        """The terminal's own device (/dev/ttys003) for a program that is handed the keyboard:
+        what this process prints to, since its stdin is closed. A Mac's kqueue refuses TTY, and
+        a program that watches its input through it — Claude Code's login — ends on that."""
+        for fd in (1, 2):
+            try:
+                return os.ttyname(fd)
+            except OSError:
+                continue
+        self.log(f"terminal: no output of the installer is a terminal, a program's keyboard is {self.TTY}")
+        return self.TTY
+
     def styled(self, style: str, text: str) -> str:
         return f"{self._codes[style]}{text}{self._codes['reset']}"
 
@@ -93,6 +107,20 @@ class Terminal:
         """A fact for the install report: `install.sh` reads these lines of this run back from the
         log and sends them with its own event (it holds the telemetry, and the opt-out)."""
         self.log(f"report: {name}={' '.join(str(value).split())}")
+
+    @contextlib.contextmanager
+    def hushed(self):
+        """While a module the server shares with the installer is called (`common/ClaudeCli`,
+        `common/ChatGPTLogin`): what it traces to the console goes to the install log instead.
+        The installer's own lines still show — they go to the stream it was started with."""
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(said):
+                yield
+        finally:
+            for line in said.getvalue().splitlines():
+                if line.strip():
+                    self.log(line)
 
     def step(self, name: str) -> None:
         self.step_number += 1

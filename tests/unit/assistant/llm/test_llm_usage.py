@@ -30,6 +30,37 @@ class TestSum:
         assert not (batched + live).batch and not (live + batched).batch
         assert "batch" not in (batched + live).describe()
 
+    def test_a_sum_is_on_the_plan_only_when_every_call_was(self):
+        """A pass that mixed a plan's calls with billed ones must not read as costing nothing."""
+        on_plan, billed = LLMUsage(plan=True, cost_usd=1.0), LLMUsage(cost_usd=1.0)
+        assert (on_plan + on_plan).plan
+        assert not (on_plan + billed).plan and not (billed + on_plan).plan
+
+    @pytest.mark.parametrize("seed", [LLMUsage(), LLMUsage(cost_usd=0.0), LLMUsage(cost_usd=0.0, batch=True)])
+    def test_the_zero_a_sum_starts_from_says_nothing_about_who_paid(self, seed):
+        """A pass begins at a usage of nothing (the condenser's `LLMUsage(cost_usd=0.0, batch=…)`):
+        added to a plan's calls the pass is still on the plan, added to billed ones it is billed."""
+        on_plan, billed = LLMUsage(output_tokens=5, cost_usd=1.0, plan=True), LLMUsage(output_tokens=5, cost_usd=1.0)
+        assert (seed + on_plan).plan and (on_plan + seed).plan
+        assert (seed + on_plan + on_plan).plan
+        assert not (seed + billed).plan and not (billed + seed).plan
+        assert not (seed + on_plan + billed).plan
+
+    def test_a_plans_call_that_used_tokens_but_has_no_price_is_no_zero(self):
+        """An unpriced model's call counts: mixed with a billed one the sum is not on the plan."""
+        unpriced_on_plan = LLMUsage(output_tokens=5, plan=True)
+        assert not (unpriced_on_plan + LLMUsage(output_tokens=5, cost_usd=1.0)).plan
+        assert (unpriced_on_plan + LLMUsage(output_tokens=7, plan=True)).plan
+
+    def test_a_plans_call_names_its_list_price_as_not_billed(self):
+        billed, on_plan = LLMUsage(output_tokens=5, cost_usd=1.25), LLMUsage(output_tokens=5, cost_usd=1.25, plan=True)
+        assert "$1.25" in on_plan.describe() and "not billed" in on_plan.describe()
+        assert "plan" not in billed.describe()
+
+    def test_a_plans_call_without_a_price_still_says_it_was_on_the_plan(self):
+        line = LLMUsage(output_tokens=5, plan=True).describe()
+        assert "plan" in line and "$" not in line
+
 
 class TestDescribeCall:
     def test_a_backend_that_reports_neither_says_so_instead_of_inventing_zeros(self):

@@ -23,6 +23,7 @@ from assistant.Memos import Memos
 from assistant.Procedures import Procedures
 from common.logging import trace, info, note, error, fine
 from assistant.agents.BuildPreflight import BuildPreflight
+from assistant.llm import plan_model_refusal
 from assistant.agents.CodeQualityMaintainer import (CodeQualityMaintainer, IssueDraft, JobPullRequest,
                                                     build_model_refusal, checkout_job)
 from common.ConfigManager import ConfigManager
@@ -1260,6 +1261,16 @@ class Commands:
     def cmd_search_music(self, parameter_string: str):
         self.background_command(SpotifyAccount.get_instance().search, parameter_string)
 
+    # --- the ChatGPT plan's sign-in (cloud_backend: chatgpt_plan): a code out, a note when it is typed ---
+
+    def cmd_chatgpt_login(self, parameter_string: str = ""):
+        """Starts the device-code sign-in of an install that has none: the code and the address
+        to type it at come back as the command's result, which the LLM relays in a chat; the
+        wait for the owner runs on a thread of its own and ends in a system note. An install
+        that is signed in is told so — replacing a sign-in is the owner's //chatgpt_login."""
+        from . import ChatGPTSignIn   # nothing of the sign-in is loaded on an install that never runs it
+        self.background_command(ChatGPTSignIn.ask, (self.asked_from_chat(),), lane=self.CONFIG_LANE)
+
     # --- the household's Spotify sign-in: the URL out, the address the browser lands on back in ---
 
     SPOTIFY_NOTE_SOURCE = "Spotify"
@@ -2095,7 +2106,7 @@ class Commands:
 
         def accept(value: str) -> str:
             try:
-                if refusal := build_model_refusal(key, value):
+                if refusal := build_model_refusal(key, value) or plan_model_refusal(key, value):
                     raise ConfigStoreError(refusal)
                 ConfigStore.set_value(key, value)
             except ConfigStoreError as e:
@@ -2201,7 +2212,7 @@ class Commands:
         except ConfigStoreError as e:
             info(f"config_set: refused — {e}")
             return f"config_set failed: {e}"
-        if refusal := self._needs_mac(key) or build_model_refusal(key, value):
+        if refusal := self._needs_mac(key) or build_model_refusal(key, value) or plan_model_refusal(key, value):
             info(f"config_set: refused — {refusal}")
             return f"config_set failed: {refusal}"
         self.background_command(self._run_config_set, [key, value], lane=self.CONFIG_LANE)
@@ -3151,6 +3162,7 @@ class Commands:
     def describe_send_email(self, p):
         recipient = p.split(",", 1)[0].strip() if p else ""
         return f"Sending email to {recipient}" if recipient else "Sending email"
+    def describe_chatgpt_login(self, p):          return "Signing in to ChatGPT"
     def describe_spotify_login(self, p):          return "Signing the Spotify account in"
     def describe_spotify_login_code(self, p):     return "Finishing the Spotify sign-in"
     def describe_search_music(self, p):           return f"Searching music for {p.strip()}"

@@ -10,6 +10,7 @@ import pytest
 from anthropic import BadRequestError
 
 from assistant.AssistantRequest import RequestContext
+from assistant.llm.AbstractLLM import LLMUnavailable
 from assistant.RequestProcessor import RequestProcessor, RequestKilledException, RequestData
 from assistant.AssistantEvents import AudioChunk, CommandRan, Done, Notice, RoundEnd, Thinking, Token
 from assistant.prompt.PromptManager import PromptManager
@@ -1399,6 +1400,29 @@ class TestTextOnlyOutage:
         dm._surface_notice.assert_called_once_with(BILLING_NOTICE)
         assert dm.llm_response == BILLING_NOTICE
         assert RequestProcessor.LLM_OUTAGE_HISTORY_MARKER in dm.llm_response_raw
+
+    def test_a_backend_that_refuses_for_now_speaks_in_its_own_sentence(self, full_handler):
+        """A plan's limit is no server error and no failed request: the backend's sentence says
+        which limit and when it resets, and nothing is put in front of it."""
+        dm = self._outage_dm(full_handler)
+        dm.ai.provider.return_value = "Claude"
+        sentence = "Claude Pro's 5-hour limit is reached — it resets 14:20"
+
+        def stream():
+            raise LLMUnavailable(f"  {sentence}\n")
+            yield
+
+        assert list(full_handler._text_only(stream())) == [sentence]
+        dm._surface_notice.assert_called_once_with(sentence)
+
+    def test_a_refusal_without_a_sentence_is_the_outage_line(self, full_handler):
+        self._outage_dm(full_handler)
+
+        def stream():
+            raise LLMUnavailable()
+            yield
+
+        assert list(full_handler._text_only(stream())) == [RequestProcessor.LLM_OUTAGE_NOTICE]
 
     def test_llm_error_before_first_token_backfills_timestamps(self, full_handler):
         dm = self._outage_dm(full_handler)

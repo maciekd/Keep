@@ -20,6 +20,7 @@ def make_tab():
     tab = DashboardTab.__new__(DashboardTab)   # no monitors: the drawing helpers need none
     tab._cards = []
     tab._chart_pictures = {}
+    tab._plan = Dashboard.PlanBox("", [], "")   # on an API key: the cost card stands where the plan's would
     return tab
 
 
@@ -614,6 +615,64 @@ class TestCostSummary:
     def test_a_card_too_narrow_for_the_title_and_the_strip_draws_nothing(self):
         text, _ = self.strip(width=len("Anthropic API Cost") + len("Month $322 · Yesterday $12 $3") + 5)
         assert text.strip() == ""
+
+
+@pytest.mark.unit
+class TestPlanPanel:
+    """On a subscription the plan's limits stand where the API cost stands on a key
+    (docs/plans/SUBSCRIPTIONS_PLAN.md): the same tile of the bottom row, drawn from `Dashboard.plan`."""
+
+    WIDTH, HEIGHT = 70, 12
+    ROWS = [Dashboard.PlanRow("5 h", "62%", 0.62, "14:20"),
+            Dashboard.PlanRow("Week", "100%", 1.0, "Mon 09:00", Dashboard.USAGE_HOT)]
+
+    def drawn(self, box: Dashboard.PlanBox, height: int = HEIGHT):
+        """The tile's rows as text, and the screen."""
+        tab = make_tab()
+        tab._plan = box
+        tab.cost_keys, tab.daily_costs, tab.cost_dates, tab.cost_date_strs = [], {}, [], []
+        tab.cost_error, tab.cost_last_updated = "", 0.0
+        screen = TUIScreen(self.WIDTH + 2, height + 2)
+        tab._draw_cost_chart(screen, 1, 1, self.WIDTH, height)
+        return ["".join(cell.char for cell in row).rstrip() for row in screen.next_frame], screen
+
+    def test_a_named_plan_takes_the_cost_cards_place(self):
+        lines, _ = self.drawn(Dashboard.PlanBox("Claude Pro", self.ROWS, ""))
+        text = "\n".join(lines)
+        assert "Claude Pro" in lines[0] and "Plan" in lines[0]
+        assert "Anthropic" not in text and "cost data" not in text
+
+    def test_without_a_plan_the_cost_card_is_drawn_as_before(self):
+        lines, _ = self.drawn(Dashboard.PlanBox("", [], ""))
+        assert "Anthropic API Cost" in lines[0] and "Plan" not in lines[0]
+
+    def test_each_window_is_a_row_with_its_percent_its_meter_and_its_reset(self):
+        lines, _ = self.drawn(Dashboard.PlanBox("Claude Pro", self.ROWS, ""))
+        short, week = lines[Tile.CARD_TOP], lines[Tile.CARD_TOP + 1]
+        assert short.lstrip().startswith("5 h") and "62%" in short and short.endswith("resets 14:20")
+        assert week.lstrip().startswith("Week") and "100%" in week and week.endswith("resets Mon 09:00")
+        assert short.index("62%") - short.index("5 h") > self.WIDTH // 3, "a meter stands between them"
+
+    def test_a_full_window_is_red_and_a_calm_one_is_not(self):
+        lines, screen = self.drawn(Dashboard.PlanBox("Claude Pro", self.ROWS, ""))
+        colour = {name: screen.next_frame[Tile.CARD_TOP + i][lines[Tile.CARD_TOP + i].index(value)].style.fg
+                  for i, (name, value) in enumerate((("short", "62%"), ("week", "100%")))}
+        assert colour["week"] == Theme.COLOR_RED and colour["short"] != Theme.COLOR_RED
+
+    def test_the_note_stands_under_the_windows(self):
+        lines, _ = self.drawn(Dashboard.PlanBox("Claude Pro", self.ROWS, "Background work waits for the reset"))
+        assert "Background work waits" in lines[Tile.CARD_TOP + len(self.ROWS)]
+
+    def test_before_the_first_reading_the_tile_holds_the_note_alone(self):
+        lines, _ = self.drawn(Dashboard.PlanBox("ChatGPT", [], "Reading the limits"))
+        assert "ChatGPT" in lines[0] and "Reading the limits" in lines[Tile.CARD_TOP]
+
+    def test_a_tile_too_short_for_the_note_keeps_its_closing_row_clear(self):
+        """The row after the last window is the tile's closing row there: a note written on it
+        would stand on the tile's edge."""
+        height = Tile.CARD_CHROME + len(self.ROWS)
+        lines, _ = self.drawn(Dashboard.PlanBox("Claude Pro", self.ROWS, "Background work waits"), height)
+        assert not any("Background work" in line for line in lines)
 
 
 class TestCostLegendNames:

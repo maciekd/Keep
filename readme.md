@@ -86,13 +86,16 @@ Keep reads your WhatsApp chats and groups and sends messages for you, after your
 
 ## Select your AI
 
-### Claude…
-Keep runs best on our <b>Opus + Fable hybrid</b>, which makes your assistant exceptionally intelligent and robust. It stores everything on your machine but thinks on Anthropic’s servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
+The installer asks what you have and sets Keep up on it. 
 
-Estimated Anthropic API <b>cost</b> is $80-200 / month. On a Claude Max, Ultra or Team plan you get <b>$100–500 of free</b> API credits.
-
-### …or 100% local AI
-[Keep is highly optimized for local AI](docs/local-ai.md) too: on a Mac with Apple Silicon and 32 GB of memory the installer sets everything up for you.
+Keep stores everything on your machine; with a cloud model it thinks on that vendor's servers. Passwords and card numbers go in the Keep Vault, encrypted on your machine: the model never sees them. Read the [privacy section](#privacy) before you install.
+<br>
+| You have | Keep runs on | Good to know |
+|---|---|---|
+| **Claude Max, Ultra or Team** | Our <b>Opus + Fable</b> hybrid | Using Anthropic API, the plan's <b>$100–500 of free</b> monthly credits pay for it. Recommended. |
+| **Claude Pro** | <b>Opus</b>, on your existing plan | Using Claude Code under the hood. Keep shares the limits with your own use of Claude |
+| **ChatGPT Plus, Pro or Business** | <b>Astra 6.3</b>, on your existing plan | Using a ChatGPT sign-in. Keep shares the limits with your own use of ChatGPT |
+| **A Mac with Apple Silicon and 32+ GB** | [100% local AI](docs/local-ai.md) | The installer sets everything up for you |
 
 <br>
 

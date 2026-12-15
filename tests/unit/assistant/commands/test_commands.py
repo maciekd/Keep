@@ -2664,6 +2664,49 @@ class TestCmdConfigSet:
             assert commands_instance.cmd_config_set(key, model) is None
         bg.assert_called_once()
 
+    @staticmethod
+    def _on_a_claude_plan(**more):
+        """The install runs on a Claude plan's login, its tiers on the plan's own classes; `more`
+        is further config keys as written."""
+        import assistant.llm as llm
+        values = {"cloud_backend": "claude_plan", "ai.smart": None, "ai.photo_indexing": None, **more}
+        real = llm.config.get
+        return patch.object(llm.config, "get",
+                            side_effect=lambda key, *a, **k: values[key] if key in values else real(key, *a, **k))
+
+    def test_on_a_claude_plan_a_fable_model_is_refused_and_the_key_that_lifts_it_named(self, commands_instance):
+        """The plan bills Fable to usage credits without asking: the model may not turn it on by a config_set."""
+        with self._on_a_claude_plan(), patch.object(commands_instance, "background_command") as bg:
+            answer = commands_instance.cmd_config_set("ai.smart.model", "claude-fable-5-2")
+        assert answer.startswith("config_set failed") and "claude_plan.extra_usage" in answer
+        bg.assert_not_called()
+
+    def test_on_a_claude_plan_with_extra_usage_allowed_fable_is_taken(self, commands_instance):
+        with self._on_a_claude_plan(**{"claude_plan.extra_usage": "allow"}), \
+             patch.object(commands_instance, "background_command") as bg:
+            assert commands_instance.cmd_config_set("ai.smart.model", "claude-fable-5-2") is None
+        bg.assert_called_once()
+
+    def test_the_assistant_cannot_allow_the_plans_usage_credits_itself(self, commands_instance):
+        with self._on_a_claude_plan(), patch.object(commands_instance, "background_command") as bg:
+            answer = commands_instance.cmd_config_set("claude_plan.extra_usage", "allow")
+        assert answer.startswith("config_set failed")
+        bg.assert_not_called()
+
+    def test_on_a_claude_plan_a_model_the_plan_carries_is_taken(self, commands_instance):
+        with self._on_a_claude_plan(), patch.object(commands_instance, "background_command") as bg:
+            assert commands_instance.cmd_config_set("ai.photo_indexing.model", "claude-haiku-5-5") is None
+        bg.assert_called_once()
+
+    def test_on_a_claude_plan_fable_typed_into_the_prompt_is_not_written_either(self, commands_instance):
+        fake = _secret_notifier("claude-fable-5-2", decision="cancel")
+        with self._on_a_claude_plan(), patch("assistant.commands.Commands.notifier", return_value=fake), \
+             patch.object(ConfigStore, "is_set", return_value=True), \
+             patch.object(ConfigStore, "set_value") as set_value:
+            commands_instance._run_config_request("ai.smart.model")
+        set_value.assert_not_called()
+        assert "claude_plan.extra_usage" in fake.reason
+
     def test_a_smaller_model_typed_into_the_prompt_is_not_written_either(self, commands_instance):
         fake = _secret_notifier("claude-sonnet-5-5", decision="cancel")
         with patch("assistant.commands.Commands.notifier", return_value=fake), \

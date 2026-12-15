@@ -265,6 +265,13 @@ def test_wipe_tells_the_holders_of_state_in_memory_only_once_it_is_confirmed(wip
     assert seen == [False]
 
 
+def test_the_folder_claude_code_is_handed_its_prompts_in_is_among_what_a_wipe_removes():
+    """The system prompt files there hold the memory bank. The wipe's list names the folder on
+    its own (the commands do not import a backend), so the two are held together here."""
+    from assistant.llm.ClaudeCodeLLM import ClaudeCodeLLM
+    assert ClaudeCodeLLM.WORK_DIR in [path for path, _ in dc_mod.WIPE_ONLY_TARGETS]
+
+
 def test_wipe_without_confirm_only_shows_the_plan(wipe_env):
     root, stops = wipe_env
     text = DebugCommands().handle("//wipe")

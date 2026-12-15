@@ -147,6 +147,26 @@ class TestBrief:
             text = FirstRun.brief()
         assert 'enable_integration("Photos")' in text and "Gemini" not in text
 
+    def test_the_backfill_line_is_a_line_of_the_brief(self):
+        """`brief()` drops it on a plan by replacing these very bytes: reworded in one place alone,
+        the outline would go on promising a backfill the pipeline no longer does."""
+        assert FirstRun.BACKFILL_LINE in FirstRun.BRIEF and FirstRun.BACKFILL_LINE.endswith("\n")
+
+    @pytest.mark.parametrize("backend", ["claude_plan", "chatgpt_plan"])
+    def test_on_a_subscription_the_outline_does_not_promise_the_three_year_backfill(self, on_a_mac, backend):
+        with _config({'cloud_backend': 'anthropic', 'local_backend': 'none', **_photo_tiers(None)}):
+            on_a_key = FirstRun.brief()
+        with _config({'cloud_backend': backend, 'local_backend': 'none', **_photo_tiers(None)}):
+            on_a_plan = FirstRun.brief()
+        assert FirstRun.BACKFILL_LINE in on_a_key
+        assert "three years" not in on_a_plan
+        assert on_a_plan.count("\n") < on_a_key.count("\n"), "the line is gone whole, not left as an empty bullet"
+
+    def test_a_local_install_keeps_the_backfill_whatever_the_cloud_backend_says(self, on_a_mac):
+        """`cloud_backend` may be left from before the switch: nothing goes to the plan."""
+        with _config({'cloud_backend': 'claude_plan', 'local_backend': 'ollama', **_photo_tiers(None)}):
+            assert FirstRun.BACKFILL_LINE in FirstRun.brief()
+
     def test_asks_for_the_owner_name_when_not_set(self):
         with _config({'owner_name': 'user'}):
             text = FirstRun.brief()

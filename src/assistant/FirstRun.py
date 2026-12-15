@@ -319,12 +319,21 @@ def _photos_step() -> str:
     return step
 
 
+BACKFILL_LINE = "* Backfill three years of photos. Their descriptions come out better thanks to the memory above.\n"
+
+
 def brief() -> str:
     """The system turn that opens the first conversation."""
     name = config.get_owner_name()
     owner = _OWNER_UNKNOWN if name == _NO_OWNER else _OWNER_KNOWN.format(name=name)
     from assistant.commands.formats.Rewriter import gate_platform   # the brief never passes the rewriter
-    return gate_platform(BRIEF).format(owner=owner, photos=_photos_step())
+    text = gate_platform(BRIEF).format(owner=owner, photos=_photos_step())
+    from assistant.llm import plan_backend   # the llm package is not FirstRun's to load at import
+    if plan_backend():
+        # The pipeline does not widen the Photos horizon on a plan (`_expand`), so the outline does not promise it.
+        trace("Brief: on a plan route — the outline leaves the three-year photo backfill out")
+        text = text.replace(BACKFILL_LINE, "")
+    return text
 
 
 # --- The pipeline -------------------------------------------------------------------------
@@ -780,6 +789,15 @@ class Pipeline:
                                              f"{current:g} months, nothing to widen",
                           row=f"{built} The photo library was already set to reach {current:g} months back, "
                               "so there is nothing more to index.")
+            return True
+        from assistant.llm import plan_backend   # the llm package is not FirstRun's to load at import
+        plan = plan_backend()
+        if plan is not None:
+            # Thousands of calls out of a limit the owner shares with their own use of the plan.
+            self._advance(state, Stage.DONE, f"first memory bank built ({curated}); on {plan} the Photos horizon "
+                                             f"stays at {current:g} months — widening it is the owner's call",
+                          row=f"{built} The photo library stays indexed {current:g} months back: the rest would "
+                              f"come out of the subscription's limits. `{PHOTOS_BACKFILL_KEY}` widens it.")
             return True
         from common import ConfigStore
         from assistant.integration.IntegrationMonitor import IntegrationMonitor

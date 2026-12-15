@@ -1,10 +1,15 @@
 """assistant.Dashboard: what the dashboards' boxes say — the console's tab and the app's draw
 them, each in its own colours."""
 import json
+import re
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from assistant import Dashboard
+from assistant import PlanUsage as plan_module
+from assistant.PlanUsage import CHATGPT_PLAN, CLAUDE_PLAN, PlanUsage
 from assistant.integration.Integration import IntegrationState
 from assistant.integration.IntegrationMonitor import DisabledIntegration
 
@@ -264,8 +269,92 @@ class TestPrompt:
         assert (box.rows, box.total, box.over_budget) == ([], "", False)
 
 
+@pytest.fixture
+def plan_usage(monkeypatch):
+    """`plan_usage(route)` → the limits of an install on that route (None: on no subscription),
+    which asks no vendor; it is the one `Dashboard.snapshot` reads as well."""
+    monkeypatch.setattr(plan_module.threading, "Thread", lambda **_: SimpleNamespace(start=lambda: None))
+
+    def build(route):
+        usage = PlanUsage(route=lambda: route, fetchers={})
+        monkeypatch.setattr(PlanUsage, "_shared", usage)
+        return usage
+    return build
+
+
+SOON, NEXT_WEEK = NOW + 3600, NOW + 6 * 86400
+
+
+def claude_limits(usage: PlanUsage, five_hour: float, week: float, plan: str = "pro"):
+    """Claude Code's usage answer for a plan this full, its short window resetting within the hour."""
+    def window(percent, resets):
+        return {"utilization_precise": percent, "resets_at": datetime.fromtimestamp(resets, timezone.utc).isoformat()}
+    usage.note_claude_usage({"subscription_type": plan, "rate_limits": {"five_hour": window(five_hour, SOON),
+                                                                        "seven_day": window(week, NEXT_WEEK)}})
+
+
+@pytest.mark.unit
+class TestPlan:
+    def test_on_an_api_key_or_a_local_model_the_box_has_no_name(self, plan_usage):
+        assert Dashboard.plan(plan_usage(None), NOW) == Dashboard.PlanBox("", [], "")
+
+    @pytest.mark.parametrize("route, vendor", [(CLAUDE_PLAN, "Claude"), (CHATGPT_PLAN, "ChatGPT")])
+    def test_before_the_first_reading_the_box_stands_under_the_vendors_name_and_says_it_is_reading(
+            self, plan_usage, route, vendor):
+        box = Dashboard.plan(plan_usage(route), NOW)
+        assert (box.name, box.rows) == (vendor, []) and box.note
+
+    def test_a_row_per_window_the_shortest_first_with_its_percent_and_reset(self, plan_usage):
+        usage = plan_usage(CLAUDE_PLAN)
+        claude_limits(usage, 62.4, 31.0)
+        box = Dashboard.plan(usage, NOW)
+        assert box.name == "Claude Pro" and box.note == ""
+        assert [(row.name, row.value, row.state) for row in box.rows] == [("5 h", "62%", "ok"), ("Week", "31%", "ok")]
+        assert [row.share for row in box.rows] == [pytest.approx(0.624), pytest.approx(0.31)]
+        short, week = (row.resets for row in box.rows)
+        assert re.fullmatch(r"\d\d:\d\d", short), "a reset today is a time"
+        assert re.fullmatch(r"[A-Z][a-z]{2} \d\d:\d\d", week), "another day's names the day"
+
+    def test_a_window_turns_warm_where_background_work_gives_way_and_the_box_says_it_waits(self, plan_usage):
+        usage = plan_usage(CLAUDE_PLAN)
+        claude_limits(usage, PlanUsage.GIVE_WAY_PERCENT - 1, 10.0)
+        calm = Dashboard.plan(usage, NOW)
+        claude_limits(usage, PlanUsage.GIVE_WAY_PERCENT, 10.0)
+        held = Dashboard.plan(usage, NOW)
+        assert ([row.state for row in calm.rows], calm.note) == (["ok", "ok"], "")
+        assert [row.state for row in held.rows] == ["warm", "ok"] and held.note
+
+    def test_a_window_the_vendor_refuses_for_is_hot_and_its_bar_is_never_longer_than_full(self, plan_usage):
+        usage = plan_usage(CLAUDE_PLAN)
+        claude_limits(usage, 104.0, 10.0)
+        usage.mark_refused(CLAUDE_PLAN)
+        [short, week] = Dashboard.plan(usage, NOW).rows
+        assert (short.state, short.share, week.state) == ("hot", 1.0, "ok")
+
+    def test_paid_usage_is_what_the_note_says_first(self, plan_usage):
+        usage = plan_usage(CLAUDE_PLAN)
+        claude_limits(usage, 100.0, 10.0)
+        waiting = Dashboard.plan(usage, NOW).note
+        usage.note_claude_event({"status": "allowed", "isUsingOverage": True, "unifiedWindows": {}})
+        paid = Dashboard.plan(usage, NOW).note
+        assert "paid" in paid and paid != waiting
+
+
 @pytest.mark.unit
 class TestSnapshot:
+    def test_the_plan_boxs_fields_are_a_contract_with_the_apps(self, monkeypatch, plan_usage):
+        install(monkeypatch)
+        claude_limits(plan_usage(CLAUDE_PLAN), 62.0, 31.0, plan="max")
+        plan = json.loads(json.dumps(Dashboard.snapshot(prompt_manager([]))))["plan"]
+        assert set(plan) == {"name", "rows", "note"} and plan["name"] == "Claude Max"
+        assert [set(row) for row in plan["rows"]] == [{"name", "value", "share", "resets", "state"}] * 2
+
+    def test_on_no_subscription_the_plan_box_is_there_and_empty(self, monkeypatch, plan_usage):
+        """An app tells "no plan" by the empty name, not by a missing key."""
+        install(monkeypatch)
+        plan_usage(None)
+        assert Dashboard.snapshot(prompt_manager([]))["plan"] == {"name": "", "rows": [], "note": ""}
+
     def test_the_boxes_as_json_say_what_the_boxes_say(self, monkeypatch):
         install(monkeypatch, feeds={"iMessage": status(items="messages")}, integrations=[("Tesla", "ok"), ("Ring", "disabled")])
         boxes = json.loads(json.dumps(Dashboard.snapshot(prompt_manager([("history", 1024, 0.0)]))))

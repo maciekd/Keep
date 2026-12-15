@@ -28,6 +28,10 @@ sys.path.insert(0, str(aiserver_dir / "src"))
 # that needs migrating) writes its copy here too, where no monkeypatch reaches.
 import tempfile
 os.environ["KEEP_CONFIG_BACKUP_DIR"] = tempfile.mkdtemp(prefix="keep-config-backups-")
+# The ChatGPT sign-in an install keeps in the tree is its owner's: no test reads, refreshes or
+# deletes it. Set before anything imports the path by value (assistant/Backups).
+import common.ChatGPTLogin as _chatgpt_login
+_chatgpt_login.TOKEN_PATH = Path(tempfile.mkdtemp(prefix="keep-chatgpt-login-")) / "chatgpt.json"
 
 # No unit test puts a file on the install's shelf (cache/shelf): a screenshot, a mail's
 # attachment or a chat's picture a test hands a command is shelved here instead.
@@ -170,6 +174,10 @@ CAST_CONFIG = {
     "interfaces.imessage.enabled": False,
     # An install that backs up as a folder would have every test of the zips write a folder.
     "backup.format": "zip",
+    # An install on a subscription names its route here: no test may probe the owner's plan for its
+    # limits (`PlanUsage` asks Claude Code or ChatGPT on a plan route), and the tiers every test
+    # sees are the API-key ones. The tests of a plan route patch the key.
+    "cloud_backend": "anthropic",
 }
 _real_config_get = _config_module.config.get
 

@@ -214,6 +214,13 @@ class TestSetValue:
         with pytest.raises(ConfigStoreError, match="config_request"):
             ConfigStore.check_stated(key)
 
+    def test_spending_the_plans_usage_credits_is_typed_by_the_user_and_never_stated(self, files):
+        """The credits are billed on top of the plan: a mail the assistant read must not be able
+        to have it switch them on."""
+        with pytest.raises(ConfigStoreError, match="config_request"):
+            ConfigStore.check_stated("claude_plan.extra_usage")
+        assert "credits" in ConfigStore.grants("claude_plan.extra_usage")
+
     def test_an_ordinary_key_may_be_stated(self, files):
         ConfigStore.check_stated("owner_name")
 

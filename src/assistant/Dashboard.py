@@ -1,7 +1,7 @@
 """What a dashboard shows of the system, worked out once for every screen that shows it.
 
 The console's Dashboard tab and the app's (`GET /app/dashboard`) hold the same boxes: the
-machine, the feeds, the integrations and the prompt. Each is built here from the system's own
+machine, the feeds, the integrations, the prompt and, on a subscription, the plan's limits. Each is built here from the system's own
 state as plain values — the rows, their order, their words and their counts. A colour, a symbol
 and a width are each screen's own, chosen from a row's `state`. `snapshot` is the boxes as JSON,
 and its fields are a contract with the apps."""
@@ -11,6 +11,7 @@ from typing import List, Optional, Tuple
 
 from common import Machine, Platform
 
+from assistant.PlanUsage import PlanUsage, reset_words
 from assistant.integration.FeedRunner import Feeds, FeedState
 from assistant.integration.Integration import Integration, IntegrationState
 from assistant.integration.IntegrationMonitor import IntegrationMonitor, MacOnlyIntegration
@@ -260,7 +261,45 @@ def prompt(prompt_manager, now: Optional[float] = None) -> PromptBox:
     return PromptBox(rows, format_kb(total), total > PROMPT_BUDGET_BYTES)
 
 
+# --- Plan ---
+
+@dataclass(frozen=True)
+class PlanRow:
+    name: str                   # "5 h", "Week"
+    value: str                  # "62%"
+    share: float                # of the window used, 0..1
+    resets: str                 # "14:20" today, "Mon 09:00" another day; empty when the vendor names none
+    state: str = USAGE_OK       # "warm" from the mark background work gives way at, "hot" when full
+
+
+@dataclass(frozen=True)
+class PlanBox:
+    name: str                   # "Claude Pro", "ChatGPT Plus"; empty when Keep runs on no subscription
+    rows: List[PlanRow]         # the plan's windows, the shortest first; none before the first reading
+    note: str                   # what the owner should know now: paid usage drawn, background work waiting
+
+
+def plan(usage: Optional[PlanUsage] = None, now: Optional[float] = None) -> PlanBox:
+    """The limits of the subscription the tiers run on (`PlanUsage`); a box without a name on an
+    API key or a local model, where there are none."""
+    usage = usage or PlanUsage.shared()
+    reading = usage.reading()
+    if reading is None:
+        route = usage.route()
+        return PlanBox(usage.VENDORS[route] if route else "", [], "Reading the limits" if route else "")
+    rows = []
+    for window in reading.windows:
+        state = USAGE_HOT if window.full else USAGE_WARM if window.percent >= usage.GIVE_WAY_PERCENT else USAGE_OK
+        rows.append(PlanRow(window.label, f"{window.percent:.0f}%", min(1.0, max(0.0, window.percent / 100.0)),
+                            reset_words(window.resets_at, now), state))
+    if reading.paid:
+        note = "Drawing on paid extra usage"
+    else:
+        note = "Background work waits for the reset" if usage.background_hold(now) else ""
+    return PlanBox(reading.plan, rows, note)
+
+
 def snapshot(prompt_manager) -> dict:
     """The boxes as the apps read them, in the order they stand on the screen."""
     return {"machine": asdict(machine()), "feeds": asdict(feeds()), "integrations": asdict(integrations()),
-            "prompt": asdict(prompt(prompt_manager))}
+            "prompt": asdict(prompt(prompt_manager)), "plan": asdict(plan())}

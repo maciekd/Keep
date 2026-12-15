@@ -22,10 +22,19 @@
 # Environment overrides (all optional):
 #   KEEP_DIR           where to install            (default: ~/Keep); the variable must
 #                      reach bash, not curl:  curl ... | KEEP_DIR=~/somewhere bash
-#   ANTHROPIC_API_KEY  skips the API key prompt, and the question of where Keep thinks
-#   KEEP_AI=local|cloud  answers that question without asking: local sets up oMLX and its model
-#                      on this Mac (Apple Silicon, macOS 15, 32 GB of memory, 30 GB of disk — and
-#                      the install fails where that fails), cloud is Claude
+#   ANTHROPIC_API_KEY  skips the API key prompt, and the question of what Keep thinks with
+#   KEEP_AI=anthropic|claude_plan|chatgpt_plan|openai|local|manual  answers that question without asking:
+#                      anthropic is Claude on an API key (cloud, its old name, still works);
+#                      claude_plan a Claude plan's own limits through Claude Code, which is
+#                      installed where it is missing and must be logged in on a subscription —
+#                      its login runs on the terminal; chatgpt_plan a ChatGPT plan's own limits:
+#                      the installer shows a code to enter at OpenAI's page and waits for it;
+#                      openai an OpenAI API key; local sets up oMLX and its model on this Mac
+#                      (Apple Silicon, macOS 15, 32 GB of memory, 30 GB of disk); manual sets up
+#                      none: the install ends without starting Keep, for whoever writes the model
+#                      into config.yaml themselves. A setup asked for here that fails is the
+#                      install's failure
+#   OPENAI_API_KEY     with KEEP_AI=openai: skips the API key prompt. Alone it answers nothing
 #   ANTHROPIC_WORKSPACE_ID  the workspace (wrkspc_...) a key not tied to one workspace acts in;
 #                      skips that prompt. A key created for one workspace needs none.
 #   KEEP_NO_START=1    stop after installing instead of launching start.sh
@@ -359,6 +368,16 @@ fmt_elapsed() {
   if [ "$s" -ge 60 ]; then printf '%dm %02ds' $((s / 60)) $((s % 60)); else printf '%ds' "$s"; fi
 }
 
+# The terminal's width, 80 where it cannot be told. Asked of /dev/tty with stty: `$(tput cols
+# 2>/dev/null)` answers 80 on every terminal — tput reads the size off its stdout or its stderr, and
+# there the one is the capture and the other is gone.
+term_cols() {
+  local cols
+  cols=$(stty size 2>/dev/null </dev/tty | awk '{ print $2 }') || cols=""
+  case "$cols" in ''|0|*[!0-9]*) cols=80 ;; esac
+  printf '%s' "$cols"
+}
+
 start_spinner() {
   if [ -z "$IS_TTY" ]; then printf '  … %s\n' "$1"; return; fi
   local full_label=$1 start=$SECONDS
@@ -376,7 +395,7 @@ start_spinner() {
       if [ -n "$SPINNER_STATUS" ] && [ $((i % 5)) -eq 0 ]; then
         status=" $(eval "$SPINNER_STATUS" 2>/dev/null || true)"
       fi
-      if [ $((i % 10)) -eq 0 ]; then cols=$(tput cols 2>/dev/null || echo 80); fi
+      if [ $((i % 10)) -eq 0 ]; then cols=$(term_cols); fi
       elapsed=$(fmt_elapsed $((SECONDS - start)))
       # The line is redrawn in place with \r, which only works while it fits on one row:
       # once the terminal wraps it, every tick leaves the previous row behind. Clip to the
@@ -539,6 +558,12 @@ check_network() {
     ok "Network: github.com reachable"
     return
   fi
+  case "${KEEP_AI:-}" in
+    openai|chatgpt_plan|manual)   # these installs never talk to Anthropic
+      stop_spinner
+      ok "Network: github.com reachable"
+      return ;;
+  esac
   reachable https://api.anthropic.com || fail "Cannot reach api.anthropic.com." "Check the network connection and try again."
   stop_spinner
   ok "Network: github.com and api.anthropic.com reachable"
@@ -828,7 +853,7 @@ ensure_browser() {
     note "The installer can download $BROWSER_NAME from Google and put it in your Applications folder."
   fi
   if ! browser_wanted; then
-    note "Keep installs without it; the summary at the end says how to add one later."
+    note "Google Chrome will not be installed."
     return
   fi
   local status=0
@@ -1264,9 +1289,9 @@ pip_status() {
 
 # ------------------------------------------ 7. the AI model and the config ---
 
-# What needs a Python is Python's: src/common/install settles the AI model — it asks for the API
-# key and checks it with Anthropic, or sets up a local model on a Mac that can carry one (KEEP_AI,
-# read there, answers for the user) — and writes config.yaml (a satellite's holds no key). It prints its own step headers
+# What needs a Python is Python's: src/common/install settles the AI model — it asks for an API
+# key and checks it with its vendor, signs in to a Claude or ChatGPT plan, or sets up a local model
+# on a Mac that can carry one (KEEP_AI, read there, answers for the user) — and writes config.yaml (a satellite's holds no key). It prints its own step headers
 # from where the counter stands here. What comes back is the exit status and the file — and, after
 # a failure it has already shown, the step and the reason on the log's last two lines, which is
 # what the install report carries — with the `report:` lines it logged on the way (ai_offered,
@@ -1419,6 +1444,15 @@ config_trouble() {
 # The role as an event property — for a satellite only, so a server's events stay as they were.
 telemetry_role() { if satellite; then printf 'role=%s' "$ROLE"; fi; }
 
+# manual_ai: whether this run ended without a model, its owner writing one into config.yaml (the
+# answer the Python steps reported, typed or from KEEP_AI). A later run finds the config and asks nothing.
+manual_ai() {
+  case " ${REPORT[*]-} " in
+    *" ai_choice=manual "*|*" ai_choice=env_manual "*) return 0 ;;
+  esac
+  return 1
+}
+
 # local_ai: whether config.yaml puts the install on a local model (`local_backend` other than none).
 local_ai() {
   local backend
@@ -1549,11 +1583,20 @@ summary() {
   note "Start      $KEEP_DIR/start.sh      (server + console)"
   note "Stop       $KEEP_DIR/stop.sh"
   note "Console    $(console_command)"
-  note "Upgrade    re-run the install command"
+  note "Upgrade    re-run the install command (or just ask Keep to restart)"
   printf '\n'
+  manual_ai_summary
   local_ai_summary
   launcher_tip
   browser_summary
+}
+
+# What an install without a model is told: nothing answers until config.yaml names one.
+manual_ai_summary() {
+  manual_ai || return 0
+  note "${C_BOLD}No AI model is set up${C_RESET}: write one into config.yaml, then start Keep."
+  note "config.example.yaml documents the ways: cloud_backend, local_backend, the ai: block."
+  printf '\n'
 }
 
 # What an install on a local model is told: where the model runs and how to go back.
@@ -1580,8 +1623,9 @@ linux_summary() {
   note "Start      $KEEP_DIR/start.sh      (starts the service; in a terminal, the console follows)"
   note "Stop       $KEEP_DIR/stop.sh       (until the next start or boot)"
   note "Console    $(console_command)       (needs a terminal)"
-  note "Upgrade    re-run the install command"
+  note "Upgrade    re-run the install command (or just ask Keep to restart)"
   printf '\n'
+  manual_ai_summary
   launcher_tip
   note "${C_BOLD}Keep runs as a service of your account${C_RESET}, the systemd user unit keep.service: systemd"
   if [ "$LINGER" = refused ]; then
@@ -1686,6 +1730,10 @@ launch() {
   if satellite; then what=satellite; fi
   if [ -n "${KEEP_NO_START:-}" ]; then
     dim "KEEP_NO_START is set; not starting the $what."
+    exit 0
+  fi
+  if ! satellite && manual_ai; then
+    dim "Not starting Keep: config.yaml names no AI model yet. Afterwards: $KEEP_DIR/start.sh"
     exit 0
   fi
   if linux; then launch_linux; fi

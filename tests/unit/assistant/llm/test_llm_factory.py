@@ -4,6 +4,7 @@ import types
 import pytest
 from unittest.mock import patch
 
+import assistant.llm as llm
 from assistant.llm import create_llm, parse_llm_config, command_format_override, command_format_chooser, speed_override
 from assistant.llm.VaultLLM import VaultLLM
 from common.vault.Vault import Vault
@@ -100,6 +101,179 @@ class TestParseLLMConfig:
             assert parse_llm_config('video') == ('GeminiLLM', 'gemini-3.8-flash')
         finally:
             p.stop()
+
+
+# ===========================================================================
+# cloud_backend — the root key that names the cloud setup of the whole install:
+# an API key (Anthropic's by default, OpenAI's) or a subscription's login.
+# ===========================================================================
+
+CHAT_TIERS = ('fast', 'smart', 'autonomous_action', 'memory_curator')
+STILL_TIERS = ('vision', 'photo_indexing', 'cache_auditor')
+
+
+@pytest.fixture
+def setup():
+    """`setup(cloud_backend=…, local_backend=…, **{'ai.smart': …, 'claude_plan.extra_usage': …})`
+    makes that the config the llm package reads; a key not named is as if absent."""
+    patches = []
+
+    def configure(**values):
+        def get(key, *default):
+            if key in values:
+                return values[key]
+            if key.startswith('ai.'):
+                raise KeyError(key)
+            return default[0] if default else None
+        patches.append(patch('assistant.llm.config.get', side_effect=get))
+        patches[-1].start()
+    yield configure
+    for p in patches:
+        p.stop()
+
+
+class TestCloudBackend:
+    def test_no_key_is_the_anthropic_setup(self, setup):
+        setup()
+        assert llm.cloud_backend() == 'anthropic'
+        assert parse_llm_config('smart')[0] == 'ClaudeLLM' and llm.plan_backend() is None
+
+    @pytest.mark.parametrize("written", ["Claude_Plan", " claude_plan "])
+    def test_the_key_is_read_whatever_its_case_and_padding(self, setup, written):
+        setup(cloud_backend=written)
+        assert llm.cloud_backend() == 'claude_plan'
+
+    @pytest.mark.parametrize("written", ["cluade_plan", "", None, False])
+    def test_a_name_no_backend_has_and_an_empty_key_mean_anthropic(self, setup, written):
+        """A typo costs the switch, not the start."""
+        setup(cloud_backend=written)
+        assert parse_llm_config('smart') == ('ClaudeLLM', 'claude-opus-5-5')
+
+    def test_a_typo_is_logged_once_not_once_per_tier(self, setup):
+        setup(cloud_backend="chatgtp_plan")
+        llm._cloud_backend_warned.discard("chatgtp_plan")
+        with patch('assistant.llm.error') as log:
+            for tier in CHAT_TIERS:
+                parse_llm_config(tier)
+        assert log.call_count == 1 and "chatgtp_plan" in log.call_args.args[0]
+
+    @pytest.mark.parametrize("backend, cls", [('claude_plan', 'ClaudeCodeLLM'), ('openai', 'OpenAIResponsesLLM'),
+                                              ('chatgpt_plan', 'ChatGPTPlanLLM')])
+    def test_a_backend_moves_every_tier_but_video_to_its_class(self, setup, backend, cls):
+        setup(cloud_backend=backend)
+        for tier in CHAT_TIERS + STILL_TIERS + ('photo_backfill',):
+            assert parse_llm_config(tier)[0] == cls, tier
+        assert parse_llm_config('video') == ('GeminiLLM', 'gemini-3.8-flash')
+
+    @pytest.mark.parametrize("backend", ['claude_plan', 'openai', 'chatgpt_plan'])
+    def test_chat_and_the_checks_share_one_model_so_they_share_one_prompt_cache(self, setup, backend):
+        setup(cloud_backend=backend)
+        assert len({parse_llm_config(tier) for tier in ('fast', 'smart', 'autonomous_action')}) == 1
+
+    def test_no_tier_of_the_claude_plan_runs_a_model_the_plan_bills_to_usage_credits(self, setup):
+        """A Pro plan has no Fable, and Claude Code bills it to the credits without asking —
+        the Claude Code runs included, which keep the API class and take the model alone."""
+        setup(cloud_backend='claude_plan')
+        for tier in llm._TIER_DEFAULTS:
+            model = parse_llm_config(tier)[1]
+            assert not any(family in model for family in llm.PAID_ON_PLAN_FAMILIES), tier
+        assert parse_llm_config('code_quality') == ('ClaudeLLM', 'claude-opus-5-5')
+
+    def test_a_tier_block_still_wins_over_the_backend(self, setup):
+        setup(cloud_backend='claude_plan', **{'ai.smart': {'llm': 'GeminiLLM', 'model': 'gemini-3.8-flash'}})
+        assert parse_llm_config('smart') == ('GeminiLLM', 'gemini-3.8-flash')
+        assert parse_llm_config('fast')[0] == 'ClaudeCodeLLM'
+
+    def test_a_block_naming_the_backends_class_without_a_model_gets_the_backends_model(self, setup):
+        setup(cloud_backend='chatgpt_plan', **{'ai.smart': {'llm': 'ChatGPTPlanLLM'}})
+        assert parse_llm_config('smart') == parse_llm_config('fast')
+
+    def test_a_block_naming_the_old_class_does_not_inherit_the_backends_model(self, setup):
+        """A GPT model name means nothing to the Anthropic API."""
+        setup(cloud_backend='openai', **{'ai.smart': {'llm': 'ClaudeLLM'}})
+        assert parse_llm_config('smart') == ('ClaudeLLM', None)
+
+    @pytest.mark.parametrize("backend", ['claude_plan', 'openai', 'chatgpt_plan'])
+    def test_local_backend_still_wins_over_the_cloud_backend(self, setup, backend):
+        setup(cloud_backend=backend, local_backend='ollama')
+        for tier in CHAT_TIERS + STILL_TIERS:
+            assert parse_llm_config(tier) == ('OllamaLLM', None)
+
+
+class TestPlanBackend:
+    @pytest.mark.parametrize("backend, plan", [('claude_plan', 'claude_plan'), ('chatgpt_plan', 'chatgpt_plan'),
+                                               ('openai', None), ('anthropic', None)])
+    def test_only_a_subscription_login_is_a_plan(self, setup, backend, plan):
+        setup(cloud_backend=backend)
+        assert llm.plan_backend() == plan
+
+    def test_an_install_on_a_local_model_draws_on_no_plan(self, setup):
+        """The key may be left from before the switch: nothing is sent to the plan, so there are
+        no limits to show or to give way to."""
+        setup(cloud_backend='claude_plan', local_backend='ds4')
+        assert llm.plan_backend() is None
+
+
+class TestPaidOnPlan:
+    @pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-mythos-5-2", "Fable"])
+    def test_a_fable_or_mythos_model_on_the_claude_plan_is_paid_in_usage_credits(self, setup, model):
+        setup(cloud_backend='claude_plan')
+        assert llm.paid_on_plan(model)
+
+    def test_with_extra_usage_allowed_the_owner_has_said_yes_to_it(self, setup):
+        setup(cloud_backend='claude_plan', **{'claude_plan.extra_usage': 'allow'})
+        assert not llm.paid_on_plan("claude-fable-5-2")
+
+    @pytest.mark.parametrize("model", ["claude-opus-5-5", "opus", "claude-haiku-5-5", None, ""])
+    def test_a_model_the_plan_carries_is_not(self, setup, model):
+        setup(cloud_backend='claude_plan')
+        assert not llm.paid_on_plan(model)
+
+    @pytest.mark.parametrize("backend", ['anthropic', 'openai', 'chatgpt_plan'])
+    def test_on_any_other_backend_fable_is_billed_as_it_always_was(self, setup, backend):
+        setup(cloud_backend=backend)
+        assert not llm.paid_on_plan("claude-fable-5-2")
+
+
+class TestPlanModelRefusal:
+    def test_a_fable_model_for_a_tier_on_the_claude_plan_is_refused_and_the_way_out_named(self, setup):
+        setup(cloud_backend='claude_plan')
+        refusal = llm.plan_model_refusal('ai.smart.model', 'claude-fable-5-2')
+        assert refusal and 'claude_plan.extra_usage' in refusal
+
+    @pytest.mark.parametrize("allow", ["allow", "Allow "])
+    def test_with_extra_usage_allowed_it_is_taken(self, setup, allow):
+        setup(cloud_backend='claude_plan', **{'claude_plan.extra_usage': allow})
+        assert llm.extra_usage_allowed()
+        assert llm.plan_model_refusal('ai.smart.model', 'claude-fable-5-2') is None
+
+    @pytest.mark.parametrize("value", [None, "", "off", "allowed", True])
+    def test_anything_but_allow_leaves_extra_usage_off(self, setup, value):
+        setup(cloud_backend='claude_plan', **{'claude_plan.extra_usage': value})
+        assert not llm.extra_usage_allowed()
+
+    @pytest.mark.parametrize("key, value", [('ai.smart.model', 'claude-opus-5-5'), ('ai.smart.llm', 'claude-fable-5-2'),
+                                            ('ai.smart.model.x', 'claude-fable-5-2'), ('owner_name', 'Fable'),
+                                            ('ai.smart.model', None)])
+    def test_another_key_or_a_model_the_plan_carries_is_let_through(self, setup, key, value):
+        setup(cloud_backend='claude_plan')
+        assert llm.plan_model_refusal(key, value) is None
+
+    @pytest.mark.parametrize("backend", ['anthropic', 'openai', 'chatgpt_plan'])
+    def test_on_any_other_backend_fable_is_an_ordinary_model(self, setup, backend):
+        setup(cloud_backend=backend)
+        assert llm.plan_model_refusal('ai.smart.model', 'claude-fable-5-2') is None
+
+    def test_a_tier_moved_to_the_api_key_may_name_fable(self, setup):
+        """Its block names the API class: that tier is billed to the key, not to the plan."""
+        setup(cloud_backend='claude_plan', **{'ai.memory_curator': {'llm': 'ClaudeLLM'}})
+        assert llm.plan_model_refusal('ai.memory_curator.model', 'claude-fable-5-2') is None
+        assert llm.plan_model_refusal('ai.smart.model', 'claude-fable-5-2')
+
+    def test_the_claude_code_runs_are_on_the_plans_login_whatever_their_class(self, setup):
+        setup(cloud_backend='claude_plan')
+        assert llm.plan_model_refusal('ai.code_quality.model', 'claude-fable-5-2')
+
 
 # ===========================================================================
 # create_llm — instantiates an LLM by class name, forwarding model and (only

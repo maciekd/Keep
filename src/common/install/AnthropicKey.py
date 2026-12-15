@@ -18,17 +18,28 @@ KEY_ATTEMPTS = 3          # keys Anthropic was asked about
 WORKSPACE_ATTEMPTS = 3
 SLIPS = 10                # empty or malformed entries in a row: nobody is typing
 ENV_KEY, ENV_WORKSPACE = "ANTHROPIC_API_KEY", "ANTHROPIC_WORKSPACE_ID"
+OPENAI_KEYS_URL = "https://platform.openai.com/api-keys"
+
+
+class OpenAIKeyTyped(Exception):
+    """Where either vendor's key is taken, the one typed was OpenAI's: `key` goes to `OpenAIKey`."""
+
+    def __init__(self, key: str):
+        super().__init__("an OpenAI key was typed")
+        self.key = key
 
 
 class AnthropicKey:
     """`obtain()` returns the key and the workspace id ("" for a key tied to one workspace). The
     key comes from `ANTHROPIC_API_KEY` or is typed; either way Anthropic is asked about it. A key
-    that cannot be checked right now is kept, one that is rejected is asked for again."""
+    that cannot be checked right now is kept, one that is rejected is asked for again. With
+    *either* the prompt takes an OpenAI key too and hands it on as `OpenAIKeyTyped`."""
 
-    def __init__(self, terminal: Terminal, env: dict, keep_dir: str):
+    def __init__(self, terminal: Terminal, env: dict, keep_dir: str, either: bool = False):
         self.terminal = terminal
         self.env = env
         self.keep_dir = keep_dir
+        self.either = either
         self.said = ""          # Anthropic's own words about the last key checked
 
     def obtain(self) -> tuple[str, str]:
@@ -48,8 +59,11 @@ class AnthropicKey:
                     raise InstallFailed(f"No valid API key after {KEY_ATTEMPTS} attempts.", self._rerun_hint())
                 if slips >= SLIPS:
                     raise InstallFailed("No API key entered.", self._rerun_hint())
-                key = "".join(t.ask("Anthropic API key:", secret=True).split())
+                key = "".join(t.ask("API key:" if self.either else "Anthropic API key:", secret=True).split())
                 asked = True
+            if self.either and asked and key.startswith("sk-") and not key.startswith("sk-ant-"):
+                t.log("key: an OpenAI key was typed, handing it to the OpenAI check")
+                raise OpenAIKeyTyped(key)
             if not key.startswith("sk-ant-"):
                 t.warn("That does not look like an Anthropic key (they start with sk-ant-)." if key else "Nothing entered.")
                 key = ""
@@ -147,10 +161,13 @@ class AnthropicKey:
 
     def _explain_key(self) -> None:
         t = self.terminal
-        t.note("Keep will run on Claude. An API key is the only way to use it without breaking Anthropic's terms of service.")
+        t.note("Keep will run on Claude through an API key.")
         t.note(f"Create one at {t.bold(KEYS_URL)} (it starts with sk-ant-). In the dialog:")
         t.note("  Expires: Never")
         t.note("  Scope:   Default workspace")
+        if self.either:
+            t.note(f"An OpenAI key (sk-..., from {t.bold(OPENAI_KEYS_URL)}) is taken here too: Keep then")
+            t.note("runs on OpenAI's models.")
         t.note(f"The key is stored only in {self.keep_dir}/config.yaml. Typing is hidden.")
         t.note()
         t.note("Keep uses your organization's API credit. On a Claude Max, Ultra or Team plan you get")

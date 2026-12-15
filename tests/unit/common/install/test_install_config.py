@@ -146,6 +146,79 @@ class TestTheLocalServersConfig:
 
 
 @pytest.mark.unit
+class TestAPlansConfig:
+    """`cloud_backend` and its values are a contract with assistant/llm (`CLOUD_BACKENDS`)."""
+
+    def plan(self, tmp_path, backend) -> dict:
+        installer(tmp_path).write_server('', '', backend=backend)
+        return written(tmp_path)
+
+    @pytest.mark.parametrize('backend', ['claude_plan', 'chatgpt_plan'])
+    def test_it_names_the_backend_and_holds_no_key(self, tmp_path, backend):
+        config = self.plan(tmp_path, backend)
+        assert config['cloud_backend'] == backend and 'api_keys' not in config and 'local_backend' not in config
+        assert stat.S_IMODE((tmp_path / 'config.yaml').stat().st_mode) == 0o600
+
+    @pytest.mark.parametrize('backend', ['claude_plan', 'chatgpt_plan'])
+    def test_the_backend_is_one_the_server_knows_and_the_config_one_it_starts_on(self, tmp_path, backend):
+        from assistant.llm import CLOUD_BACKENDS
+        self.plan(tmp_path, backend)
+        assert backend in CLOUD_BACKENDS
+        assert loaded(tmp_path / 'config.yaml').missing_required(REQUIRED_KEYS) == []
+
+    @pytest.mark.parametrize('backend', ['claude_plan', 'chatgpt_plan'])
+    def test_the_file_says_how_to_move_to_an_api_key(self, tmp_path, backend):
+        self.plan(tmp_path, backend)
+        text = (tmp_path / 'config.yaml').read_text()
+        assert 'cloud_backend: anthropic' in text and 'api_keys.anthropic' in text
+
+    def test_the_rest_is_what_a_key_install_gets(self, tmp_path):
+        config = self.plan(tmp_path, 'chatgpt_plan')
+        assert re.fullmatch(r'[A-Za-z0-9]{32}', str(config['vault']['key'])) and config['telemetry']['id'] == INSTALL_ID
+
+    def test_every_key_is_on_a_line_of_its_own_as_the_scripts_read_it(self, tmp_path):
+        self.plan(tmp_path, 'claude_plan')
+        lines = (tmp_path / 'config.yaml').read_text().splitlines()
+        assert 'cloud_backend: claude_plan' in lines
+
+
+@pytest.mark.unit
+class TestACustomSetupsConfig:
+    """The install whose owner writes the model into config.yaml themselves."""
+
+    def custom(self, tmp_path) -> dict:
+        installer(tmp_path).write_server('', '', backend='manual')
+        return written(tmp_path)
+
+    def test_it_names_no_model_and_holds_no_key(self, tmp_path):
+        config = self.custom(tmp_path)
+        assert not {'api_keys', 'cloud_backend', 'local_backend', 'ai'} & set(config)
+        assert stat.S_IMODE((tmp_path / 'config.yaml').stat().st_mode) == 0o600
+
+    def test_the_file_says_where_the_ways_are_documented(self, tmp_path):
+        self.custom(tmp_path)
+        assert 'config.example.yaml' in (tmp_path / 'config.yaml').read_text()
+
+    def test_the_rest_is_what_a_key_install_gets(self, tmp_path):
+        config = self.custom(tmp_path)
+        assert re.fullmatch(r'[A-Za-z0-9]{32}', str(config['vault']['key'])) and config['telemetry']['id'] == INSTALL_ID
+        assert loaded(tmp_path / 'config.yaml').missing_required(REQUIRED_KEYS) == [], "only the model is the owner's to add"
+
+
+@pytest.mark.unit
+class TestAnOpenAIKeysConfig:
+    def test_the_key_is_openais_and_the_backend_named(self, tmp_path):
+        installer(tmp_path).write_server('sk-proj-typed-47L', '', backend='openai')
+        config = written(tmp_path)
+        assert config['api_keys'] == {'openai': 'sk-proj-typed-47L'} and config['cloud_backend'] == 'openai'
+        assert loaded(tmp_path / 'config.yaml').missing_required(REQUIRED_KEYS) == []
+
+    def test_an_anthropic_key_install_names_no_backend(self, tmp_path):
+        """The default is not written: the file of an install on Claude is what it was before the plans."""
+        assert 'cloud_backend' not in server(tmp_path)
+
+
+@pytest.mark.unit
 class TestTheSatellitesConfig:
     def test_the_role_and_the_port_are_the_ones_the_satellite_and_the_scripts_know(self):
         """A contract with config.yaml (common/Role.py, common/imessage/Satellite.py) and with

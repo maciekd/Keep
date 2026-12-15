@@ -1546,6 +1546,33 @@ class TestNightlySkipReason:
 
 
 @pytest.mark.unit
+def _plan_at_the_mark(route, hold="Claude Pro's weekly limit is at 91% — background work waits until Mon 09:00"):
+    """The install's plan route (None: on an API key) with a window at the give-way mark."""
+    from assistant.PlanUsage import PlanUsage
+    usage = Mock()
+    usage.route.return_value = route
+    usage.background_hold.return_value = hold
+    return patch.object(PlanUsage, "shared", return_value=usage)
+
+
+class TestPlanHoldReason:
+    """The nightly run's Claude Code runs draw on a Claude plan's windows, the ones the chat
+    draws on; a ChatGPT plan's are another vendor's and none of theirs."""
+
+    def test_on_a_claude_plan_at_the_mark_the_reason_is_the_plans_own_sentence(self):
+        with _plan_at_the_mark("claude_plan", "the weekly limit is at 91%"):
+            assert CodeQualityMaintainer.plan_hold_reason() == "the weekly limit is at 91%"
+
+    def test_on_a_claude_plan_with_room_there_is_none(self):
+        with _plan_at_the_mark("claude_plan", hold=None):
+            assert CodeQualityMaintainer.plan_hold_reason() is None
+
+    @pytest.mark.parametrize("route", ["chatgpt_plan", None])
+    def test_a_chatgpt_plan_and_an_api_key_hold_nothing_of_the_claude_code_runs(self, route):
+        with _plan_at_the_mark(route):
+            assert CodeQualityMaintainer.plan_hold_reason() is None
+
+
 class TestExecuteNightlyRun:
     @pytest.fixture(autouse=True)
     def later_steps(self):
@@ -1786,6 +1813,31 @@ class TestExecuteNightlyRun:
         self.health.assert_called_once()
         mock_bugs.assert_not_called()
         self.merge.assert_not_called()
+
+    @patch.object(CodeQualityMaintainer, '_has_recent_commits', return_value=True)
+    @patch.object(CodeQualityMaintainer, '_run_subprocess')
+    def test_a_claude_plan_at_the_mark_holds_the_night_and_nightly_by_hand_runs_anyway(
+            self, mock_sub, mock_commits, maintainer):
+        with _plan_at_the_mark("claude_plan"), \
+                patch.object(CodeQualityMaintainer, '_step_bug_analysis', return_value="") as bugs, \
+                patch.object(CodeQualityMaintainer, '_step_generate_tests', return_value=""), \
+                patch.object(CodeQualityMaintainer, '_send_email'):
+            maintainer._execute_nightly_run()
+            bugs.assert_not_called()
+            self.merge.assert_not_called()
+            mock_sub.assert_not_called()
+            maintainer._execute_nightly_run(force=True)
+            assert (bugs.call_count, self.merge.call_count) == (1, 1), "the owner asked for it: their call"
+
+    @patch.object(CodeQualityMaintainer, '_has_recent_commits', return_value=True)
+    @patch.object(CodeQualityMaintainer, '_run_subprocess')
+    def test_a_chatgpt_plan_at_the_mark_does_not_hold_the_night(self, mock_sub, mock_commits, maintainer):
+        with _plan_at_the_mark("chatgpt_plan"), \
+                patch.object(CodeQualityMaintainer, '_step_bug_analysis', return_value=""), \
+                patch.object(CodeQualityMaintainer, '_step_generate_tests', return_value=""), \
+                patch.object(CodeQualityMaintainer, '_send_email'):
+            maintainer._execute_nightly_run()
+        self.merge.assert_called_once()
 
     @patch.object(CodeQualityMaintainer, '_has_recent_commits', return_value=True)
     @patch.object(CodeQualityMaintainer, '_run_subprocess')

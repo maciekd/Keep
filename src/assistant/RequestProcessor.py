@@ -27,7 +27,7 @@ from assistant import FirstRun
 from assistant.commands import ToolkitPreloader
 from assistant.ChannelProfile import profile_for
 from assistant.SpokenFillers import SpokenFillers
-from assistant.llm.AbstractLLM import api_error_message
+from assistant.llm.AbstractLLM import LLMUnavailable, api_error_message
 
 # ServerPlayback, VoiceTurnGate and the TTS synthesizers are only ever constructed by the
 # launcher's factories, so this module never imports an interface package.
@@ -479,6 +479,10 @@ class RequestProcessor:
         server, yet says exactly what to fix), and the generic outage line only when the
         exception carries no text at all."""
         provider = self.dialog_manager.ai.provider()
+        if isinstance(e, LLMUnavailable) and str(e).strip():
+            # The backend's own sentence: which limit, when it resets (a plan route's refusal).
+            trace("The backend refuses requests for now — showing its own sentence.")
+            return " ".join(str(e).split())
         detail = api_error_message(e)
         if detail is not None:
             return f"The {provider} server returned an error: {detail}"

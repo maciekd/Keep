@@ -60,6 +60,8 @@ OWNER_TYPED = {
     "imessage_chat.bots": "Whoever is typed here is treated as another household's assistant over iMessage: a "
                           "guest without commands, answered only a few times an hour.",
 }
+OWNER_TYPED["claude_plan.extra_usage"] = ("Typing allow here lets Keep spend the Claude plan's usage credits, "
+                                         "which are billed on top of the plan.")
 OWNER_TYPED_PREFIXES = tuple(OWNER_TYPED)
 
 # One writer at a time: every write is read-modify-replace through the same .tmp file,

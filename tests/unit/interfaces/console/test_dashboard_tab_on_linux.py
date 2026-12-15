@@ -98,3 +98,21 @@ def test_on_linux_the_header_goes_by_the_system_and_names_no_gpu(board, monkeypa
     tab, _ = board.build(Platform.LINUX)
     header = next(line for line in board.text(tab).splitlines() if "8-core CPU" in line)
     assert Platform.label() in header and "16GB" in header and "GPU" not in header
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("system", [Platform.MAC, Platform.LINUX])
+def test_on_a_subscription_the_plans_limits_stand_where_the_api_cost_stands_on_a_key(board, monkeypatch, system):
+    """The frame reads the plan box itself (`Dashboard.plan`), on either system's bottom row."""
+    from assistant.PlanUsage import CLAUDE_PLAN, PlanUsage
+    tab, _ = board.build(system)
+    assert "Anthropic API Cost" in board.text(tab)
+
+    usage = PlanUsage(route=lambda: CLAUDE_PLAN, fetchers={})
+    usage.note_claude_usage({"subscription_type": "pro", "rate_limits": {
+        "five_hour": {"utilization": 62, "resets_at": "2026-12-14T19:20:00+00:00"},
+        "seven_day": {"utilization": 31, "resets_at": "2026-12-20T23:00:00+00:00"}}})
+    monkeypatch.setattr(PlanUsage, "_shared", usage)
+    drawn = board.text(tab)
+    assert "Claude Pro" in drawn and "62%" in drawn and "Week" in drawn
+    assert "Anthropic API Cost" not in drawn

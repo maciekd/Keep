@@ -255,7 +255,7 @@ CORE_TOOLKITS: tuple[Toolkit, ...] = (
             ("list_integrations", "config_help", "config_request", "config_set", "config_delete",
              "restart_integration",
              "enable_integration", "disable_integration", "show_full_disk_access_setting", "telegram_login",
-             "microsoft_login", "google_login",
+             "microsoft_login", "google_login", "chatgpt_login",
              "google_login_code", "icloud_login_code", "volvo_login", "volvo_login_code", "spotify_login",
              "spotify_login_code", "hue_pair")),
     Toolkit("backup", "back up everything that makes you this assistant (config, keys, memory, history, sign-ins) "

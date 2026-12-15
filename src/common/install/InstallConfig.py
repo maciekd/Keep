@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from common import PrivateFile
+from common.install.AiChoice import ANTHROPIC, CHATGPT_PLAN, CLAUDE_PLAN, MANUAL, OPENAI
 from common.install.LocalRunner import LocalModel
 from common.install.Terminal import InstallFailed, Terminal
 
@@ -34,14 +35,26 @@ class InstallConfig:
         self.path = Path(env["KEEP_DIR"]) / "config.yaml"
         self.from_master = env.get("KEEP_INSTALL_BRANCH") == "master"
 
-    def write_server(self, api_key: str, workspace: str, local: LocalModel | None = None) -> None:
-        """With *local* the install thinks on that model and holds no Anthropic key."""
+    def write_server(self, api_key: str, workspace: str, local: LocalModel | None = None,
+                     backend: str = ANTHROPIC) -> None:
+        """With *local* the install thinks on that model and holds no key; on a plan *backend*
+        (CLAUDE_PLAN, CHATGPT_PLAN) it holds none either, with OPENAI the key is OpenAI's, and with
+        MANUAL it names no model at all: its owner writes that in."""
         lines = [
             f"# Keep configuration, written by install.sh on {self.terminal.today()}. config.example.yaml documents",
             "# every setting; the assistant sets up the optional integrations itself once it runs.",
         ]
         if local:
             lines += self._local(local)
+        elif backend == MANUAL:
+            lines += ["", *self.MANUAL_NOTE]
+        elif backend in self.PLAN_NOTES:
+            lines += ["", *self.PLAN_NOTES[backend], f"cloud_backend: {backend}"]
+        elif backend == OPENAI:
+            lines += ["api_keys:", f"  openai: {scalar(api_key)}",
+                      "# Keep thinks on OpenAI's models, with the key above. For Claude instead: cloud_backend: anthropic,",
+                      "# and a key as api_keys.anthropic.",
+                      f"cloud_backend: {OPENAI}"]
         else:
             lines += ["api_keys:", f"  anthropic: {scalar(api_key)}"]
             if workspace:
@@ -61,6 +74,24 @@ class InstallConfig:
         ]
         self._write(lines)
         self.terminal.note("A random vault passphrase was generated for you. It lives in config.yaml: back that file up.")
+
+    MANUAL_NOTE = [
+        "# No AI model is set up: Keep answers nothing until this file names one. config.example.yaml",
+        "# documents the ways - cloud_backend with api_keys for a cloud model, local_backend for a local",
+        "# one, the ai: block for a backend per tier. Then start Keep with ./start.sh.",
+    ]
+    PLAN_NOTES = {
+        CLAUDE_PLAN: [
+            "# Keep thinks on your Claude plan, through Claude Code's login on this machine (claude auth login),",
+            "# and shares the plan's limits with your own use of Claude. For an API key instead:",
+            "# cloud_backend: anthropic, and a key as api_keys.anthropic.",
+        ],
+        CHATGPT_PLAN: [
+            "# Keep thinks on your ChatGPT plan, through the sign-in kept in cache/oauth/chatgpt.json, and",
+            "# shares the plan's limits with your own use of ChatGPT. For an API key instead: cloud_backend: openai",
+            "# and a key as api_keys.openai, or cloud_backend: anthropic and a key as api_keys.anthropic.",
+        ],
+    }
 
     @staticmethod
     def _local(local: LocalModel) -> list[str]:

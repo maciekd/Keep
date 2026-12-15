@@ -28,6 +28,39 @@ def test_a_config_that_names_a_smaller_model_runs_on_opus(model):
         assert "opus" in build_model()
 
 
+def _backend(name, **more):
+    """The install's `cloud_backend`, and further config keys as written."""
+    import assistant.llm as llm
+    values = {"cloud_backend": name, **more}
+    real = llm.config.get
+    return patch.object(llm.config, "get",
+                        side_effect=lambda key, *a, **k: values[key] if key in values else real(key, *a, **k))
+
+
+@pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-mythos-5-2"])
+def test_on_a_claude_plan_a_configured_fable_runs_on_opus(model):
+    """A config.yaml from before the plan route: Claude Code would bill every run to usage credits."""
+    with _configured(model), _backend("claude_plan"):
+        chosen = build_model()
+    assert "opus" in chosen and "fable" not in chosen and "mythos" not in chosen
+
+
+def test_on_a_claude_plan_with_extra_usage_allowed_fable_is_what_the_runs_use():
+    with _configured("claude-fable-5-2"), _backend("claude_plan", **{"claude_plan.extra_usage": "allow"}):
+        assert build_model() == "claude-fable-5-2"
+
+
+def test_on_a_claude_plan_an_opus_model_is_kept_as_configured():
+    with _configured("claude-opus-5-5[1m]"), _backend("claude_plan"):
+        assert build_model() == "claude-opus-5-5[1m]"
+
+
+@pytest.mark.parametrize("backend", ["anthropic", "openai", "chatgpt_plan"])
+def test_on_any_other_backend_fable_is_the_one_the_runs_use(backend):
+    with _configured("claude-fable-5-2"), _backend(backend):
+        assert build_model() == "claude-fable-5-2"
+
+
 def test_a_run_is_never_started_on_sonnet():
     process = Mock(stdout=iter([]))
     process.stderr.read.return_value = ""

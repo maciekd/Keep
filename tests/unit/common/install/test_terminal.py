@@ -118,6 +118,35 @@ def last_line(terminal) -> str:
 
 
 @pytest.mark.unit
+class TestHushed:
+    """What a module shared with the server prints while the installer calls it."""
+
+    def test_it_goes_to_the_install_log_and_not_to_the_screen(self, tmp_path, capsys):
+        terminal = ScriptedTerminal(log_path=str(tmp_path / 'install.log'))
+        with terminal.hushed():
+            print('ChatGPT login: device code issued')
+            terminal.ok('Signed in')
+        assert 'device code issued' in (tmp_path / 'install.log').read_text()
+        assert 'device code issued' not in terminal.said + capsys.readouterr().out
+        assert 'Signed in' in terminal.said, "the installer's own lines still show"
+
+    def test_what_was_printed_before_a_failure_is_still_logged(self, tmp_path):
+        terminal = ScriptedTerminal(log_path=str(tmp_path / 'install.log'))
+        with pytest.raises(RuntimeError):
+            with terminal.hushed():
+                print('Claude Code proof: the request failed')
+                raise RuntimeError('no route')
+        assert 'the request failed' in (tmp_path / 'install.log').read_text()
+
+    def test_the_screen_is_given_back(self, capsys):
+        terminal = ScriptedTerminal()
+        with terminal.hushed():
+            print('hidden')
+        print('shown')
+        assert capsys.readouterr().out == 'shown\n'
+
+
+@pytest.mark.unit
 class TestTheColours:
     """The accents are the console's (common/Palette.py), as near as the terminal can draw them."""
 
@@ -322,3 +351,48 @@ class TestRunningACommand:
 
     def test_without_a_log_a_command_still_runs(self):
         assert ScriptedTerminal().run('Build oMLX', [sys.executable, '-c', 'print("x")']) is True
+
+
+@pytest.mark.unit
+class TestTheDeviceAProgramIsHandedAsItsKeyboard:
+    """Claude Code's login ended on "EINVAL: invalid argument, kqueue" when its stdin was /dev/tty."""
+
+    SCRIPT = ('import os, select, sys\n'
+              'from common.install.Terminal import Terminal\n'
+              'device = Terminal().device()\n'
+              'watched = "unknown"\n'
+              'if hasattr(select, "kqueue") and device != Terminal.TTY:\n'
+              '    try:\n'
+              '        select.kqueue().control([select.kevent(os.open(device, os.O_RDONLY), select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0, 0)\n'
+              '        watched = "yes"\n'
+              '    except OSError:\n'
+              '        watched = "no"\n'
+              'open(sys.argv[1], "w").write(device + "\\n" + watched)\n')
+
+    def answer(self, tmp_path, **streams) -> list[str]:
+        """What an installer started with these streams, and stdin closed as install.sh closes it, says."""
+        import subprocess
+        from common.Paths import SRC_DIR
+        result = tmp_path / 'device'
+        subprocess.run([sys.executable, '-P', '-c', self.SCRIPT, str(result)], stdin=subprocess.DEVNULL, check=True,
+                       env={'PYTHONPATH': str(SRC_DIR), 'PATH': '/usr/bin:/bin'}, **streams)
+        return result.read_text().splitlines()
+
+    @pytest.mark.parametrize('stream', ['stdout', 'stderr'])
+    def test_it_is_the_terminal_the_installer_prints_to_by_its_own_name(self, tmp_path, stream):
+        import os
+        import subprocess
+        master, slave = os.openpty()
+        try:
+            other = 'stderr' if stream == 'stdout' else 'stdout'
+            device, watched = self.answer(tmp_path, **{stream: slave, other: subprocess.DEVNULL})
+            assert device == os.ttyname(slave) and device != Terminal.TTY
+            assert watched != 'no', "a Mac's kqueue takes the device, which it does not of /dev/tty"
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def test_with_no_output_on_a_terminal_it_is_the_one_the_questions_are_asked_on(self, tmp_path):
+        import subprocess
+        device, _ = self.answer(tmp_path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        assert device == Terminal.TTY

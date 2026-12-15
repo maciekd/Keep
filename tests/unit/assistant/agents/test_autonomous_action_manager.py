@@ -646,6 +646,54 @@ class TestAutonomousActionManager:
         assert sleeps[1] == sleeps[2] == POSTPONED_CHECK_RETRY_SECONDS
         assert POSTPONED_CHECK_RETRY_SECONDS < PERIODIC_CHECK_INTERVAL_SECONDS / 5
 
+    @staticmethod
+    def _plan_hold(*answers):
+        """The plan's give-way answer as the loop asks it, one per time round, the last repeating:
+        a sentence while a window is near its limit, None when background work may run."""
+        left = list(answers)
+        usage = Mock()
+        usage.background_hold.side_effect = lambda: left.pop(0) if len(left) > 1 else left[0]
+        return patch('assistant.agents.AutonomousActionManager.PlanUsage', Mock(shared=Mock(return_value=usage)))
+
+    HOLD = "Claude Pro's 5-hour limit is at 84% — background work waits until 14:20"
+
+    @patch('assistant.agents.AutonomousActionManager.create_llm')
+    def test_a_plan_near_its_limit_holds_the_periodic_check_and_asks_again_an_interval_later(self, mock_claude):
+        """What is left of the window is the chat's: the hourly check does not run, and it is
+        not hurried along the way a check postponed for the user is."""
+        mock_claude.return_value = Mock()
+        mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(), test_mode=True)
+
+        with self._plan_hold(self.HOLD):
+            sleeps, activity = self._run_loop(mgr, iterations=3)
+
+        activity.assert_not_called()
+        assert sleeps[1] == sleeps[2] == PERIODIC_CHECK_INTERVAL_SECONDS
+
+    @patch('assistant.agents.AutonomousActionManager.create_llm')
+    def test_a_plan_reading_that_cannot_be_made_sense_of_does_not_end_the_loop_and_the_check_runs(self, mock_claude):
+        """The loop has no restart: an exception out of the hold's asking would end every later
+        check until the server's next start."""
+        mock_claude.return_value = Mock()
+        mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(), test_mode=True)
+        usage = Mock()
+        usage.background_hold.side_effect = TypeError("'<=' not supported between instances of 'str' and 'float'")
+
+        with patch('assistant.agents.AutonomousActionManager.PlanUsage', Mock(shared=Mock(return_value=usage))):
+            sleeps, activity = self._run_loop(mgr, iterations=3)
+
+        assert len(sleeps) == 3 and activity.call_count == 3
+
+    @patch('assistant.agents.AutonomousActionManager.create_llm')
+    def test_the_periodic_check_runs_again_once_the_plan_has_room(self, mock_claude):
+        mock_claude.return_value = Mock()
+        mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(), test_mode=True)
+
+        with self._plan_hold(self.HOLD, None):
+            _, activity = self._run_loop(mgr, iterations=3)
+
+        assert activity.call_count == 2
+
     @patch('assistant.agents.AutonomousActionManager.create_llm')
     def test_a_failing_check_does_not_end_the_loop(self, mock_claude):
         mock_claude.return_value = Mock()
@@ -702,6 +750,22 @@ class TestAutonomousActionManager:
         mock_claude.return_value = Mock()
         mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(night=True), test_mode=True)
         assert self._run_two_iterations_at_four(mgr, curation_pending=False) == (1, 1)
+
+    @patch('assistant.agents.AutonomousActionManager.create_llm')
+    def test_a_plan_near_its_limit_holds_the_nightly_curation_without_spending_the_night(self, mock_claude):
+        """Held on both rounds it does not run, and whether it is due is not even looked up."""
+        mock_claude.return_value = Mock()
+        mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(night=True), test_mode=True)
+        with self._plan_hold(self.HOLD):
+            assert self._run_two_iterations_at_four(mgr, curation_pending=False) == (0, 0)
+
+    @patch('assistant.agents.AutonomousActionManager.create_llm')
+    def test_a_curation_the_plan_held_runs_the_next_time_round(self, mock_claude):
+        """The hold must not count as the night's run: the window resets within hours."""
+        mock_claude.return_value = Mock()
+        mgr = AutonomousActionManager.get_instance(make_mock_prompt_manager(night=True), test_mode=True)
+        with self._plan_hold(self.HOLD, None):
+            assert self._run_two_iterations_at_four(mgr, curation_pending=False) == (1, 1)
 
     @patch('assistant.agents.AutonomousActionManager.create_llm')
     def test_a_restart_after_four_still_curates_the_night(self, mock_claude):

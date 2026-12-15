@@ -335,6 +335,48 @@ INSTALL_ID = '11111111-2222-4333-8444-555555555555'
 ACCENT_NAMES = ('GREEN', 'RED', 'YELLOW', 'CYAN')
 
 
+class TestTheTerminalsWidth:
+    """`term_cols`: the width the spinner clips its line to, asked the way the spinner asks —
+    inside a capture, with stderr thrown away. `tput cols` answers 80 there on any terminal."""
+
+    @staticmethod
+    def told(columns=None) -> str:
+        """What `term_cols` says in a process whose terminal is `columns` wide, or that has none."""
+        import fcntl, struct, termios
+        function = re.search(r'^term_cols\(\) \{\n.*?^\}\n', INSTALL_SH.read_text(), re.S | re.M).group(0)
+        if columns is None:
+            claim, fds = os.setsid, []
+        else:
+            master, slave = os.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, columns, 0, 0))
+            fds = [master, slave]
+
+            def claim():
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        try:
+            return subprocess.run(['/bin/bash', '-c', f'{function}echo "$(term_cols)"'], preexec_fn=claim, pass_fds=fds[1:],
+                                  stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, text=True, timeout=30).stdout.strip()
+        finally:
+            for fd in fds:
+                os.close(fd)
+
+    @pytest.mark.parametrize('columns', [132, 60])
+    def test_it_is_the_terminals_own_width_wider_or_narrower_than_80(self, columns):
+        assert self.told(columns) == str(columns)
+
+    def test_a_terminal_that_reports_no_width_counts_as_80(self):
+        assert self.told(0) == '80'
+
+    def test_without_a_terminal_it_is_80_and_nothing_is_said(self):
+        assert self.told() == '80'
+
+    def test_the_spinner_asks_it_and_not_tput(self):
+        spinner = re.search(r'^start_spinner\(\) \{\n.*?^\}\n', INSTALL_SH.read_text(), re.S | re.M).group(0)
+        assert 'term_cols' in spinner and 'tput cols' not in spinner
+
+
 class TestThePalette:
     """Contract with src/common/Palette.py: install.sh runs before there is a checkout, so it
     carries its own copy of the accents it draws in, at each colour depth — the same ones
@@ -1091,6 +1133,44 @@ class TestTheLinuxMachineCheck:
         assert 'github.com' in harness.curl_calls.read_text()
 
 
+class TestTheNetworkCheck:
+    """GitHub holds the code, so every install needs it. Anthropic's API is needed by the installs
+    that will talk to it: one named for OpenAI or a ChatGPT plan never does, and a network that
+    reaches OpenAI alone must not stop it."""
+
+    ONLY_GITHUB = (('200', ''), ('000', ''))    # the first address answers, whatever is asked next does not
+
+    @staticmethod
+    def asked(harness) -> list[str]:
+        return [next(part for part in call.split() if part.startswith('https://')) for call in
+                harness.curl_calls.read_text().splitlines()]
+
+    @pytest.mark.parametrize('ai', ['openai', 'chatgpt_plan', 'manual'])
+    def test_an_install_that_never_talks_to_anthropic_does_not_need_to_reach_it(self, harness, ai):
+        harness.set_curl(*self.ONLY_GITHUB)
+        result = harness.run('check_network', KEEP_AI=ai)
+        assert result.returncode == 0, result.stdout
+        assert self.asked(harness) == ['https://github.com'], "it is not even asked"
+
+    @pytest.mark.parametrize('env', [{}, {'KEEP_AI': 'cloud'}, {'KEEP_AI': 'claude_plan'}, {'KEEP_AI': 'local'}],
+                             ids=['asked at the question', 'cloud', 'claude_plan', 'local'])
+    def test_every_other_install_still_stops_when_anthropic_is_out_of_reach(self, harness, env):
+        """Asked at the question the answer is not known yet, a Claude plan signs in there, and a
+        local install falls back to a key."""
+        harness.set_curl(*self.ONLY_GITHUB)
+        result = harness.run('check_network', **env)
+        assert result.returncode != 0
+        assert 'api.anthropic.com' in result.stdout + harness.log.read_text()
+        assert self.asked(harness)[:2] == ['https://github.com', 'https://api.anthropic.com']
+
+    @pytest.mark.parametrize('ai', ['openai', ''])
+    def test_without_github_no_install_goes_on(self, harness, ai):
+        harness.set_curl(('000', ''))
+        result = harness.run('check_network', KEEP_AI=ai)
+        assert result.returncode != 0
+        assert 'github.com' in result.stdout + harness.log.read_text()
+
+
 def meminfo(harness, kb: int):
     (harness.dir / 'meminfo').write_text(f'MemTotal:       {kb} kB\nMemFree:          181234 kB\nMemAvailable:    2915496 kB\n')
 
@@ -1706,6 +1786,18 @@ class TestTheLinuxInstallEndToEnd:
         assert on_linux(harness, 'launch', KEEP_NO_START='1', KEEP_TEST_STARTED=str(started)).returncode == 0
         assert not started.exists()
 
+    @pytest.mark.parametrize('answer, starts', [('manual', False), ('env_manual', False), ('anthropic', True)],
+                             ids=['a custom setup at the question', 'KEEP_AI=manual', 'an API key'])
+    def test_an_install_whose_owner_writes_the_model_in_is_not_started(self, harness, answer, starts):
+        """`ai_choice` is a contract with common/install/__main__.py, which logs the answer: a
+        start would meet a config.yaml that names no model."""
+        started = self.start_script(harness)
+        steps = f'python_steps() {{ printf "report: ai_offered=mac\\nreport: ai_choice={answer}\\n" >> "$LOG"; }}\n'
+        result = on_linux(harness, steps + 'configure; launch', KEEP_TEST_STARTED=str(started))
+        assert result.returncode == 0, result.stdout
+        assert started.exists() is starts
+        assert ('config.yaml' in result.stdout) is not starts
+
 
 class TestLinuxTelemetry:
     EVENT = 'TELEMETRY_ID=11111111-2222-4333-8444-555555555555; telemetry_started'
@@ -1934,3 +2026,11 @@ class TestALocalAiInstall:
         result = harness.run('LINGER=on; summary', KEEP_OS=LINUX)
         assert result.returncode == 0, result.stdout
         assert 'oMLX' not in result.stdout
+
+    @pytest.mark.parametrize('system', [{}, {'KEEP_OS': LINUX}], ids=['a Mac', 'Linux'])
+    def test_a_custom_setups_summary_says_the_model_is_still_to_be_written_in(self, harness, system):
+        existing_install(harness, f'vault:\n  key: x\ntelemetry:\n  enabled: true\n  id: {INSTALL_ID}\n')
+        answered = harness.run('LINGER=on; REPORT=(ai_offered=yes ai_choice=manual); summary', **system)
+        keyed = harness.run('LINGER=on; REPORT=(ai_offered=yes ai_choice=anthropic); summary', **system)
+        assert answered.returncode == 0 and keyed.returncode == 0, answered.stdout + keyed.stdout
+        assert 'config.example.yaml' in answered.stdout and 'config.example.yaml' not in keyed.stdout

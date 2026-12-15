@@ -63,6 +63,8 @@ BACKUP_DIR = CACHE_DIR / "wipe-backups"
 # so an rmtree of a live profile ends in "Directory not empty".
 WIPE_ONLY_TARGETS = [
     (CACHE_DIR / "chrome_profile", "browser profile (web logins)"),
+    # assistant/llm/ClaudeCodeLLM.WORK_DIR, which this module does not import
+    (CACHE_DIR / "claude_code", "the prompts handed to Claude Code on a Claude plan (they hold the memory bank)"),
 ]
 # SQLite sidecars: their content is in the consistent copy the backup API makes.
 DATABASE_SIDECARS = [DATABASE_PATH.with_name(DATABASE_PATH.name + s) for s in ("-wal", "-shm", "-journal")]
@@ -229,6 +231,11 @@ class DebugCommands:
         aam = AutonomousActionManager.current()
         substitute = aam.prompt_manager.render_template if aam and aam.prompt_manager else (lambda text: text)
         return Toolkits.render(toolkit, substitute)
+
+    def cmd_CHATGPT_LOGIN(self, args: str) -> str:
+        """//chatgpt_login: sign Keep in to your ChatGPT plan (cloud_backend: chatgpt_plan) — a code to type at auth.openai.com; needs no model, so it works when the sign-in is what is missing."""
+        from . import ChatGPTSignIn
+        return ChatGPTSignIn.start()
 
     def cmd_FILES(self, args: str) -> str:
         """The file shelf: every file kept for passing on, with its id, origin and age."""

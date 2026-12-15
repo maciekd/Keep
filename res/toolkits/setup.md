@@ -98,6 +98,8 @@ WhatsApp Feed (the user's own account, read into the history and written to) has
 system note says when the account is signed in (or that the code expired — run it again). Needs
 `microsoft.app.client_id` set and the integration enabled.
 
+`chatgpt_login()` — signs Keep in to the owner's ChatGPT plan; a code and a note, as microsoft_login.
+
 `google_login(account: str)` — signs a Google account (an entry of `google.accounts`, by its name) in, e.g.
 `google_login("Personal")`, from any chat. It comes back with a link: the user opens it in any browser, signs in,
 and lands on a http://localhost:18722/... page that does not load — expected. They copy that page's whole address
@@ -138,4 +140,4 @@ with — if it failed, say why and offer to re-enter the value. Never ask for a 
 guess a key that config_help does not list.
 
 ### Stop-and-wait
-`list_integrations()`, `config_help`, `config_request`, `config_set`, `config_delete`, `restart_integration`, `enable_integration`, `disable_integration`, `telegram_login`, `microsoft_login`, `google_login`, `google_login_code`, `icloud_login_code`, `volvo_login`, `volvo_login_code`, `spotify_login`, `spotify_login_code` return data: emit them and stop generating; the result arrives in the next round.
+`list_integrations()`, `config_help`, `config_request`, `config_set`, `config_delete`, `restart_integration`, `enable_integration`, `disable_integration`, `telegram_login`, `microsoft_login`, `chatgpt_login`, `google_login`, `google_login_code`, `icloud_login_code`, `volvo_login`, `volvo_login_code`, `spotify_login`, `spotify_login_code` return data: emit them and stop generating; the result arrives in the next round.

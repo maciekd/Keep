@@ -5,7 +5,7 @@ import pytest
 import requests
 
 from common.install import AnthropicKey as module
-from common.install.AnthropicKey import AnthropicKey
+from common.install.AnthropicKey import AnthropicKey, OpenAIKeyTyped
 from common.install.Terminal import InstallFailed
 
 from .fakes import ScriptedTerminal
@@ -25,8 +25,8 @@ class Intake(AnthropicKey):
     """An AnthropicKey whose `post` answers from a script (the last answer repeats) and records
     what it was asked about."""
 
-    def __init__(self, answers=None, responses=(OK,), **env):
-        super().__init__(ScriptedTerminal(answers), env, '/Users/marcus/Keep')
+    def __init__(self, answers=None, responses=(OK,), either=False, **env):
+        super().__init__(ScriptedTerminal(answers), env, '/Users/marcus/Keep', either=either)
         self.responses = list(responses)
         self.posted: list[tuple[str, str]] = []
 
@@ -179,6 +179,42 @@ class TestObtain:
         intake = Intake(answers=['sk-ant-typed-47L'])
         intake.obtain()
         assert '/Users/marcus/Keep/config.yaml' in screen(intake)
+
+
+@pytest.mark.unit
+class TestEitherVendorsKey:
+    """Where the question left the vendor open (no subscription), the key typed says which it is."""
+
+    def test_an_openai_key_is_handed_on_unchecked_by_anthropic(self):
+        intake = Intake(answers=['  sk-proj-typed-47L '], either=True)
+        with pytest.raises(OpenAIKeyTyped) as typed:
+            intake.obtain()
+        assert typed.value.key == 'sk-proj-typed-47L' and intake.posted == []
+        assert 'sk-proj' not in str(typed.value), "the key would reach the log with a trace"
+
+    def test_an_anthropic_key_is_anthropics_there_too(self):
+        intake = Intake(answers=['sk-ant-typed-47L'], either=True)
+        assert intake.obtain() == ('sk-ant-typed-47L', '')
+
+    def test_the_prompt_says_that_openais_key_is_taken(self):
+        intake = Intake(answers=['sk-ant-typed-47L'], either=True)
+        intake.obtain()
+        assert 'OpenAI' in screen(intake) and 'Anthropic' not in intake.terminal.prompts[0]
+
+    def test_where_the_key_is_anthropics_by_the_question_an_openai_key_is_a_slip(self):
+        """Option 1: the key the Claude plan's credits pay for."""
+        intake = Intake(answers=['sk-proj-typed-47L', 'sk-ant-typed-47L'])
+        assert intake.obtain() == ('sk-ant-typed-47L', '')
+        assert intake.posted == [('sk-ant-typed-47L', '')] and 'OpenAI' not in screen(intake)
+
+    def test_the_environments_anthropic_key_is_never_taken_for_openais(self):
+        intake = Intake(answers=[], either=True, ANTHROPIC_API_KEY='sk-ant-env-47L')
+        assert intake.obtain() == ('sk-ant-env-47L', '')
+
+    def test_the_explanation_speaks_of_nobodys_terms(self):
+        intake = Intake(answers=['sk-ant-typed-47L'])
+        intake.obtain()
+        assert 'terms' not in screen(intake).lower()
 
 
 @pytest.mark.unit

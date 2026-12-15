@@ -19,16 +19,17 @@ from email.mime.text import MIMEText
 import common.DevelopmentConfig as DevelopmentConfig
 import common.Platform as Platform
 from common.logging import info, error, trace, note
-from ..llm import parse_llm_config
+from ..llm import paid_on_plan, parse_llm_config
 from . import CommitAuthor
 from ..llm.ClaudeLLM import WORKSPACE_HEADER, claude_workspace_id
+from common import ClaudeCli
 from common.ConfigManager import ConfigManager
 from common.Paths import REPO_DIR, LOG_DIR, CACHE_DIR, AISERVER_DIR as _AISERVER_PATH
 from common.SignedRelease import RELEASE_BRANCH
 from common.Updater import Updater, GIT_TIMEOUT
 
 WORKING_DIR = str(REPO_DIR)
-CLAUDE_FALLBACK_PATH = os.path.expanduser("~/.local/bin/claude")   # where claude.ai/install.sh puts it
+CLAUDE_FALLBACK_PATH = ClaudeCli.FALLBACK_PATH
 CLAUDE_PATH = shutil.which("claude") or CLAUDE_FALLBACK_PATH
 RUN_HOUR = 3
 SLOW_TEST_MS = 100
@@ -37,7 +38,7 @@ TEST_HEALTH_RUNS = 10
 # than an idle one does: half as many, so the measuring leaves the run its time for the fixes.
 TEST_HEALTH_LOADED_RUNS = 5
 CLAUDE_TIMEOUT = 60 * 60
-AUTH_STATUS_TIMEOUT = 30
+AUTH_STATUS_TIMEOUT = ClaudeCli.AUTH_STATUS_TIMEOUT
 CHECK_INTERVAL = 900
 
 API_KEY_CONFIG_KEY = "api_keys.anthropic"   # stands in for a Claude Code login, billed per token
@@ -269,13 +270,8 @@ class ClaudeUsageLimitError(ClaudeRunFailedError):
 
 def claude_path() -> Optional[str]:
     """The `claude` binary, resolved now rather than at import so an install after the server
-    started is found: the PATH first, then the installer's default location."""
-    found = shutil.which("claude")
-    if found:
-        return found
-    if os.path.isfile(CLAUDE_FALLBACK_PATH) and os.access(CLAUDE_FALLBACK_PATH, os.X_OK):
-        return CLAUDE_FALLBACK_PATH
-    return None
+    started is found (`common/ClaudeCli.path`: the PATH first, then where an install puts it)."""
+    return ClaudeCli.path()
 
 
 def is_build_model(model) -> bool:
@@ -288,6 +284,11 @@ def build_model() -> str:
     """The model every Claude Code run uses: `ai.code_quality.model` while it names a Fable or
     an Opus model, else Opus — a config.yaml that names a smaller one is not obeyed."""
     _, model = parse_llm_config('code_quality')  # only the model matters; the runner is always the `claude` CLI
+    if paid_on_plan(model):
+        # A config.yaml from before the plan route, or edited by hand: `config_set` refuses this.
+        info(f"CodeQualityMaintainer: {BUILD_MODEL_KEY} names '{model}', which a Claude plan bills to usage "
+             f"credits — using {BUILD_FALLBACK_MODEL}")
+        return BUILD_FALLBACK_MODEL
     if is_build_model(model):
         return model
     info(f"CodeQualityMaintainer: {BUILD_MODEL_KEY} names '{model}', no model a build runs on — "
@@ -381,35 +382,19 @@ def claude_status() -> ClaudeStatus:
     there is none does api_keys.anthropic stand in."""
     path = claude_path()
     if path is None:
-        info("Claude Code status: CLI not found on the PATH or at " + CLAUDE_FALLBACK_PATH)
+        info("Claude Code status: CLI not found on the PATH or at " + ", ".join(ClaudeCli.INSTALL_PLACES))
         return ClaudeStatus(None, False, NOT_INSTALLED_SHORT)
-    try:
-        result = subprocess.run([path, "auth", "status", "--json"], cwd=WORKING_DIR,
-                                capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                timeout=AUTH_STATUS_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        error(f"Claude Code status: `claude auth status` timed out after {AUTH_STATUS_TIMEOUT}s")
-        return ClaudeStatus(path, False, f"`claude auth status` timed out after {AUTH_STATUS_TIMEOUT}s")
-    except OSError as e:
-        error(f"Claude Code status: could not run {path}: {e}")
-        return ClaudeStatus(path, False, f"could not run {path}: {e}")
-    try:
-        data = json.loads(result.stdout or "")
-        if not isinstance(data, dict):
-            raise ValueError("not a JSON object")
-    except ValueError:
-        output = (result.stderr or result.stdout or "").strip().replace("\n", " ")[:200]
-        error(f"Claude Code status: `claude auth status` gave no JSON (exit {result.returncode}): {output}")
-        return ClaudeStatus(path, False, f"`claude auth status` failed (exit {result.returncode}): {output}")
-    if not data.get("loggedIn"):
+    status = ClaudeCli.auth_status(cwd=WORKING_DIR, timeout=AUTH_STATUS_TIMEOUT, binary=path)
+    if status.problem:
+        return ClaudeStatus(path, False, status.problem)
+    if not status.logged_in:
         if claude_api_key():
             info(f"Claude Code status: not logged in, {API_KEY_CONFIG_KEY} stands in ({path})")
             return ClaudeStatus(path, True, f"no login, using {API_KEY_CONFIG_KEY} (billed per token)", api_key=True)
         info(f"Claude Code status: not logged in and no {API_KEY_CONFIG_KEY} ({path})")
         return ClaudeStatus(path, False, NOT_LOGGED_IN_SHORT)
-    who = data.get("email") or data.get("authMethod") or "unknown account"
-    plan = data.get("subscriptionType") or data.get("apiProvider") or ""
-    detail = f"logged in as {who}" + (f" ({plan})" if plan else "")
+    plan = status.plan or status.provider
+    detail = f"logged in as {status.account or 'unknown account'}" + (f" ({plan})" if plan else "")
     trace(f"Claude Code status: {detail}, {path}")
     return ClaudeStatus(path, True, detail)
 
@@ -937,11 +922,20 @@ class CodeQualityMaintainer:
         return (f"the server runs {own}, a branch of this install's own, the nightly run waits until it is back on "
                 f"{CodeQualityMaintainer.target_branch()}")
 
+    @staticmethod
+    def plan_hold_reason() -> Optional[str]:
+        """Why the nightly run waits on a Claude plan near its limit (`PlanUsage.background_hold`):
+        its Claude Code runs draw on the windows the chat draws on. None on any other setup."""
+        from assistant.PlanUsage import CLAUDE_PLAN, PlanUsage
+        usage = PlanUsage.shared()
+        return usage.background_hold() if usage.route() == CLAUDE_PLAN else None
+
     def _execute_nightly_run(self, force=False, only=None):
         """The whole night, or with `only` (one of NIGHTLY_STEPS) that step alone. `force` is
-        //nightly: it runs with `self_improvement.nightly_runs` off, never with the integration off."""
-        reason = (self.unavailable_reason() if force else self.nightly_skip_reason()) or self.trial_skip_reason() \
-            or self.own_branch_skip_reason()
+        //nightly: it runs with `self_improvement.nightly_runs` off, never with the integration off,
+        and whatever the plan's limits stand at."""
+        reason = (self.unavailable_reason() if force else self.nightly_skip_reason() or self.plan_hold_reason()) \
+            or self.trial_skip_reason() or self.own_branch_skip_reason()
         if reason:
             info(f"CodeQualityMaintainer: skipping nightly run — {reason}")
             return

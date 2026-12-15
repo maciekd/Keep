@@ -2,7 +2,7 @@
 
 Keep can do all its thinking on a model running on your own hardware, so all private information stays on your machine. 
 
-On a Mac that can carry it, the installer asks where Keep should think and sets the local model up itself: choose **Local, automatic setup**. On any other machine, or for a model or server of your own, start on Claude and ask Keep to move you to local AI. Do that first, before you connect anything, and nothing sensitive leaves your machine.
+On a Mac that can carry it, the installer asks where Keep should think and sets the local model up itself: choose **I want local AI, set up for me**. On any other machine, or for a model or server of your own, start on Claude and ask Keep to move you to local AI, or choose **Custom setup** and write it into `config.yaml` yourself. Do that first, before you connect anything, and nothing sensitive leaves your machine.
 
 One line of `config.yaml`, `local_backend`, is the switch between the two.
 

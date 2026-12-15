@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch, MagicMock
 
 import pytest
 
+from assistant import Dashboard
 from common.AnthropicCostMonitor import AnthropicCostMonitor
 from interfaces.console.framework.TUIScreen import TUIScreen
 from interfaces.console.tabs.DashboardTab import DashboardTab
@@ -280,6 +281,7 @@ class TestTheMonitorFeedsTheRealCostCard:
         tab = DashboardTab.__new__(DashboardTab)   # no monitors started; the cost fields are the fetch's to set
         tab._cards = []
         tab._chart_pictures = {}
+        tab._plan = Dashboard.PlanBox("", [], "")   # on an API key, where this card is drawn
         _fetch_into(tab, _Api([_row(_day(1), "apikey_dev", "1240"), _row(_day(1), "apikey_prod", "320"),
                                _row(_day(0), "apikey_dev", "5000"), _row(_day(1), "apikey_idle", "20"),
                                _row(_day(9), "apikey_idle", "900"), _row(_day(40), "apikey_prod", "7000")],

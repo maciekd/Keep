@@ -34,6 +34,9 @@ api_keys:
   # https://platform.claude.com/settings/workspaces). A key with Scope Default workspace needs nothing here.
   anthropic_workspace: ""
   anthropic_admin: YOUR_ANTHROPIC_ADMIN_API_KEY_HERE  # For cost monitoring, create at console.anthropic.com > Settings > Admin Keys. Note that cost comes in with a days delay.
+  # Only with cloud_backend: claude_plan on a server where nobody can sign Claude Code in through a
+  # browser: the long-lived token `claude setup-token` prints on a machine that can (sk-ant-oat01-...).
+  # claude_code_oauth_token: ""
   gemini: YOUR_GEMINI_API_KEY_HERE  # video clips (the ai.video tier) run on Gemini by default; without the key videos stay undescribed
   elevenlabs: YOUR_ELEVENLABS_API_KEY_HERE
   grok: YOUR_GROK_API_KEY_HERE
@@ -575,6 +578,32 @@ wake_word_near_misses: [mission, missions, we shall]
 # `openai_compatible:` section. Videos are then left undescribed (no local backend has video
 # input). The assistant may flip it itself (config_set); takes effect on restart.
 local_backend: none
+
+# Which cloud AI the tiers run on while local_backend is none — what you already pay for decides:
+#   anthropic (the default): an Anthropic API key in api_keys.anthropic, billed per token. A Claude
+#     Max, Ultra or Team plan pays for it with its monthly API credits. The fastest setup and the
+#     most capable one: Opus for chat, Fable for the nightly memory curation.
+#   claude_plan: your Claude plan's own limits (Pro, Max, Team), no API key. Needs Claude Code
+#     installed on the server and signed in with the plan (run `claude` there, then /login). Opus
+#     chats, Sonnet reads pictures, Haiku describes the photo backlog; no Fable. A little slower per
+#     request, and the limits are the ones your own use of Claude draws on: background work waits
+#     while a window is nearly full. See the `claude_plan:` section below.
+#   openai: an OpenAI API key in api_keys.openai, billed per token. GPT-6.3 Astra chats, the smaller
+#     GPT-6 models read pictures and describe the photo backlog.
+#   chatgpt_plan: your ChatGPT plan's own limits (Plus, Pro, Business), no API key: a ChatGPT sign-in,
+#     made by the installer or later by the assistant's chatgpt_login (//chatgpt_login in a chat when
+#     no model answers). The same models as openai, and background work waits as on claude_plan.
+# An `ai.<tier>` block still decides its own tier, local_backend set to anything but none wins
+# over this key, and videos are described by Gemini on every setup. Takes effect on restart.
+cloud_backend: anthropic
+
+# The Claude plan route (cloud_backend: claude_plan). extra_usage: a Claude plan can pay for
+# use beyond its limits with usage credits, billed on top of the plan. never (the default): Keep
+# spends none — a full window refuses requests until it resets, a model the plan carries only
+# through credits (Fable) is not taken for a tier, and a request Claude Code reports as paid from
+# credits stops the ones after it. allow: Keep goes on, at your cost.
+claude_plan:
+  extra_usage: never
 
 # Ollama server used by every OllamaLLM tier. Optional — defaults to localhost.
 # An explicit base_url passed to OllamaLLM's constructor still wins over this.

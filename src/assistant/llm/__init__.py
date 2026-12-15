@@ -65,6 +65,90 @@ _TIER_DEFAULTS = {
 }
 
 
+def _preset(chat: tuple[str, str], stills: tuple[str, str], backlog: tuple[str, str]) -> dict:
+    """A cloud backend's tiers: `chat` for what a person or the house waits on and for the
+    curation, `stills` for a picture in a chat, a new photo and the cache audit, `backlog` for
+    the photo backfill. Video and the Claude Code runs stay what `_TIER_DEFAULTS` says."""
+    return {**{tier: chat for tier in ('fast', 'smart', 'autonomous_action', 'memory_curator')},
+            **{tier: stills for tier in ('vision', 'photo_indexing', 'cache_auditor')},
+            'photo_backfill': backlog}
+
+
+# What the root `cloud_backend` key puts in the place of `_TIER_DEFAULTS` (docs/plans/SUBSCRIPTIONS_PLAN.md):
+# `anthropic` is the table above. A plan route has no Fable — a Pro plan has none, and Claude
+# Code bills it to usage credits without asking — so its Claude Code runs are Opus's too.
+CLOUD_BACKENDS = {
+    'anthropic': {},
+    'claude_plan': {**_preset(('ClaudeCodeLLM', 'claude-opus-5-5'), ('ClaudeCodeLLM', 'claude-sonnet-5-5'),
+                              ('ClaudeCodeLLM', 'claude-haiku-5-5')),
+                    'code_quality': ('ClaudeLLM', 'claude-opus-5-5')},
+    'openai': _preset(('OpenAIResponsesLLM', 'gpt-6.3-astra'), ('OpenAIResponsesLLM', 'gpt-6.1-terra'),
+                      ('OpenAIResponsesLLM', 'gpt-6-luna')),
+    'chatgpt_plan': _preset(('ChatGPTPlanLLM', 'gpt-6.3-astra'), ('ChatGPTPlanLLM', 'gpt-6.1-terra'),
+                            ('ChatGPTPlanLLM', 'gpt-6-luna')),
+}
+# The backends whose requests draw on a subscription's limits instead of being billed.
+PLAN_BACKENDS = ('claude_plan', 'chatgpt_plan')
+_cloud_backend_warned: set[str] = set()
+
+
+def cloud_backend() -> str:
+    """The cloud setup the root `cloud_backend` key names: `anthropic` (the default — an API key,
+    today's tiers), `claude_plan` (a Claude plan's login through Claude Code), `openai` (an OpenAI
+    API key) or `chatgpt_plan` (a ChatGPT plan's login). A name none of them has is logged once
+    and means `anthropic`, so a typo costs the switch, not the start."""
+    value = str(config.get('cloud_backend', 'anthropic') or '').strip().lower() or 'anthropic'
+    if value in CLOUD_BACKENDS:
+        return value
+    if value not in _cloud_backend_warned:
+        _cloud_backend_warned.add(value)
+        error(f"cloud_backend: '{value}' is not a cloud backend ({', '.join(CLOUD_BACKENDS)}) — the Anthropic tiers stay")
+    return 'anthropic'
+
+
+def plan_backend() -> str | None:
+    """The plan route the tiers run on — `claude_plan` or `chatgpt_plan` — or None on an API key
+    or a local backend: whether there are limits to show and to give way to."""
+    backend = cloud_backend()
+    return backend if backend in PLAN_BACKENDS and not local_only_mode() else None
+
+
+def extra_usage_allowed() -> bool:
+    """Whether the Claude plan route may draw on paid usage credits: `claude_plan.extra_usage: allow`."""
+    return str(config.get('claude_plan.extra_usage', '') or '').strip().lower() == 'allow'
+
+
+# The Claude families a plan carries only through usage credits, billed without a question.
+PAID_ON_PLAN_FAMILIES = ('fable', 'mythos')
+
+
+def paid_on_plan(model) -> bool:
+    """Whether *model* on the Claude plan route would be billed to usage credits the owner has not
+    allowed: a Fable or Mythos model while `claude_plan.extra_usage` is not `allow`."""
+    return (cloud_backend() == 'claude_plan' and not extra_usage_allowed()
+            and any(family in str(model or '').lower() for family in PAID_ON_PLAN_FAMILIES))
+
+
+def plan_model_refusal(key: str, value: str) -> str | None:
+    """Why *value* is not written at *key*: a tier's model on the Claude plan route that the plan
+    pays for in usage credits, while `claude_plan.extra_usage` does not allow them. None for
+    every other key, value and setup."""
+    parts = key.split('.')
+    if len(parts) != 3 or parts[0] != 'ai' or parts[2] != 'model' or not paid_on_plan(value):
+        return None
+    if parts[1] != 'code_quality' and _configured_llm(parts[1])[0] != 'ClaudeCodeLLM':
+        return None
+    return (f"'{value}' is not taken for {key}: on a Claude plan that model is billed to usage credits. "
+            "claude_plan.extra_usage: allow lifts this.")
+
+
+def tier_default(tier: str) -> tuple[str, str | None]:
+    """The (class, model) a tier runs on with no `ai.<tier>` block: the `cloud_backend`'s
+    preset, else `_TIER_DEFAULTS`."""
+    preset = CLOUD_BACKENDS[cloud_backend()]
+    return preset.get(tier) or _TIER_DEFAULTS.get(tier, ('OllamaLLM', None))
+
+
 def content_blocks_contain_images(content) -> bool:
     """True if content is a content-block list holding at least one image block."""
     return isinstance(content, list) and any(
@@ -113,7 +197,8 @@ def local_only_mode() -> bool:
 def parse_llm_config(tier: str) -> tuple[str, str | None]:
     """Parse config for an LLM tier (e.g. 'fast', 'smart', 'cache_auditor'). Returns (class_name, model_or_None).
 
-    With `local_backend` set every tier (except code_quality) runs on the one local backend it
+    A tier without an `ai.<tier>` block runs on what the root `cloud_backend` key names for it
+    (see `cloud_backend`). With `local_backend` set every tier (except code_quality) runs on the one local backend it
     names — `ollama`, `ds4` or `openai` — regardless of its `ai.<tier>` block or cloud default: a tier already on that backend keeps its configured model, any other
     tier falls back to the backend's default model — a cloud model name means nothing there."""
     llm, model = _configured_llm(tier)
@@ -204,7 +289,7 @@ def _tier_block(tier: str):
 
 def _configured_llm(tier: str) -> tuple[str, str | None]:
     """The (class, model) the `ai.<tier>` block names, or the tier's cloud default."""
-    default_class, default_model = _TIER_DEFAULTS.get(tier, ('OllamaLLM', None))
+    default_class, default_model = tier_default(tier)
     cfg = _tier_block(tier)
     if cfg is None:
         return default_class, default_model

@@ -454,6 +454,10 @@ def expansion(monkeypatch):
     monkeypatch.setattr(store, "set_value", lambda key, raw: calls.set_value.append((key, raw)) or "ok")
     monkeypatch.setattr(IntegrationMonitor, "get_instance",
                         classmethod(lambda cls: SimpleNamespace(restart=lambda name: calls.restart.append(name) or {})))
+    # On an API key, whatever the install's config says: a test of a subscription sets `calls.plan`.
+    import assistant.llm
+    calls.plan = None
+    monkeypatch.setattr(assistant.llm, "plan_backend", lambda: calls.plan)
     return calls
 
 
@@ -476,6 +480,24 @@ class TestExpand:
         assert env.pipeline._expand(state, self.SUMMARY) is True
         assert expansion.set_value == [] and expansion.restart == []
         assert State.load(env.path).stage == Stage.DONE
+        assert "already set to reach 60 months back" in _rows(env.history)[0]
+
+    @pytest.mark.parametrize("plan", ["claude_plan", "chatgpt_plan"])
+    def test_on_a_subscription_the_horizon_is_not_widened_and_the_setup_is_done(self, env, expansion, plan):
+        """Three years of photos are thousands of calls out of the limits the owner's own use of
+        the plan draws on."""
+        expansion.plan = plan
+        env.backfill_months = 2
+        assert env.pipeline._expand(env.state_at(Stage.CURATING), self.SUMMARY) is True
+        assert expansion.set_value == [] and expansion.restart == []
+        assert State.load(env.path).stage == Stage.DONE
+        [row] = _rows(env.history)
+        assert "2 months" in row and PHOTOS_BACKFILL_KEY in row, "the row says how far it reaches and what widens it"
+
+    def test_on_a_subscription_a_horizon_already_wide_reads_as_on_a_key(self, env, expansion):
+        expansion.plan = "claude_plan"
+        env.backfill_months = 60
+        env.pipeline._expand(env.state_at(Stage.CURATING), self.SUMMARY)
         assert "already set to reach 60 months back" in _rows(env.history)[0]
 
     def test_an_unparsable_horizon_counts_as_the_default(self, env, expansion):

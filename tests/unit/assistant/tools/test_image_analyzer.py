@@ -293,3 +293,30 @@ class TestBackgroundAnalysis:
         assert result["short_description"] == "A cat"
         assert llm.think.call_count == 2
         assert all(call.kwargs["background"] is True for call in llm.think.call_args_list)
+
+    REPLY = json.dumps({"short_description": "A cat", "detailed_description": "A cat on a chair"})
+
+    @staticmethod
+    def _backgrounds(llm) -> list:
+        return [call.kwargs["background"] for call in llm.think.call_args_list]
+
+    def test_a_picture_refused_as_background_work_is_asked_once_more_as_an_ordinary_request(self):
+        """A plan near its limit holds the photo backlog; a picture somebody sent is not the
+        backlog and would otherwise never be described."""
+        from assistant.llm.AbstractLLM import LLMUnavailable
+        analyzer, llm = _analyzer_with_reply(LLMUnavailable("background work waits until 14:20"), self.REPLY)
+        assert analyzer.analyze(b"jpeg")["short_description"] == "A cat"
+        assert self._backgrounds(llm) == [True, False]
+
+    def test_a_backend_that_refuses_the_ordinary_request_too_ends_the_analysis_without_a_third_asking(self):
+        from assistant.llm.AbstractLLM import LLMUnavailable
+        analyzer, llm = _analyzer_with_reply(LLMUnavailable("held"), LLMUnavailable("the weekly limit is reached"),
+                                             self.REPLY)
+        assert analyzer.analyze(b"jpeg") is None
+        assert self._backgrounds(llm) == [True, False]
+
+    def test_a_preemption_before_the_refusal_is_still_resent_as_background(self):
+        from assistant.llm.AbstractLLM import LLMPreempted, LLMUnavailable
+        analyzer, llm = _analyzer_with_reply(LLMPreempted("evicted"), LLMUnavailable("held"), self.REPLY)
+        assert analyzer.analyze(b"jpeg")["short_description"] == "A cat"
+        assert self._backgrounds(llm) == [True, True, False]

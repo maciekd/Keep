@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 
 from common import Platform
 from common.logging import info, error, trace, fine
-from ..llm.AbstractLLM import LLMPreempted
+from ..llm.AbstractLLM import LLMPreempted, LLMUnavailable
 
 DESCRIPTION_PROMPT_SYSTEM = """You are an image analyst. Analyze the provided image and return a JSON object with these keys:
 - "short_description": A concise 1-sentence description (max 50 chars)
@@ -201,13 +201,23 @@ class ImageAnalyzer:
         """Photo descriptions are background work: a local backend runs them while idle and
         evicts one when a user request arrives — then the same image is simply resent."""
         preempted = 0
+        background = True
         while True:
             try:
                 return self.llm.think(system_message=system, user_message=DESCRIPTION_PROMPT_USER,
-                                      images=[jpeg_bytes], background=True)
+                                      images=[jpeg_bytes], background=background)
             except LLMPreempted:
                 preempted += 1
                 trace(f"ImageAnalyzer: analysis preempted by a user request ({preempted}x), resending when idle")
+            except LLMUnavailable as e:
+                # A plan near its limit holds background work (`PlanUsage.background_hold`), and that
+                # is the photo backlog's to wait for: a picture somebody sent is described now or
+                # never. Asked once more as an ordinary request; a backend that refuses those too
+                # raises again.
+                if not background:
+                    raise
+                background = False
+                trace(f"ImageAnalyzer: refused as background work ({e}) — asking once more as an ordinary request")
 
     @staticmethod
     def format_description(result: dict) -> str:

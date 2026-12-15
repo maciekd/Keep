@@ -60,6 +60,7 @@ class DashboardTab(TabView):
         self._feeds = Dashboard.FeedsBox([], "0")
         self._integrations = Dashboard.IntegrationsBox([], 0, 0)
         self._prompt = Dashboard.PromptBox([], "", False)
+        self._plan = Dashboard.PlanBox("", [], "")
         self._cards: List[Tuple[int, int, int, int]] = []
         self._chart_pictures: Dict[str, ChartPicture] = {}
 
@@ -125,6 +126,7 @@ class DashboardTab(TabView):
         self._feeds = Dashboard.feeds()
         self._integrations = Dashboard.integrations()
         self._prompt = Dashboard.prompt(self.console.prompt_manager)
+        self._plan = Dashboard.plan()
         self._sample_cpu()
         y = self._draw_header(screen, Board.LEFT, CONTENT_TOP) + 1
 
@@ -960,8 +962,27 @@ class DashboardTab(TabView):
     KEY_COLORS = [Theme.COLOR_CYAN, Theme.COLOR_PURPLE, Theme.COLOR_YELLOW, Theme.COLOR_GREEN, Theme.COLOR_PINK,
                         Theme.COLOR_ORANGE]
 
+    PLAN_COLORS = {Dashboard.USAGE_HOT: Theme.COLOR_RED, Dashboard.USAGE_WARM: Theme.COLOR_YELLOW,
+                   Dashboard.USAGE_OK: Theme.COLOR_CYAN}
+
+    def _draw_plan_panel(self, screen: TUIScreen, x: int, y: int, width: int, box_h: int):
+        """The subscription's limits (`Dashboard.plan`), where the API cost stands on a key."""
+        box = self._plan
+        Tile.draw_card(screen, self._cards, x, y, width, box_h, f"Plan  {box.name}")
+        rows = [MeterRow(row.name, f"{row.value:>4}", row.share, self.PLAN_COLORS[row.state],
+                         note=f"resets {row.resets}" if row.resets else "") for row in box.rows]
+        Board.draw_meter_rows(screen, x, y, width, box_h, rows)
+        note_y = y + Tile.CARD_TOP + len(rows)
+        if box.note and note_y < y + box_h - 1:
+            screen.set_color(Theme.COLOR_DIM)
+            screen.write_at(x + 2, note_y, fit(box.note, width - 4))
+            screen.reset_color()
+
     def _draw_cost_chart(self, screen: TUIScreen, x: int, y: int, width: int, box_h: int):
         if box_h < 6 or width < 30:
+            return
+        if self._plan.name:
+            self._draw_plan_panel(screen, x, y, width, box_h)
             return
 
         keys = self.cost_keys
