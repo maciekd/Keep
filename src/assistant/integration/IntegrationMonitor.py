@@ -162,7 +162,7 @@ class IntegrationMonitor:
             return integration
         if not cls.enabled(self._config_manager):
             integration = DisabledIntegration(cls)
-            info(f"Integration '{integration.name}' disabled (not in enabled_integrations) — not built")
+            info(f"Integration '{integration.name}' disabled in config.yaml — not built")
             with self._lock:
                 self._integrations[integration.name] = integration
                 self._restartable[integration.name.lower()] = (cls, start)

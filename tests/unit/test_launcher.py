@@ -35,7 +35,11 @@ def telegram_only_config():
         'interfaces.app.enabled': False,
         'telegram_bot.bot_token': 'test-token',
     }
-    with patch.object(config, 'get', side_effect=lambda key, default=None: overrides.get(key, real_get(key, default))):
+    # The IntegrationMonitor reads a ConfigManager of its own, which would answer with the install's config.yaml, and
+    # an earlier test may have left one: a fresh monitor over the patched config.
+    with patch.object(config, 'get', side_effect=lambda key, default=None: overrides.get(key, real_get(key, default))), \
+         patch('assistant.integration.IntegrationMonitor.ConfigManager', return_value=config), \
+         patch('assistant.integration.IntegrationMonitor.IntegrationMonitor._instance', None):
         yield
 
 
