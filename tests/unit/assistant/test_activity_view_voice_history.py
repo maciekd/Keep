@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from assistant.ActivityView import VOICE, ActivityView
+from assistant.agents.AutonomousActionManager import AutonomousActionManager
 from assistant.ChannelProfile import SOURCE_APP, SOURCE_VOICE
 from assistant.prompt.MessageHistory import MessageHistory
 from tests.unit.assistant.activity_fakes import KINDS, MINUTE, NOW, own_timeline
@@ -54,6 +55,17 @@ def spoken(history, minutes_ago: float, words: str, *rounds: str, who: str = "ma
     return at
 
 
+def checked(history, *rounds: str):
+    """An autonomous check as `AutonomousActionManager` stores one, seconds after the last
+    request: its opening row, then each round's reply behind the note of the round before."""
+    history.add_command_result(AutonomousActionManager._opening_note(None, None))
+    first, *more = rounds
+    history.add_exchange(None, None, first)
+    for reply in more:
+        history.add_command_result(AutonomousActionManager._round_note(["get_news()"]))
+        history.add_exchange(None, None, reply)
+
+
 def opened(view) -> dict:
     (row,) = view.page(kind=VOICE)["rows"]
     return view.detail(row["id"])
@@ -89,6 +101,17 @@ class TestATalkTheHistoryWrote:
         spoken(history, 6, "Is the sauna on?", "It is.")
         spoken(history, 5.9, "and the pool?", 'get_temperature("Pool")', "The pool is off.", source=SOURCE_APP, place=None)
         assert shown(opened(view)["items"]) == [("user", "Is the sauna on?"), ("assistant", "It is.")]
+
+    def test_what_a_check_did_right_after_is_none_of_what_keep_said(self, history, view):
+        spoken(history, 6, "Is the sauna on?", 'get_temperature("Sauna")', "It is.")
+        alone = shown(opened(view)["items"])
+        checked(history, 'post_message("owner", "The ferry is late.")', "The ferry was said.")
+        assert shown(opened(view)["items"]) == alone
+
+    def test_a_check_right_after_a_talk_does_not_make_it_a_misfire(self, history, view):
+        spoken(history, 6, "Is the sauna on?", "It is.")
+        checked(history, 'false_positive("nothing new")')
+        assert [row["title"] for row in view.page(kind=VOICE)["rows"]] == ["Is the sauna on?"]
 
     def test_the_row_says_who_spoke_and_where_the_history_put_them(self, history, view):
         spoken(history, 6, "Is the sauna on?", "It is.", who="charlotte", place="Sauna")
