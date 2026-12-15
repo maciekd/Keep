@@ -1841,7 +1841,7 @@ class TestPhotoProcessorFindUnprocessed:
     the SQL's ZSAVEDASSETTYPE filter, not from the GUID-less deferral in the row loop."""
 
     @staticmethod
-    def _make_photos_db(tmp_path):
+    def _make_photos_db(tmp_path, album_entity=33):
         db_path = str(tmp_path / "Photos.sqlite")
         conn = sqlite3.connect(db_path)
         conn.execute(
@@ -1851,7 +1851,12 @@ class TestPhotoProcessorFindUnprocessed:
             "ZMASTER INTEGER, ZSAVEDASSETTYPE INTEGER, ZFAVORITE INTEGER, ZDURATION REAL, "
             "ZHIDDEN INTEGER)")
         conn.execute("CREATE TABLE ZCLOUDMASTER (Z_PK INTEGER, ZCLOUDMASTERGUID TEXT)")
-        conn.execute("CREATE TABLE Z_33ASSETS (Z_3ASSETS INTEGER, Z_33ALBUMS INTEGER)")
+        # Core Data's other tables of an asset relation, which are not the albums' members.
+        conn.execute(f"CREATE TABLE Z_{album_entity - 1}KEYASSETS "
+                     f"(Z_{album_entity - 1}ALBUMSBEINGKEYASSETS INTEGER, Z_3KEYASSETS INTEGER)")
+        conn.execute("CREATE TABLE Z_3MEMORIESBEINGCURATEDASSETS (Z_3CURATEDASSETS INTEGER)")
+        conn.execute(f"CREATE TABLE Z_{album_entity}ASSETS (Z_{album_entity}ALBUMS INTEGER, "
+                     f"Z_3ASSETS INTEGER, Z_FOK_3ASSETS INTEGER)")
         conn.execute("CREATE TABLE ZGENERICALBUM (Z_PK INTEGER, ZTITLE TEXT)")
         return conn, db_path
 
@@ -1969,20 +1974,55 @@ class TestPhotoProcessorFindUnprocessed:
         assert [r["uuid"] for r in rows] == ['uuid-fav']
 
     @pytest.mark.unit
-    def test_album_variant_excludes_syndication(self, tmp_path):
-        conn, db_path = self._make_photos_db(tmp_path)
+    @pytest.mark.parametrize("entity", [33, 34])
+    def test_album_variant_excludes_syndication(self, tmp_path, entity):
+        conn, db_path = self._make_photos_db(tmp_path, album_entity=entity)
         self._insert_asset(conn, 1, 'uuid-in-album', 100.0, 'G-ALBUM')
         self._insert_asset(conn, 2, 'uuid-elsewhere', 200.0, 'G-ELSEWHERE')
         self._insert_asset(conn, 3, 'uuid-album-synd', 300.0, 'G-ALBUM-SYND', saved_type=12)
         conn.execute("INSERT INTO ZGENERICALBUM VALUES (50, 'Trip')")
-        conn.execute("INSERT INTO Z_33ASSETS VALUES (1, 50)")
-        conn.execute("INSERT INTO Z_33ASSETS VALUES (3, 50)")
+        conn.execute(f"INSERT INTO Z_{entity}ASSETS VALUES (50, 1, NULL)")
+        conn.execute(f"INSERT INTO Z_{entity}ASSETS VALUES (50, 3, NULL)")
         conn.commit()
         conn.close()
 
         rows, _ = self._find(db_path, set(), album="Trip")
 
         assert [r["uuid"] for r in rows] == ['uuid-in-album']
+
+    @staticmethod
+    def _albums_of(db_path, uuid):
+        from integrations.photos.PhotoProcessor import PhotoProcessor
+        with patch('integrations.photos.PhotoProcessor.PHOTOS_SQLITE_PATH', db_path):
+            return PhotoProcessor._get_albums(uuid)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("entity", [33, 34])
+    def test_the_albums_of_a_photo_whatever_number_the_macos_release_gave_the_table(self, tmp_path, entity):
+        conn, db_path = self._make_photos_db(tmp_path, album_entity=entity)
+        self._insert_asset(conn, 1, 'uuid-trip', 100.0, 'G-TRIP', favorite=1)
+        self._insert_asset(conn, 50, 'uuid-none', 200.0, 'G-NONE')    # the album's own key, as an asset
+        conn.execute("INSERT INTO ZGENERICALBUM VALUES (50, 'Trip')")
+        conn.execute("INSERT INTO ZGENERICALBUM VALUES (51, NULL)")
+        conn.execute(f"INSERT INTO Z_{entity}ASSETS VALUES (50, 1, NULL)")
+        conn.execute(f"INSERT INTO Z_{entity}ASSETS VALUES (51, 1, NULL)")
+        conn.commit()
+        conn.close()
+
+        assert self._albums_of(db_path, 'uuid-trip') == "Favorites, Trip"
+        assert self._albums_of(db_path, 'uuid-none') == ""
+
+    @pytest.mark.unit
+    def test_a_library_without_the_album_table_still_says_what_is_a_favorite(self, tmp_path):
+        conn, db_path = self._make_photos_db(tmp_path)
+        conn.execute("DROP TABLE Z_33ASSETS")
+        self._insert_asset(conn, 1, 'uuid-fav', 100.0, 'G-FAV', favorite=1)
+        conn.commit()
+        conn.close()
+
+        assert self._albums_of(db_path, 'uuid-fav') == "Favorites"
+        rows, message = self._find(db_path, set(), album="Trip")
+        assert rows == [] and message
 
     @pytest.mark.unit
     def test_videos_included_with_kind_and_duration(self, tmp_path):

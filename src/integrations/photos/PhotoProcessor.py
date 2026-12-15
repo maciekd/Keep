@@ -129,11 +129,31 @@ JOIN ZASSET ON ZASSET.Z_PK = ZDETECTEDFACE.ZASSETFORFACE
 WHERE ZASSET.ZCLOUDASSETGUID IS NOT NULL AND ZPERSON.ZDISPLAYNAME IS NOT NULL AND ZPERSON.ZDISPLAYNAME != ''
 """
 
+_ALBUM_TABLE = re.compile(r"Z_\d+ASSETS")
+_ALBUM_COLUMN = re.compile(r"Z_\d+ALBUMS")
+_ASSET_COLUMN = re.compile(r"Z_\d+ASSETS")
+
+
+def album_members(conn: sqlite3.Connection) -> Optional[str]:
+    """The table of which asset is in which album, as a FROM item with the columns `album` and
+    `asset`; None when the library has none. Core Data numbers its names by entity, and a macOS
+    release that adds an entity moves them: Z_33ASSETS on macOS 26, Z_34ASSETS on 27."""
+    for (table,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        if not _ALBUM_TABLE.fullmatch(table):
+            continue
+        columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+        album = next((c for c in columns if _ALBUM_COLUMN.fullmatch(c)), None)
+        asset = next((c for c in columns if _ASSET_COLUMN.fullmatch(c)), None)
+        if album and asset:
+            return f"(SELECT {album} AS album, {asset} AS asset FROM {table})"
+    return None
+
+
 ALBUMS_QUERY = """
 SELECT DISTINCT g.ZTITLE
-FROM Z_33ASSETS za
-JOIN ZGENERICALBUM g ON g.Z_PK = za.Z_33ALBUMS
-JOIN ZASSET a ON a.Z_PK = za.Z_3ASSETS
+FROM {members} za
+JOIN ZGENERICALBUM g ON g.Z_PK = za.album
+JOIN ZASSET a ON a.Z_PK = za.asset
 WHERE a.ZUUID = ? AND g.ZTITLE IS NOT NULL
 """
 
@@ -604,12 +624,16 @@ class PhotoProcessor:
                     ORDER BY a.ZDATECREATED DESC
                 """)
             elif album:
+                members = album_members(conn)
+                if members is None:
+                    info("Photos: the library has no table of album members Keep knows — no album can be read")
+                    return [], "The albums of this Photos library cannot be read"
                 cursor.execute(f"""
                     SELECT {ASSET_COLUMNS}
                     FROM ZASSET a
                     LEFT JOIN ZCLOUDMASTER m ON m.Z_PK = a.ZMASTER
-                    JOIN Z_33ASSETS za ON za.Z_3ASSETS = a.Z_PK
-                    JOIN ZGENERICALBUM g ON g.Z_PK = za.Z_33ALBUMS
+                    JOIN {members} za ON za.asset = a.Z_PK
+                    JOIN ZGENERICALBUM g ON g.Z_PK = za.album
                     WHERE {kind_filter} AND a.ZTRASHEDSTATE = 0 AND g.ZTITLE = ?
                       AND a.ZSAVEDASSETTYPE != {SYNDICATION_SAVED_ASSET_TYPE}
                     ORDER BY a.ZDATECREATED DESC
@@ -1332,8 +1356,13 @@ class PhotoProcessor:
             conn = sqlite3.connect(f"file:{PHOTOS_SQLITE_PATH}?mode=ro", uri=True)
             try:
                 cursor = conn.cursor()
-                cursor.execute(ALBUMS_QUERY, (uuid,))
-                names = [row[0] for row in cursor.fetchall()]
+                members = album_members(conn)
+                if members is None:
+                    info("Photos: the library has no table of album members Keep knows — indexing without album names")
+                    names = []
+                else:
+                    cursor.execute(ALBUMS_QUERY.format(members=members), (uuid,))
+                    names = [row[0] for row in cursor.fetchall()]
                 cursor.execute("SELECT ZFAVORITE FROM ZASSET WHERE ZUUID = ?", (uuid,))
                 fav_row = cursor.fetchone()
                 if fav_row and fav_row[0] == 1:
