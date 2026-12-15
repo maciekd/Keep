@@ -32,7 +32,9 @@ Development happens on `master`; installs track the `release` branch. `scripts/r
 `src/common/Version.py`) — that is the whole release. The tag is signed (`git tag -s`, an SSH key in the
 maintainer's 1Password) and an install moves to a release only when the tag on the tip of `release` verifies
 against `res/release_signers` as the running code has it (`common/SignedRelease.py`); a new signing key is
-added by a release signed with the old one. The readme's install command fetches `install.sh` from `release`;
+added by a release signed with the old one. The script also puts the version on
+GitHub's Releases page with its tag's note, in place of the same day's earlier ones. The readme's install
+command fetches `install.sh` from `release`;
 with `KEEP_ROLE=imessage_satellite` in front of `bash` the same installer makes an iMessage satellite instead.
 The same command installs a Linux server (Ubuntu, Debian — `docs/plans/LINUX_PLAN.md`; new, not yet proven on a
 real machine): each Linux step stands beside the Mac's behind `linux` (`KEEP_OS` overrides `uname -s` for the

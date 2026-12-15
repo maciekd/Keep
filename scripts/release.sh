@@ -33,6 +33,9 @@
 # The commits listed and summarised reach back to the last release tagged on an earlier day,
 # not merely to the previous release: installs update nightly, so a household that gets the
 # evening release never saw the midday one, and its note has to cover the whole day.
+#
+# The version then goes on GitHub's Releases page with the note of its tag, in place of the ones
+# released earlier the same day, which the note covers. That step failing leaves the release as it is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -79,6 +82,21 @@ $log"
 
   claude -p "$prompt" --allowedTools 'Bash(git show:*) Bash(git log:*) Bash(git diff:*) Read Grep' < /dev/null \
     || echo "claude failed — the tag gets no what's new." >&2
+}
+
+github_release() {  # $1: a pushed release tag
+  local publish="gh release create $1 --verify-tag --title 'Keep $1' --notes-file -"
+  if ! git tag -l --format='%(contents:body)' "$1" \
+      | gh release create "$1" --verify-tag --title "Keep $1" --notes-file -; then
+    echo "$1 is released but not on GitHub's Releases page. To put it there:" >&2
+    echo "  git tag -l --format='%(contents:body)' $1 | $publish" >&2
+    return 0
+  fi
+  local day tag
+  while read -r day tag; do
+    [ "$day" = "$today" ] && [ "$tag" != "$1" ] || continue
+    gh release delete "$tag" --yes >/dev/null 2>&1 && echo "Took $tag, from earlier today, off the Releases page." || true
+  done < <(git for-each-ref 'refs/tags/v*' --format='%(taggerdate:format-local:%Y-%m-%d) %(refname:short)')
 }
 
 dry_run=false
@@ -201,4 +219,5 @@ if ! git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$version"; then
 fi
 rm -f "$signers"
 git push origin "$commit:refs/heads/release" "refs/tags/$version"
+github_release "$version"
 echo "Done: release is $version — installs pick it up on their next restart_server."
