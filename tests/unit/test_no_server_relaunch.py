@@ -366,3 +366,14 @@ def test_the_real_browser_is_never_built():
     with pytest.raises(RuntimeError, match="Chrome"):
         WebAccess()
     assert WebAccess._instance is None
+
+
+@pytest.mark.unit
+def test_no_page_is_fetched_over_the_network():
+    """WebAccess reads every failure of a fetch as "no answer", so a test that reached the real
+    `curl_cffi` passed whatever the network said — and hung where its streamed request did."""
+    from assistant.tools.WebAccess import WebAccess
+    wa = WebAccess.__new__(WebAccess)
+    for fetch in (wa._fetch_image, wa._fetch_via_curl_cffi):
+        with pytest.raises(pytest.fail.Exception, match="network"):
+            fetch("https://example.com/harbour.jpg")

@@ -278,6 +278,21 @@ def _no_real_browser(self):
 
 _WebAccess.__init__ = _no_real_browser
 
+# WebAccess's fetches outside the browser go through `curl_cffi.requests.get`, and the code around
+# each catches every Exception: a test that reached one for real asked the address it was given
+# (example.com answers) and passed either way. The cascade tests of `fetch_webpage` did, through
+# the picture fetch (2026-12-15) — and a streamed request of curl_cffi never returns when the
+# transfer is over before its caller is scheduled again, which hung a loaded run. `pytest.fail`
+# is no Exception, so the refusal fails the test instead of being read as "no answer".
+import curl_cffi.requests as _curl_cffi_requests
+
+
+def _no_real_fetch(url, *args, **kwargs):
+    pytest.fail(f"a unit test tried to fetch {url} over the network")
+
+
+_curl_cffi_requests.get = _no_real_fetch
+
 
 @pytest.fixture(autouse=True)
 def integrations_enabled_unless_said_otherwise():
