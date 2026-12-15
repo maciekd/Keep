@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from assistant import MemoryFile, WatchList
+from assistant import MemoryFile, MemoryGrowth, WatchList
 from assistant import MemoryView as view_module
 from assistant.Memos import Memos
 from assistant.MemoryView import MemoryView
@@ -56,6 +56,7 @@ def memory(tmp_path, monkeypatch):
     """A view over a memory folder of the test's own, with something in each part and a vaulted number."""
     monkeypatch.setattr(MemoryFile, "MEMORY_FILE", str(tmp_path / "memory" / "bank.md"))
     monkeypatch.setattr(view_module, "MEMORY_LOG_DIR", tmp_path / "log" / "memory")
+    monkeypatch.setattr(MemoryGrowth, "LOG_DIR", tmp_path / "log" / "memory")
     for cls, folder in ((Procedures, "procedures"), (Memos, "memos")):
         monkeypatch.setattr(cls, "DIR", tmp_path / "memory" / folder)
         monkeypatch.setattr(cls, "LOG_DIR", tmp_path / "log" / "memory" / folder)

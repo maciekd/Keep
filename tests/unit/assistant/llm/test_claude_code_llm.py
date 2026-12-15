@@ -305,7 +305,7 @@ class TestRequestLayout:
         model = llm()
         model.create_completion(HISTORY)
         first = option(children.commands[0], "--system-prompt-file")
-        old = real_time.time() - ClaudeCodeLLM.SYSTEM_FILE_KEEP_SECONDS - 60
+        old = NOW - ClaudeCodeLLM.SYSTEM_FILE_KEEP_SECONDS - 60
         os.utime(first, (old, old))
         model.create_completion([{"role": "system", "content": "New rules."}] + HISTORY[1:])
         assert not os.path.exists(first)
