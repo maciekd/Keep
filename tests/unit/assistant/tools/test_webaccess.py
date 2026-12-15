@@ -623,6 +623,9 @@ class TestFetchWebpageFallback:
                 pass
             return None
         wa._loop_thread.submit = Mock(side_effect=_submit)
+        # A page Chrome could not read is asked for once more as a picture, over the network:
+        # the address answers with none.
+        wa._fetch_image = Mock(return_value=None)
         return wa
 
     @patch.object(WebAccess, '_fetch_via_curl_cffi')
