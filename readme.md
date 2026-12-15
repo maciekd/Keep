@@ -15,8 +15,6 @@ Your personal digital assistant
 
 <h3 align="center">Keep</h3>
 
-Keep is a self-hosted harness for a reliable and robust digital assistant.
-
 <b>Refined over two years of daily use in real homes:</b>
 * The family's flight was delayed. Keep told them about EU261, filed the claim minutes after landing and chased the airline for months until it was granted: €1,600 back.
 * The fridge technician came while the family was in Italy. Keep unlocked the door and watched the cameras until the van left.   
