@@ -1669,6 +1669,44 @@ class TestCommandProcessorSensitiveGate:
         assert approval_calls[0]["details"] == "Anna, are you home?"
         assert run_calls == [("send_imessage", ["Anna, are you home?"])]
 
+    def test_the_model_hears_that_an_approved_command_ran(self, monkeypatch):
+        # 2026-12-15: the mail went out on the user's approval and the model, told nothing,
+        # could only promise to look in Sent. The note brings the round back without an error.
+        processor, _, _, _ = self._run_with_decision("approve", monkeypatch)
+        assert "send_imessage" in processor.command_reply and "approved" in processor.command_reply
+        assert "are you home" not in processor.command_reply
+        assert processor.command_reply_contains_error is False
+
+    def test_an_approved_command_handed_to_the_background_is_not_said_to_have_run(self, monkeypatch):
+        def approve_and_hand_off(processor, dialog_manager, probe):
+            processor.commands.background_submitted = Mock(side_effect=[0, 1])
+            return "approve"
+
+        processor, _, _, _ = self._run_with_decision(approve_and_hand_off, monkeypatch)
+        assert "approved" in processor.command_reply and "has run" not in processor.command_reply
+
+    def test_an_approved_command_that_fails_is_an_error_and_no_approval_note(self, monkeypatch):
+        def approve_then_fail(processor, dialog_manager, probe):
+            processor.commands.run = lambda command, params: "send_imessage failed: Messages is closed"
+            return "approve"
+
+        processor, _, _, _ = self._run_with_decision(approve_then_fail, monkeypatch)
+        assert processor._notes == []
+        assert "Messages is closed" in processor.command_reply
+        assert processor.command_reply_contains_error is True
+
+    def test_a_denied_command_is_reported_as_denied_alone(self, monkeypatch):
+        processor, _, _, _ = self._run_with_decision("deny", monkeypatch)
+        assert processor._notes == []
+        assert "denied" in processor.command_reply
+
+    def test_an_approved_restart_calls_the_model_for_nothing(self, monkeypatch):
+        # The server is about to relaunch: a round started for the note would die with it.
+        processor, run_calls, _, _ = self._run_with_decision("approve", monkeypatch, params=[""],
+                                                             command="restart_server")
+        assert [name for name, _ in run_calls] == ["restart_server"]
+        assert processor.command_reply is None
+
     @pytest.mark.parametrize("command, params", [
         ("report_issue", ["The lights stayed on after 'släck allt' at 22:10"]),
         ("pr_feedback", ["12", "tested, the dimmer still jumps"]),

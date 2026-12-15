@@ -253,7 +253,7 @@ class CommandProcessor:
                 self.debug(f"Cleaned parameters: {params_display}")
                 self.last_dispatched_display = self._label(command_name, params_display)
 
-                blocked = False
+                blocked = approved = False
                 if unreadable:
                     self.append_command_reply(unreadable)
                     blocked = True
@@ -267,6 +267,7 @@ class CommandProcessor:
                 elif (not self.test_mode_dont_actually_execute_commands
                         and self.commands.is_sensitive(command_name)):
                     blocked = self._gate_sensitive_command(command_name, params, dialog_manager)
+                    approved = not blocked
 
                 if blocked:
                     pass  # error already appended; skip execution and the echo
@@ -293,8 +294,11 @@ class CommandProcessor:
                         self.append_command_reply(error_msg)
                     else:
                         self.executed_commands.append(f"{command_name}({params_display})")
-                        if self.commands.background_submitted() == handed_off:
+                        silent = self.commands.background_submitted() == handed_off
+                        if silent:
                             self.silent_commands.append(command_name)
+                        if approved:
+                            self._report_approval(command_name, ran=silent)
 
                 if command_name:
                     observers().on_command_ran(command_name, params_display)
@@ -403,7 +407,16 @@ class CommandProcessor:
         if callable(started):
             started(command_name)
 
-    # Runs on: command worker thread. Blocks until the user approves/denies via the chat
+    # Runs on: command worker thread, after an approved command ran without an error. The
+    # model wrote its reply before the card was answered: the note brings it round again
+    # (and stands in the history), so it can say what happened without looking it up.
+    def _report_approval(self, command_name: str, ran: bool):
+        if not self.commands.reports_approval(command_name):
+            trace(f"Approved '{command_name}' relaunches the server — no note of the approval for the model.")
+            return
+        info(f"Telling the model that '{command_name}' was approved" + (" and has run." if ran else "; its result follows."))
+        self.add_note(f"The user approved `{command_name}`" + (" and it has run." if ran else "."))
+
     # buttons — asked in the chat the request came from, so another person's chat never
     # sees it (or the request times out / approval channel is unavailable). On non-approve
     # outcomes, appends an explanatory error to command_reply so the LLM sees it, and
