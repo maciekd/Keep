@@ -74,6 +74,13 @@ class TestTheEntryNamed:
         notes = Subjects.resolve(NOTES, memory)
         assert notes.name not in notes.told and "notes" in notes.told
 
+    def test_what_stands_above_the_first_section_is_named_as_the_top_and_as_no_section(self, memory):
+        MemoryFile.write("Four people and a cat live here.\n\n# People\n- Marcus\n\n# Rules\nQuiet.\n", MemoryFile.MEMORY_FILE)
+        (top,) = [row for row in memory.snapshot()["bank"]["rows"] if row["kind"] == "top"]
+        subject = Subjects.resolve(f"memory/bank/{top['id']}", memory)
+        assert subject.name == top["name"] and "memory bank" in subject.told
+        assert "section" not in subject.told and "People" not in subject.told and "cat" not in subject.told
+
     def test_the_turn_is_told_which_entry_and_nothing_of_what_it_holds(self, memory):
         told = Subjects.resolve(MEMO, memory).told
         assert "Barolo" not in told and "\n" not in told
