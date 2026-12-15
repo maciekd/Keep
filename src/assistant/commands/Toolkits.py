@@ -380,9 +380,8 @@ def approval_passage(toolkit: Toolkit) -> str:
     if not gated:
         return ""
     trace(f"Toolkit {toolkit.name}: {', '.join(gated)} named as needing the user's approval")
-    return ("\n### Approval\n" + ", ".join(f"`{c}`" for c in gated) + ": the user is shown what the command is about "
-            "to do and it runs only once they approve — never ask for a go-ahead in the chat first. What they "
-            "answered arrives in the next round.\n")
+    return ("\n### Approval\n" + ", ".join(f"`{c}`" for c in gated)
+            + ": approval dialog will be shown for the user with the entire contents of the command\n")
 
 
 def render_sections(toolkit: Toolkit, contents: dict[str, str]) -> str:

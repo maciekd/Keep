@@ -135,8 +135,6 @@ class Commands:
     BROWSE_ACT_ARGUMENTS_ERROR = ("ERROR: browse_act takes one spec — '3', '3=value' or '3=a; 4=b; 5'. "
                                   "Nothing was done.")
     APPROVE_GUARDED_KEY = "approve_guarded_commands"
-    # Approved, these relaunch the server: the model is not called again to hear of the approval.
-    RELAUNCHING_COMMANDS = frozenset({"restart_server", "try_pull_request", "leave_own_branch", "restore_backup"})
     # What the approval prompt shows under the title when the command has no parameters
     # to preview — the user should know what saying yes does before the screen goes blank.
     APPROVAL_NOTES = {
@@ -2814,11 +2812,6 @@ class Commands:
         for owner in (cls, *CommandSet.discover()):
             names |= owner.SENSITIVE_COMMANDS | (owner.GUARDED_COMMANDS if guarded else frozenset())
         return frozenset(names)
-
-    def reports_approval(self, command_name: str) -> bool:
-        """Whether the model hears that the user approved the command, in a round of its own
-        when nothing else comes back: not for one whose approval ends the process."""
-        return command_name not in self.RELAUNCHING_COMMANDS
 
     def approval_note(self, command_name: str) -> str:
         return self._owner(command_name).APPROVAL_NOTES.get(command_name, "")
