@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from assistant import MemoryFile, MemoryGrowth
-from common import Axis
+from common import AnthropicCost, Axis
 from interfaces.console.framework.TUIScreen import Color, TUIScreen
 from interfaces.console import Theme
 from interfaces.console.tabs.DashboardTab import DashboardTab
@@ -561,12 +561,11 @@ class TestCostSummary:
     @staticmethod
     def tab():
         tab = make_tab()
-        tab.cost_date_strs = ["2026-10-17", "2026-10-18", "2026-10-19"]
-        tab.daily_costs = {"2026-10-17": {"ws-alpha": 9.0, "ws-beta": 9.0},
-                           "2026-10-18": {"ws-alpha": 12.4, "ws-beta": 3.2},
-                           "2026-10-19": {"ws-alpha": 50.0, "ws-beta": 60.0}}
-        tab.cost_keys = ["ws-alpha", "ws-beta"]
-        tab.total_cost_30d = 321.7
+        tab._cost = AnthropicCost.Reading(
+            tuple(date(2026, 10, day) for day in (17, 18, 19)), ("ws-alpha", "ws-beta"),
+            {"2026-10-17": {"ws-alpha": 9.0, "ws-beta": 9.0},
+             "2026-10-18": {"ws-alpha": 12.4, "ws-beta": 3.2},
+             "2026-10-19": {"ws-alpha": 50.0, "ws-beta": 60.0}})
         return tab
 
     def strip(self, width=WIDTH):
@@ -578,7 +577,7 @@ class TestCostSummary:
     def test_the_figures_are_the_month_total_and_yesterdays_cost_per_key(self):
         text, _ = self.strip()
         figures = [piece for piece in text.split() if piece.startswith("$")]
-        assert figures == ["$322", "$12", "$3"], "rounded; yesterday's figures, not today's"
+        assert figures == ["$144", "$12", "$3"], "rounded; yesterday's figures, not today's"
 
     def test_each_key_figure_wears_the_middle_shade_of_its_bars_and_the_total_wears_none(self):
         tab = self.tab()
@@ -590,7 +589,7 @@ class TestCostSummary:
 
     def zero_day_strip(self, yesterday):
         tab = self.tab()
-        tab.daily_costs["2026-10-18"] = yesterday
+        tab._cost.daily["2026-10-18"] = yesterday
         screen = TUIScreen(self.WIDTH, 3)
         tab._draw_cost_summary(screen, 1, 1, self.WIDTH)
         row = screen.next_frame[0]
@@ -599,13 +598,13 @@ class TestCostSummary:
     def test_a_key_that_spent_nothing_yesterday_is_left_out_and_the_rest_keep_their_colours(self):
         tab, text, row = self.zero_day_strip({"ws-alpha": 0.2, "ws-beta": 3.2})
         figures = [m for m in re.finditer(r"\$\d+", text)]
-        assert [m.group() for m in figures] == ["$322", "$3"], "$0.20 rounds to $0 and is dropped"
+        assert [m.group() for m in figures] == ["$131", "$3"], "$0.20 rounds to $0 and is dropped"
         assert row[figures[1].start()].style.fg == tab._key_shade(1, 0.5), "beta's colour, not alpha's"
 
     def test_a_day_nobody_spent_anything_shows_one_zero_in_no_keys_colour(self):
         tab, text, row = self.zero_day_strip({})
         figures = [m for m in re.finditer(r"\$\d+", text)]
-        assert [m.group() for m in figures] == ["$322", "$0"]
+        assert [m.group() for m in figures] == ["$128", "$0"]
         assert row[figures[1].start()].style.fg == row[figures[0].start()].style.fg
 
     def test_the_strip_ends_two_cells_before_the_cards_right_edge(self):
@@ -613,7 +612,7 @@ class TestCostSummary:
         assert len(text.rstrip()) == self.WIDTH - 2
 
     def test_a_card_too_narrow_for_the_title_and_the_strip_draws_nothing(self):
-        text, _ = self.strip(width=len("Anthropic API Cost") + len("Month $322 · Yesterday $12 $3") + 5)
+        text, _ = self.strip(width=len("Anthropic API Cost") + len("Month $144 · Yesterday $12 $3") + 5)
         assert text.strip() == ""
 
 
@@ -630,8 +629,7 @@ class TestPlanPanel:
         """The tile's rows as text, and the screen."""
         tab = make_tab()
         tab._plan = box
-        tab.cost_keys, tab.daily_costs, tab.cost_dates, tab.cost_date_strs = [], {}, [], []
-        tab.cost_error, tab.cost_last_updated = "", 0.0
+        tab._cost = AnthropicCost.Reading()
         screen = TUIScreen(self.WIDTH + 2, height + 2)
         tab._draw_cost_chart(screen, 1, 1, self.WIDTH, height)
         return ["".join(cell.char for cell in row).rstrip() for row in screen.next_frame], screen

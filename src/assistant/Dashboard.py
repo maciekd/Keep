@@ -1,15 +1,16 @@
 """What a dashboard shows of the system, worked out once for every screen that shows it.
 
 The console's Dashboard tab and the app's (`GET /app/dashboard`) hold the same boxes: the
-machine, the feeds, the integrations, the prompt and, on a subscription, the plan's limits. Each is built here from the system's own
-state as plain values — the rows, their order, their words and their counts. A colour, a symbol
+machine, the feeds, the integrations, the prompt and what the model costs — on a subscription the
+plan's limits, on an API key the bill. Each is built here from the system's own state as plain values — the rows, their order, their words and their counts. A colour, a symbol
 and a width are each screen's own, chosen from a row's `state`. `snapshot` is the boxes as JSON,
 and its fields are a contract with the apps."""
 import time
 from dataclasses import asdict, dataclass
 from typing import List, Optional, Tuple
 
-from common import Machine, Platform
+from common import Axis, Machine, Platform
+from common.AnthropicCost import MONTH_DAYS, AnthropicCost, Reading as CostReading
 
 from assistant.PlanUsage import PlanUsage, reset_words
 from assistant.integration.FeedRunner import Feeds, FeedState
@@ -299,7 +300,59 @@ def plan(usage: Optional[PlanUsage] = None, now: Optional[float] = None) -> Plan
     return PlanBox(reading.plan, rows, note)
 
 
+# --- Cost ---
+
+@dataclass(frozen=True)
+class CostRow:
+    name: str                   # the API key's
+    total: str                  # what it spent over the days, "$210"
+    amounts: List[float]        # dollars a day, aligned with the days
+
+
+@dataclass(frozen=True)
+class CostBox:
+    name: str                   # "Anthropic API cost"; empty on a subscription and without an admin key to read it by
+    total: str                  # the days together, "$322"; empty before the first reading
+    yesterday: str              # the newest whole day, "$16"
+    ceiling: float              # the top of the axis, dollars
+    days: List[str]             # ISO dates (UTC, as Anthropic bills), oldest first, today last
+    rows: List[CostRow]         # a key keeps its place, and with it its colour, through a month it spent nothing in
+    note: str                   # why there are no figures, or no newer ones
+
+
+NO_COST = CostBox("", "", "", 0.0, [], [], "")
+
+
+def format_dollars(amount: float) -> str:
+    """"$322", and the cents of a small one: "$3.20"."""
+    return f"${amount:.0f}" if amount >= 10 else f"${amount:.2f}"
+
+
+def cost(reading: Optional[CostReading] = None, usage: Optional[PlanUsage] = None) -> CostBox:
+    """What the Anthropic API keys spent over the last month, where `plan` has no limits to show;
+    a box without a name on a subscription and on an install with no admin key."""
+    if (usage or PlanUsage.shared()).route() is not None:
+        return NO_COST
+    if reading is None:
+        bill = AnthropicCost.shared()
+        if not bill.configured():
+            return NO_COST
+        reading = bill.reading()
+    name = "Anthropic API cost"
+    if not reading.days:
+        return CostBox(name, "", "", 0.0, [], [], reading.error or "Reading the cost")
+    days = reading.days[-MONTH_DAYS:]
+    rows = []
+    for key in reading.keys:
+        amounts = [round(reading.spent(day).get(key, 0.0), 2) for day in days]
+        rows.append(CostRow(key, format_dollars(sum(amounts)), amounts))
+    return CostBox(name, format_dollars(reading.month), format_dollars(sum(reading.yesterday.values())),
+                   Axis.nice_ceil(max(reading.total((day,)) for day in days)), [day.isoformat() for day in days],
+                   rows, reading.error)
+
+
 def snapshot(prompt_manager) -> dict:
     """The boxes as the apps read them, in the order they stand on the screen."""
     return {"machine": asdict(machine()), "feeds": asdict(feeds()), "integrations": asdict(integrations()),
-            "prompt": asdict(prompt(prompt_manager)), "plan": asdict(plan())}
+            "prompt": asdict(prompt(prompt_manager)), "plan": asdict(plan()),
+            "cost": asdict(cost())}

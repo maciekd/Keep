@@ -7,15 +7,14 @@ from unittest.mock import Mock
 
 import pytest
 
-from common.AnthropicCostMonitor import AnthropicCostMonitor
 from common.CacheHitLogMonitor import CacheHitLogMonitor
 from common.GpuMonitor import GpuMonitor
 from common.MemoryLogMonitor import MemoryLogMonitor
 from common.TempMonitor import TempMonitor
 from tests.unit.waiting import FAILURE_BOUND
 
-MONITORS = [(GpuMonitor, "_update_metrics"), (AnthropicCostMonitor, "_fetch_cost_data"),
-            (MemoryLogMonitor, "_scan"), (TempMonitor, "_sample"), (CacheHitLogMonitor, "_scan")]
+MONITORS = [(GpuMonitor, "_update_metrics"), (MemoryLogMonitor, "_scan"),
+            (TempMonitor, "_sample"), (CacheHitLogMonitor, "_scan")]
 
 
 @pytest.fixture(params=MONITORS, ids=lambda m: m[0].__name__)

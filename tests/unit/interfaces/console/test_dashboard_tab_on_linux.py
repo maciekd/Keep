@@ -34,7 +34,7 @@ def board(monkeypatch):
     """`build(system)` → (the tab, the monitors it built by name); `text(tab)` → the drawn screen."""
     monkeypatch.setattr(IntegrationMonitor, "_instance", IntegrationMonitor())
     built = []
-    for name in ("GpuMonitor", "TempMonitor", "AnthropicCostMonitor", "MemoryLogMonitor", "CacheHitLogMonitor"):
+    for name in ("GpuMonitor", "TempMonitor", "MemoryLogMonitor", "CacheHitLogMonitor"):
         monkeypatch.setattr(module, name, lambda *a, _name=name, **k: built.append(_name) or Mock())
 
     def build(system):

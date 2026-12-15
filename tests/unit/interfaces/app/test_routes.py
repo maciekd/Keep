@@ -987,8 +987,10 @@ class TestDashboard:
 
         status_code, boxes, _, _ = self.ask(transport, lambda: Dashboard.snapshot(manager))
 
-        assert status_code == 200 and set(boxes) == {"machine", "feeds", "integrations", "prompt", "plan"}
+        assert status_code == 200 and set(boxes) == {"machine", "feeds", "integrations", "prompt", "plan", "cost"}
         assert boxes["plan"] == {"name": "", "rows": [], "note": ""}, "on an API key: a box without a name, never a missing one"
+        assert boxes["cost"] == {"name": "", "total": "", "yesterday": "", "ceiling": 0.0, "days": [], "rows": [], "note": ""}, \
+            "and the same without an admin key to read the bill with"
         machine = boxes["machine"]
         assert set(machine) == {"name", "detail", "rows"}
         assert machine["name"] == "Apple M4 Max" and "32-core GPU" in machine["detail"]

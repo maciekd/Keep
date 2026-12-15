@@ -2,7 +2,7 @@
 them, each in its own colours."""
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +14,7 @@ from assistant.integration.Integration import IntegrationState
 from assistant.integration.IntegrationMonitor import DisabledIntegration
 
 from common import Platform
+from common.AnthropicCost import AnthropicCost, Reading as CostReading
 
 from .dashboard_fakes import GB, OvenIntegration, install, needs_mac, prompt_manager, reading, status
 
@@ -338,6 +339,49 @@ class TestPlan:
         usage.note_claude_event({"status": "allowed", "isUsingOverage": True, "unifiedWindows": {}})
         paid = Dashboard.plan(usage, NOW).note
         assert "paid" in paid and paid != waiting
+
+
+@pytest.mark.unit
+class TestCost:
+    DAYS = tuple(date(2026, 12, 14) - timedelta(days=ago) for ago in range(59, -1, -1))     # as they are read: two months
+
+    def box(self, plan_usage, daily, keys, error=""):
+        return Dashboard.cost(CostReading(self.DAYS, keys, daily, error), plan_usage(None))
+
+    def test_the_box_is_the_last_month_with_a_row_per_key_whose_amounts_stand_under_the_days(self, plan_usage):
+        box = self.box(plan_usage, {"2026-12-14": {"keep": 4.0}, "2026-12-13": {"keep": 12.404, "marcus-dev": 3.2},
+                                    "2026-11-15": {"keep": 1.0}, "2026-11-14": {"keep": 500.0}}, ("keep", "marcus-dev"))
+        assert (len(box.days), box.days[0], box.days[-1]) == (30, "2026-11-15", "2026-12-14")
+        keep, dev = box.rows
+        assert (keep.name, keep.total, keep.amounts[0], keep.amounts[-2:]) == ("keep", "$17", 1.0, [12.4, 4.0])
+        assert (dev.name, dev.total, len(dev.amounts), sum(dev.amounts)) == ("marcus-dev", "$3.20", 30, 3.2)
+        assert (box.total, box.yesterday, box.note) == ("$21", "$16", ""), "the $500 of 31 days ago is no part of it"
+        assert box.ceiling == 20.0, "the round figure over the $15.60 the keys spent together on the 13th"
+
+    def test_a_key_that_spent_nothing_this_month_keeps_its_place_so_the_others_keep_their_colours(self, plan_usage):
+        box = self.box(plan_usage, {"2026-10-20": {"charlotte": 9.0}, "2026-12-14": {"keep": 4.0}}, ("charlotte", "keep"))
+        assert [row.name for row in box.rows] == ["charlotte", "keep"] and not any(box.rows[0].amounts)
+
+    def test_a_month_without_spending_still_has_an_axis(self, plan_usage):
+        box = self.box(plan_usage, {}, ())
+        assert box.rows == [] and box.total == "$0.00" and box.ceiling > 0
+
+    def test_before_the_first_reading_the_box_has_its_name_and_says_why_it_is_empty(self, plan_usage):
+        reading = Dashboard.cost(CostReading(), plan_usage(None))
+        refused = Dashboard.cost(CostReading(error="refused"), plan_usage(None))
+        assert reading.name and reading.note and not reading.days and not reading.total
+        assert refused.note == "refused"
+
+    def test_old_figures_stand_beside_the_reason_there_are_no_newer_ones(self, plan_usage):
+        box = self.box(plan_usage, {"2026-12-14": {"keep": 4.0}}, ("keep",), error="offline")
+        assert box.rows and box.note == "offline"
+
+    def test_on_a_subscription_the_box_has_no_name_and_the_bill_is_not_asked_for(self, plan_usage, monkeypatch):
+        monkeypatch.setattr(AnthropicCost, "shared", classmethod(lambda cls: pytest.fail("the bill was asked for")))
+        assert Dashboard.cost(usage=plan_usage(CLAUDE_PLAN)) == Dashboard.NO_COST
+
+    def test_with_no_admin_key_the_box_has_no_name(self, plan_usage):
+        assert Dashboard.cost(usage=plan_usage(None)) == Dashboard.NO_COST
 
 
 @pytest.mark.unit

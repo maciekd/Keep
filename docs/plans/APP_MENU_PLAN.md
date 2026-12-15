@@ -171,6 +171,8 @@ singletons and drew cells in one step — so the part that is not drawing moved 
   | `feeds` | `rows`, `total` | `name`, `state` (a `FeedState`), `paused`, `progress` (0–1, null while catching up without a count), `count`, `detail` |
   | `integrations` | `rows` (enabled first, by name), `ok`, `enabled` | `name`, `state` (an `IntegrationState`), `status`, `attention`, `description` (what it is, in a few words), `ask` (what the owner asks Keep about it — the text of the chat a tap on the row starts; empty for a row with nothing to ask) |
   | `prompt` | `rows`, `total`, `over_budget` | `name`, `bytes`, `size`, `share` (of the largest row), `age`, `recent` |
+  | `plan` | `name` (empty on no subscription), `rows`, `note` | `name` ("5 h", "Week"), `value`, `share` (0–1 of the window used), `resets`, `state` (`ok`, `warm` from where background work gives way, `hot` when full) |
+  | `cost` | `name` (empty on a subscription and without an admin key), `total` (30 days), `yesterday`, `ceiling` (the top of the axis, dollars), `days` (ISO dates in UTC, today last), `rows`, `note` | `name` (the API key's), `total`, `amounts` (dollars a day, aligned with `days`) |
 
   The fields are a contract with the apps. There is no push: the app asks every two seconds
   while the tab is on screen (the menu visible, the tab selected, the app active) and not
@@ -219,3 +221,11 @@ to the console's tab and run only while it shows.
 - A notification tapped while the menu is up bringing the chat forward (the app handles no tap
   today: it comes up as it was left).
 - A keyboard shortcut for the menu on the Mac.
+
+**What the model costs** (2026-12-15) is the tab's last box, as it is the console's: the plan's
+limits on a subscription (`plan`, which the server already sent) or a column a day of what each
+API key spent (`cost`). The bill was the console tab's own, read by a monitor that wrote into the
+tab; it is now `common/AnthropicCost.py`, which keeps one reading for whoever asks and fetches
+again in the background after five minutes. The admin key and the request stay on the server;
+the apps get names and amounts, and the route is as open as the rest of the dashboard. Seen in
+the simulator over a stand-in server with invented figures; not yet against a running Keep.

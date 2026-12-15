@@ -178,6 +178,9 @@ CAST_CONFIG = {
     # limits (`PlanUsage` asks Claude Code or ChatGPT on a plan route), and the tiers every test
     # sees are the API-key ones. The tests of a plan route patch the key.
     "cloud_backend": "anthropic",
+    # Nor does one ask Anthropic for the owner's bill, which every dashboard built in a test would
+    # with the install's admin key (`common/AnthropicCost`). Its own tests patch the key.
+    "api_keys.anthropic_admin": "",
 }
 _real_config_get = _config_module.config.get
 

@@ -11,10 +11,9 @@ from interfaces.console.widgets import Board, ChartImage, Tile
 from interfaces.console.widgets.Board import MeterRow
 from interfaces.console.widgets.ChartImage import Bar, ChartPicture, Rule, Segment
 from interfaces.console.widgets.FeedStrip import SYMBOL_FAILED, SYMBOL_PAUSED, SYMBOL_RUNNING
-from common import Axis, Machine, MemorySizes, Platform
+from common import AnthropicCost, Axis, Machine, MemorySizes, Platform
 from common.logging import info
 from common.GpuMonitor import GpuMonitor
-from common.AnthropicCostMonitor import AnthropicCostMonitor
 from common.CacheHitLogMonitor import CacheHitLogMonitor
 from common.MemoryLogMonitor import MemoryLogMonitor
 from common.TempMonitor import TempMonitor
@@ -61,6 +60,7 @@ class DashboardTab(TabView):
         self._integrations = Dashboard.IntegrationsBox([], 0, 0)
         self._prompt = Dashboard.PromptBox([], "", False)
         self._plan = Dashboard.PlanBox("", [], "")
+        self._cost = AnthropicCost.Reading()     # what the API keys spent, read where there is no plan
         self._cards: List[Tuple[int, int, int, int]] = []
         self._chart_pictures: Dict[str, ChartPicture] = {}
 
@@ -83,17 +83,6 @@ class DashboardTab(TabView):
         self.cpu_history: collections.deque = collections.deque(maxlen=self.HISTORY_SIZE)
         self._last_cpu_sample: float = 0.0
 
-        # Anthropic cost data (written by AnthropicCostMonitor)
-        self.daily_costs: dict = {}
-        self.cost_keys: list = []
-        self.total_cost_30d: float = 0.0
-        self.total_cost_1d: float = 0.0
-        self.total_cost_yesterday: float = 0.0
-        self.cost_dates: list = []
-        self.cost_date_strs: list = []
-        self.cost_error: str = ""
-        self.cost_last_updated: float = 0.0
-
         self.memory_growth: MemoryGrowth.Growth = MemoryGrowth.EMPTY    # written by MemoryLogMonitor
 
         self.cache_daily: list = []             # (day, median hit % or None) per calendar day, written by CacheHitLogMonitor
@@ -108,7 +97,6 @@ class DashboardTab(TabView):
         # volume rows from the server's own audio: a Mac's. Elsewhere neither monitor is built
         # and their tiles are not drawn.
         self._monitor = GpuMonitor(gpu_tab=self, update_interval=0.33) if self._mac else None
-        self._cost_monitor = AnthropicCostMonitor(dashboard_tab=self, fetch_interval=300.0)
         self._memory_log_monitor = MemoryLogMonitor(dashboard_tab=self, fetch_interval=300.0)
         self._temp_monitor = TempMonitor(dashboard_tab=self, update_interval=30.0) if self._mac else None
         if not self._mac:
@@ -127,6 +115,8 @@ class DashboardTab(TabView):
         self._integrations = Dashboard.integrations()
         self._prompt = Dashboard.prompt(self.console.prompt_manager)
         self._plan = Dashboard.plan()
+        if not self._plan.name:
+            self._cost = AnthropicCost.AnthropicCost.shared().reading()
         self._sample_cpu()
         y = self._draw_header(screen, Board.LEFT, CONTENT_TOP) + 1
 
@@ -163,7 +153,7 @@ class DashboardTab(TabView):
         return found
 
     def _monitors(self) -> list:
-        return [m for m in (self._monitor, self._cost_monitor, self._memory_log_monitor, self._temp_monitor)
+        return [m for m in (self._monitor, self._memory_log_monitor, self._temp_monitor)
                 if m is not None]
 
     def on_activate(self):
@@ -985,10 +975,10 @@ class DashboardTab(TabView):
             self._draw_plan_panel(screen, x, y, width, box_h)
             return
 
-        keys = self.cost_keys
-        daily_costs = self.daily_costs
-        dates = self.cost_dates
-        date_strs = self.cost_date_strs
+        keys = self._cost.keys
+        daily_costs = self._cost.daily
+        dates = self._cost.days
+        date_strs = [day.isoformat() for day in dates]
 
         y_axis_w = self.Y_AXIS_W
         # Legend height: 1 line for legend + 1 for x-axis labels
@@ -997,16 +987,16 @@ class DashboardTab(TabView):
         chart_h = box_h - Tile.CARD_CHROME - legend_h
 
         Tile.draw_card(screen, self._cards, x, y, box_w, box_h, "Anthropic API Cost")
-        if self.cost_last_updated > 0:
+        if dates:
             self._draw_cost_summary(screen, x, y, box_w)
 
         # Show loading/error state
-        if self.cost_error and not daily_costs:
+        if self._cost.error and not daily_costs:
             screen.set_color(Theme.COLOR_DIM)
-            screen.write_at(x + 2, y + Tile.CARD_TOP, fit(self.cost_error, box_w - 4))
+            screen.write_at(x + 2, y + Tile.CARD_TOP, fit(self._cost.error, box_w - 4))
             screen.reset_color()
             return
-        if not self.cost_last_updated or not date_strs:
+        if not dates:
             screen.set_color(Theme.COLOR_DIM)
             screen.write_at(x + 2, y + Tile.CARD_TOP, "Loading cost data...")
             screen.reset_color()
@@ -1218,11 +1208,11 @@ class DashboardTab(TabView):
         each key figure in the colour its bars have so the reader can tell which is
         which. The totals are in the label grey: a coloured total reads as one key's.
         A key whose figure rounds to $0 is left out; a day with none left is one grey $0."""
-        yesterday = self.daily_costs.get(self.cost_date_strs[-2], {}) if len(self.cost_date_strs) >= 2 else {}
-        pieces = [(f"Month ${self.total_cost_30d:.0f}", Theme.COLOR_LABEL), (" \u00b7 ", Theme.COLOR_FAINT),
+        yesterday = self._cost.yesterday
+        pieces = [(f"Month ${self._cost.month:.0f}", Theme.COLOR_LABEL), (" \u00b7 ", Theme.COLOR_FAINT),
                   ("Yesterday", Theme.COLOR_LABEL)]
         figures = [(f"${yesterday.get(w, 0):.0f}", self._key_color(mi))
-                   for mi, w in enumerate(self.cost_keys)]
+                   for mi, w in enumerate(self._cost.keys)]
         spent = [figure for figure in figures if figure[0] != "$0"]
         for figure in spent or [("$0", Theme.COLOR_LABEL)]:
             pieces += [(" ", Theme.COLOR_FAINT), figure]
