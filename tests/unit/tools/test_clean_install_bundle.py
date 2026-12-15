@@ -1,7 +1,7 @@
 """tools/clean_install_test/run.sh: what of a checkout goes to the VM host as "the working tree".
 
 The run itself needs another machine; `bundle_worktree` is lifted out of the script and run on a
-throwaway checkout, with `scp` a function that keeps what would be sent."""
+throwaway checkout, with `send` a function that keeps what would be sent."""
 import re
 import shutil
 from datetime import datetime
@@ -43,9 +43,9 @@ class Bundle:
         script.write_text('set -euo pipefail\n'
                           f'cd "{self.repo}"\n'
                           'HOST=mac-mini.example; REMOTE_DIR=keep-install-tests\n'
-                          # Functions for what is not git, each a process less: scp -q <bundle>
-                          # <install.sh> <host:dir> says what it was given, and the files stay.
-                          f'scp() {{ printf "%s\\n" "$2" "$3" > "{sent}"; }}\n'
+                          # Functions for what is not git, each a process less: send <bundle>
+                          # <install.sh> says what it was given, and the files stay.
+                          f'send() {{ printf "%s\\n" "$1" "$2" > "{sent}"; }}\n'
                           f'mktemp() {{ echo "{work}"; }}\n'
                           'rm() { :; }\n'
                           f'{function}bundle_worktree\n')

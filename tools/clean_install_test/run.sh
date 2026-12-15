@@ -1,18 +1,23 @@
 #!/bin/bash
-# Installs Keep on a clean Mac: a fresh macOS VM on another machine, made from a golden image for
-# every run, with the installer run in it as a new user would run it. For whoever changes
+# Installs Keep on a clean Mac: a fresh macOS VM on this machine or on another, made from a golden
+# image for every run, with the installer run in it as a new user would run it. For whoever changes
 # install.sh or src/common/install — the unit tests run them over fakes, this runs them for real.
 #
 #   tools/clean_install_test/run.sh [options] [KEY=VALUE ...]
 #
 # KEY=VALUE are the installer's own variables (the top of install.sh): KEEP_AI=local,
 # ANTHROPIC_API_KEY=..., KEEP_NO_START=1, KEEP_ROLE=imessage_satellite ...
+# KEEP_AI=claude_plan and KEEP_AI=chatgpt_plan need a person: Claude Code's login asks at the
+# terminal, and a ChatGPT sign-in waits for a code to be entered at OpenAI's page. Run them without
+# --unattended (KEEP_AI=openai with OPENAI_API_KEY=... runs unattended, as an Anthropic key does).
 # KEEP_NO_TELEMETRY=1 is set for you, so a test sends no install events; KEEP_NO_TELEMETRY= (empty)
 # turns that off.
 #
-#   --host <ssh host>     the machine the VMs run on (default: $KEEP_TEST_HOST). An Apple Silicon
-#                         Mac with tart (brew install openai/tools/tart) and room: a run takes the
-#                         memory it is given and up to its disk size.
+#   --local               the VMs run on this Mac: nothing goes over ssh
+#   --host <ssh host>     the machine the VMs run on (default: $KEEP_TEST_HOST, where `local` is
+#                         this Mac). Either way an Apple Silicon Mac with tart
+#                         (brew install openai/tools/tart) and room: a run takes the memory it is
+#                         given and up to its disk size.
 #   --worktree            install this checkout as it stands, uncommitted changes included (default)
 #   --branch <name>       install a branch from GitHub instead, as the readme's command would
 #   --macos <name>        the guest's macOS: sequoia (15, default), tahoe (26) — an image of
@@ -56,6 +61,7 @@ die() { printf 'clean-install test: %s\n' "$*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) HOST=$2; shift 2 ;;
+    --local) HOST=local; shift ;;
     --worktree) SOURCE=worktree; shift ;;
     --branch) SOURCE="branch:$2"; shift 2 ;;
     --macos) MACOS=$2; shift 2 ;;
@@ -66,34 +72,60 @@ while [ $# -gt 0 ]; do
     --unattended) UNATTENDED=1; shift ;;
     --model) MODEL=$2; shift 2 ;;
     --screen) SCREEN=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     list|golden|fresh) COMMAND=$1; shift ;;
     shell|delete|again|save-model|screen) COMMAND="$1 ${2:?$1 needs a VM}"; shift 2 ;;
     *=*) VARS+=("$1"); shift ;;
     *) die "unknown argument '$1' (--help)" ;;
   esac
 done
-[ -n "$HOST" ] || die "name the VM host: --host <ssh host>, or KEEP_TEST_HOST in the environment"
+[ -n "$HOST" ] || die "say where the VMs run: --local for this Mac, --host <ssh host>, or KEEP_TEST_HOST in the environment"
 
-ssh "$HOST" "mkdir -p $REMOTE_DIR"
-scp -q tools/clean_install_test/host.sh tools/clean_install_test/free_disk.py "$HOST:$REMOTE_DIR/"
+# The host is reached through these three alone: a command line run in its home folder, files put
+# into its folder of the tests, and a run's files brought back. On this Mac none of them is ssh.
 TTY_FLAG=-t; [ -t 0 ] || TTY_FLAG=-T      # without a terminal here there is none to pass on
-remote() { ssh "$TTY_FLAG" "$HOST" "cd $REMOTE_DIR && chmod +x host.sh && $*"; }
+on_host() {
+  if [ "$HOST" = local ]; then (cd "$HOME" && bash -c "$1"); else ssh "$TTY_FLAG" "$HOST" "$1"; fi
+}
+send() {
+  if [ "$HOST" != local ]; then scp -q "$@" "$HOST:$REMOTE_DIR/"; return; fi
+  # Each file is put in place whole, under a new inode: a run going on here keeps reading the
+  # host.sh it started with while a second command (list, screen) brings its own.
+  local file name
+  for file in "$@"; do
+    name=$(basename "$file")
+    cp "$file" "$HOME/$REMOTE_DIR/.$name.$$" && mv -f "$HOME/$REMOTE_DIR/.$name.$$" "$HOME/$REMOTE_DIR/$name"
+  done
+}
+bring() {   # bring <folder under the host's> <folder here>
+  if [ "$HOST" = local ]; then cp "$HOME/$REMOTE_DIR/$1"/* "$2/"; else scp -q "$HOST:$REMOTE_DIR/$1/*" "$2/"; fi
+}
+if [ "$HOST" = local ]; then where="this Mac"; else where=$HOST; fi
+
+on_host "mkdir -p $REMOTE_DIR" </dev/null
+send tools/clean_install_test/host.sh tools/clean_install_test/free_disk.py
+remote() { on_host "cd $REMOTE_DIR && chmod +x host.sh && $*"; }
 
 # fetch <vm>: what the run left on the host, into log/clean_install/<vm>/ here.
 fetch() {
   [ -n "$1" ] || return 0
   mkdir -p "log/clean_install/$1"
-  scp -q "$HOST:$REMOTE_DIR/runs/$1/*" "log/clean_install/$1/" 2>/dev/null || true
+  bring "runs/$1" "log/clean_install/$1" 2>/dev/null || true
   echo "What the run left: log/clean_install/$1/"
 }
 
-# screen <vm>: the guest's own screen sharing, through a tunnel over the host (the guest's address
-# is the host's alone). The port is the guest address's last number over 5900.
+# screen <vm>: the guest's own screen sharing — on this Mac at the guest's address, else through a
+# tunnel over the host (the guest's address is the host's alone). The port is the guest address's
+# last number over 5900.
 screen() {
   local ip port
-  ip=$(ssh "$HOST" "cd $REMOTE_DIR && ./host.sh ip $1" | tr -d '\r')
+  ip=$(remote "./host.sh ip $1" </dev/null | tr -d '\r')
   [ -n "$ip" ] || die "no address for $1: is it running? (list)"
+  if [ "$HOST" = local ]; then
+    echo "Screen sharing with $1: vnc://$ip   (user admin, password admin)"
+    open "vnc://admin@$ip"
+    return
+  fi
   port=$((5900 + ${ip##*.}))
   ssh -f -N -o ExitOnForwardFailure=yes -L "$port:$ip:5900" "$HOST" 2>/dev/null || true    # a tunnel left from before serves too
   echo "Screen sharing with $1: vnc://localhost:$port   (user admin, password admin)"
@@ -150,12 +182,12 @@ bundle_worktree() {
   git -C "$work/repo" update-ref refs/heads/keep-test "$commit"
   git -C "$work/repo" bundle create -q "$work/keep-src.bundle" keep-test
   cp install.sh "$work/keep-src.install.sh"
-  scp -q "$work/keep-src.bundle" "$work/keep-src.install.sh" "$HOST:$REMOTE_DIR/"
+  send "$work/keep-src.bundle" "$work/keep-src.install.sh"
   rm -rf "$work"
 }
 
 if [ "$SOURCE" = worktree ]; then
-  echo "Sending this checkout ($(git rev-parse --short HEAD) and its uncommitted changes) to $HOST..."
+  echo "Sending this checkout ($(git rev-parse --short HEAD) and its uncommitted changes) to $where..."
   bundle_worktree
   SOURCE="bundle:\$HOME/$REMOTE_DIR/keep-src.bundle"
 fi

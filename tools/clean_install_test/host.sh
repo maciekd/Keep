@@ -100,8 +100,19 @@ install_key() {
 golden() {
   mkdir -p "$DIR"
   command -v tart >/dev/null || die "tart is not installed on this host (brew install openai/tools/tart)"
-  [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C keep-install-tests -f "$KEY"
-  if exists "$GOLDEN"; then return 0; fi
+  local new_key=0
+  [ -f "$KEY" ] || { ssh-keygen -q -t ed25519 -N "" -C keep-install-tests -f "$KEY"; new_key=1; }
+  if exists "$GOLDEN"; then
+    [ "$new_key" = 1 ] || return 0
+    # The image outlived the key it was built with (the host's folder was cleared): no clone of
+    # it could be logged in to, so the new key goes into it the way the first one did.
+    say "$GOLDEN was built with a key this host no longer has: putting a new one into it"
+    boot "$GOLDEN"
+    install_key "$GOLDEN"
+    guest "$GOLDEN" -- true || die "the key did not get into $GOLDEN"
+    shut_down "$GOLDEN"
+    return 0
+  fi
   say "Building the golden image $GOLDEN from $IMAGE (once; the image is about 25 GB)"
   tart clone "$IMAGE" "$GOLDEN"
   boot "$GOLDEN"
