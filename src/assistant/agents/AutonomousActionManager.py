@@ -11,6 +11,7 @@ from ..llm import create_llm, parse_llm_config, messages_contain_images, speed_o
 from ..llm.AbstractLLM import LLMRefusalError, Thinking, take_thinking
 from . import CheckRecord as CheckRecords
 from .CheckRecord import CheckRecord
+from common.FloxyDatabase import CHECK_OPENING
 from common.logging import trace, info, note, error, fine
 from assistant import Destinations, MemoryFile, Reactivation, WatchList
 from assistant.Memos import Memos
@@ -629,7 +630,7 @@ class AutonomousActionManager:
             why = "periodic; " + Reactivation.opening(nudge)
         else:
             why = "periodic"
-        return (f"[Autonomous check ({why}) at {time.strftime('%H:%M')}: the rows from here to the next "
+        return (f"{CHECK_OPENING}{why}) at {time.strftime('%H:%M')}: the rows from here to the next "
                 f"message are the work of a background check that ran beside the chat. They are no part "
                 f"of a chat turn, and no chat turn ran their commands.]")
 

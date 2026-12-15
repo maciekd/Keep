@@ -20,6 +20,9 @@ NO_INTERACTIONS = "(No interactions in this period)"   # get_interaction_history
 ROLE_COMMAND = "command"
 # The roles of the rows the server wrote itself; any other role is the name of who said the row.
 SERVER_ROLES = ("assistant", "system", ROLE_COMMAND, "note")
+# How the `command` row begins that opens an autonomous check's rows (AutonomousActionManager._opening_note):
+# the assistant rows behind it are the check's, never the reply to the turn in front of them.
+CHECK_OPENING = "[Autonomous check ("
 # What RequestProcessor puts in front of a command round's reply; the curation filter looks past it.
 COMMAND_RESULT_HEADER = "result:"
 
@@ -653,7 +656,8 @@ class FloxyDatabase:
         """What people said under `source` — the rows of it a person wrote, never the server's —
         newest first and cut as `system_history` is. Each with its `id` and, as `replies`, the
         assistant's rows of the turn: what it wrote up to the next row of a person or of the
-        clock, and no later than `within` seconds after the turn began."""
+        clock or to the opening of an autonomous check, and no later than `within` seconds after
+        the turn began."""
         where, values = [f"source = ? AND role NOT IN ({', '.join('?' * len(SERVER_ROLES))})"], [source, *SERVER_ROLES]
         for clause, value in (("timestamp < ?", before), ("timestamp >= ?", since), ("id = ?", row_id)):
             if value is not None:
@@ -669,14 +673,15 @@ class FloxyDatabase:
                     for turn in turns:
                         # By the time, which is indexed: by the id the feeds' rows of months would be read.
                         following = conn.execute(
-                            "SELECT role, CASE WHEN role = 'assistant' THEN content ELSE '' END AS content, timestamp "
+                            "SELECT role, CASE WHEN role = 'assistant' THEN content ELSE '' END AS content, timestamp, "
+                            "role = ? AND substr(content, 1, ?) = ? AS opens_check "
                             "FROM history WHERE timestamp > ? AND timestamp <= ? AND role != 'system' ORDER BY timestamp, id",
-                            (turn["timestamp"], turn["timestamp"] + within))
+                            (ROLE_COMMAND, len(CHECK_OPENING), CHECK_OPENING, turn["timestamp"], turn["timestamp"] + within))
                         turn["replies"] = []
                         for row in following:
                             if row["role"] == "assistant":
                                 turn["replies"].append({"content": row["content"], "timestamp": row["timestamp"]})
-                            elif row["role"] != ROLE_COMMAND:
+                            elif row["role"] != ROLE_COMMAND or row["opens_check"]:
                                 break
                     return turns
             except sqlite3.Error as e:
