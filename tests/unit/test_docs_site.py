@@ -1,11 +1,13 @@
 """docs/site.py builds the Pages site for CI and previews it locally: one page's failure must fail the build without
 taking the other pages with it, and the preview has to notice exactly the files a page is made from."""
+import html
 import importlib.util
 import io
 import os
 import re
 from email.message import Message
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -129,6 +131,23 @@ def test_a_readme_link_is_counted_by_its_name_and_then_followed(site, tmp_path, 
     assert link.index("posthog.capture('readme_link', {\"link\": \"sails\"}") < leaves
     assert link.index("posthog.capture('$pageview'") < leaves    # Web analytics lists the paths of pageviews alone
     assert f'location.replace("{site.REPOSITORY}/blob/master/docs/sails.md")' in link
+
+
+def test_the_reminder_is_counted_and_opens_one_email_with_the_readmes_install_command(site, tmp_path, monkeypatch):
+    _one_page(site, tmp_path, monkeypatch)
+    assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
+
+    page = (tmp_path / "out" / "go" / "remind" / "index.html").read_text()
+    opened = re.search(r'location\.replace\("(mailto:[^"]+)"\)', page)[1]
+    button = html.unescape(re.search(r'href="(mailto:[^"]+)"', page)[1])
+    body = parse_qs(urlsplit(opened).query)["body"][0]
+    command = next(line for line in body.splitlines() if line.startswith("curl"))
+    readme = next(path for path in REPO_DIR.iterdir() if path.name.lower() == "readme.md").read_text()
+
+    assert page.index("posthog.capture('readme_link', {\"link\": \"remind\"}") < page.index("; go() }")
+    assert f"```bash\n{command}\n```" in readme
+    assert button == opened
+    assert "if (!gone)" in page     # the timeout fires after the count too: a second draft over the first
 
 
 def test_a_readme_link_in_the_preview_stays_on_this_machine_uncounted(site, tmp_path, monkeypatch):

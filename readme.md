@@ -38,6 +38,8 @@ You can have Keep running in minutes:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash
 ```
+📱 On your phone? [Send the install link to your computer](https://keep-ai.dev/go/remind/)
+
 The installer asks which AI you want to use.
 
 **Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. <b>Say "not now" and just chat</b>.

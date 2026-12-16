@@ -32,7 +32,7 @@ import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -60,6 +60,11 @@ POSTHOG_OPTIONS = {"defaults": "2026-08-30", "cookieless_mode": "always", "perso
                    "disable_session_recording": True, "disable_surveys": True}
 REPOSITORY = "https://github.com/maciekd/Keep"
 DOCUMENTS_URL = REPOSITORY + "/blob/master/"
+INSTALL_COMMAND = "curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash"
+# The email a reader on a phone sends themselves. The tag on its link tells PostHog who came back through it.
+REMINDER = "mailto:?subject=" + quote("Install Keep on my computer") + "&body=" + quote(
+    f"Open Terminal on your Mac or Linux machine and paste this:\r\n\r\n{INSTALL_COMMAND}\r\n\r\n"
+    f"About Keep: {SITE_URL}?utm_source=reminder\r\n", safe="")
 # Where /go/<name>/ leads. A click is the event `readme_link` with the name as its `link`, and a pageview, the only
 # event PostHog's Web analytics lists the paths of.
 LINKS = {"app": "https://testflight.apple.com/join/mxRZAfM4",
@@ -67,7 +72,8 @@ LINKS = {"app": "https://testflight.apple.com/join/mxRZAfM4",
          "telegram": DOCUMENTS_URL + "docs/images/telegram_interface.gif",
          "manual-install": DOCUMENTS_URL + "docs/manual-install.md",
          "local-ai": DOCUMENTS_URL + "docs/local-ai.md",
-         "features": DOCUMENTS_URL + "docs/features.md"}
+         "features": DOCUMENTS_URL + "docs/features.md",
+         "remind": REMINDER}
 # How long the root waits for PostHog's script before it redirects uncounted.
 REDIRECT_WITHOUT_ANALYTICS_MS = 1500
 DEFAULT_PORT = 8765
@@ -97,8 +103,9 @@ def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
     for name, target in LINKS.items():
         page = out / "go" / name / "index.html"
         page.parent.mkdir(parents=True, exist_ok=True)
-        page.write_text(redirect(target, {"$pageview": {}, "readme_link": {"link": name}}) if published
-                        else redirect(previewed(target)), encoding="utf-8")
+        leads = reminder if target.startswith("mailto:") else redirect
+        page.write_text(leads(target, {"$pageview": {}, "readme_link": {"link": name}}) if published
+                        else leads(previewed(target)), encoding="utf-8")
     for name, source in MEDIA.items():
         out.mkdir(parents=True, exist_ok=True)
         try:
@@ -135,15 +142,35 @@ def redirect(target: str, events: dict[str, dict] | None = None) -> str:
             '<meta name="color-scheme" content="light dark">\n'
             f'<link rel="canonical" href="{target.partition("#")[0]}">\n')
     if not (events and POSTHOG_PROJECT_KEY):
-        return (head + f'<meta http-equiv="refresh" content="0; url={target}">\n'
-                f'<script>location.replace("{target}")</script>\n')
+        return head + f'<meta http-equiv="refresh" content="0; url={target}">\n' + leaving(target)
+    return head + f'<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>\n' + leaving(target, events)
+
+
+def reminder(target: str, events: dict[str, dict] | None = None) -> str:
+    """The page that opens the email `target`. It stays on screen behind the mail app, so unlike a redirect it has
+    something to show, and a button for a browser that opens no app without a tap."""
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Install Keep on your computer</title>\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<meta name="color-scheme" content="light dark"><meta name="robots" content="noindex">\n'
+            '<style>body{font:17px/1.5 system-ui,sans-serif;max-width:420px;margin:18vh auto;padding:0 24px;text-align:center}'
+            'h1{font-size:26px;line-height:1.25}.mail{display:block;margin:28px 0;padding:14px;border-radius:12px;'
+            'background:#0969da;color:#fff;font-weight:600;text-decoration:none}</style></head>\n'
+            '<body><h1>Send Keep to your computer</h1>'
+            '<p>An email with the install command opens now. Send it to yourself.</p>'
+            f'<a class="mail" href="{html.escape(target)}">Open the email</a>'
+            f'<a href="{REPOSITORY}#readme">Back to the readme</a>\n' + leaving(target, events) + '</body></html>')
+
+
+def leaving(target: str, events: dict[str, dict] | None = None) -> str:
+    """The scripts that go on to `target`, once, after `events` are sent."""
+    if not (events and POSTHOG_PROJECT_KEY):
+        return f'<script>location.replace("{target}")</script>\n'
     # Sent as beacons, past PostHog's queue: the requests outlive the page, so the redirect need not wait for them.
     visit = "".join(f"posthog.capture('{event}', {json.dumps(properties)}, "
                     "{send_instantly: true, transport: 'sendBeacon'}); " for event, properties in events.items()) + "go()"
     tag = analytics(visit, "go()", capture_pageview=False, capture_pageleave=False, autocapture=False,
                     advanced_disable_flags=True)
-    return (head + f'<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>\n'
-            f'<script>function go() {{ location.replace("{target}") }}\n'
+    return (f'<script>let gone; function go() {{ if (!gone) {{ gone = true; location.replace("{target}") }} }}\n'
             f'setTimeout(go, {REDIRECT_WITHOUT_ANALYTICS_MS})</script>\n{tag}\n')
 
 
