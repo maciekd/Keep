@@ -233,7 +233,7 @@ const under = (p, re) => py.filter(d => d.data.id.startsWith(p) && re.test(d.dat
 const stats = [
   [py.length, 'Python modules'],
   [d3.format(',')(d3.sum(py, d => d.data.lines)), 'Lines of Python'],
-  [all.filter(d => d.data.kind === 'package').length, 'Packages'],
+  [d3.format(',')(DATA.tests), 'Unit tests'],
   [py.filter(d => d.data.id.includes('/integrations/')).length, 'Integration modules'],
   [under('src/assistant/llm/', /LLM\.py$/) - 3, 'LLM backends'],
   [under('src/interfaces/voice/tts/', /VoiceSynthesizer\.py$/) - 3, 'TTS engines'],

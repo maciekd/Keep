@@ -23,6 +23,7 @@ from descriptions import CLASSES, GROUPS, MODULES, PROMPT_DESCRIPTION, SCRIPTS, 
 TOP_HUES = {"launcher": "slate", "src/interfaces": "teal", "src/assistant": "amber", "src/integrations": "lime",
             "src/common": "violet", "res": "rose"}
 MAX_SENTENCE = 230
+TEST_FUNCTION = re.compile(r"^(?:    )?(?:async )?def test_", re.M)
 
 
 SENTENCE_END = re.compile(r"(?<=[^\s.])\.(\s+(?=[A-Z`(])|$)")
@@ -145,9 +146,17 @@ def _toolkits() -> list[tuple[str, str, list[str], str]]:
     return out
 
 
+def _test_count() -> int:
+    """The public unit tests, a parametrized one counted once: CI has no pytest to collect them with, and the private
+    suites are linked in on the maintainer's machine only."""
+    unit = REPO / "tests" / "unit"
+    return sum(len(TEST_FUNCTION.findall(path.read_text(encoding="utf-8"))) for path in unit.rglob("test_*.py")
+               if path.relative_to(unit).parts[0] != "private")
+
+
 def build_tree() -> dict:
     root = _group("root")
-    root.update(kind="system", path="")
+    root.update(kind="system", path="", tests=_test_count())
     groups: dict[str, dict] = {}
 
     def group_for(directory: str) -> dict:

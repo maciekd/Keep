@@ -139,6 +139,19 @@ def test_more_info_keeps_the_whole_docstring_when_the_description_is_an_override
     assert (node["desc"], node["more"]) == ("Runs the lamp.", "Dims the lamp. Slowly.")
 
 
+def test_the_test_count_takes_functions_and_methods_but_no_helpers_or_private_tests(atlas, tmp_path, monkeypatch):
+    monkeypatch.setattr(atlas, "REPO", tmp_path)
+    source = ("@pytest.mark.parametrize('n', [1, 2, 3])\ndef test_one(n): pass\n"
+              "async def test_two(): pass\n"
+              "def helper(): pass\n"
+              "class TestLamp:\n    def test_three(self): pass\n")
+    for name in ("test_lamp.py", "common/test_lamp.py", "common/lamp_helper.py", "private/test_lamp.py"):
+        path = tmp_path / "tests" / "unit" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)
+    assert atlas._test_count() == 6
+
+
 # --- the toolkits the atlas lists ------------------------------------------------------------
 
 def test_the_atlas_reads_a_folder_toolkits_front_matter_the_way_the_server_does(atlas, tmp_path):

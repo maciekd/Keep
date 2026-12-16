@@ -6,7 +6,7 @@ name: Pages
 on:
   push:
     branches: [master]
-    paths: ["src/**", "res/**", "docs/atlas/**", "docs/integrations/**", "docs/site.py", "docs/images/voice_interface.mp4", "*.py", "*.sh", ".github/workflows/pages.yml"]
+    paths: ["src/**", "res/**", "tests/unit/**", "docs/atlas/**", "docs/integrations/**", "docs/site.py", "docs/images/voice_interface.mp4", "*.py", "*.sh", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
