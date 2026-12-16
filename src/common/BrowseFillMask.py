@@ -20,9 +20,10 @@ MASK = "•••"
 # A batch is split only where an index follows, so a ';' inside a typed value stays in it.
 _BATCH_SPLIT_RE = re.compile(r';\s*(?=\d+\s*(?:=|;|$))')
 _QUOTES = "\"'"
-# The call written with two arguments, an index and what to type there, as a line shows it:
-# `71, 12/29` or, between the call's outer quotes, `71", "12/29`.
-_TWO_ARGUMENTS_RE = re.compile(r'(\d+)\s*["\']?\s*,\s*["\']?(.*)', re.DOTALL)
+# The call written with two arguments, where to type and what, as a line shows it: `71, 12/29`
+# or, between the call's outer quotes, `71", "12/29`. The first is an index, or whatever else a
+# call that is refused was written with: a field's name, a batch.
+_TWO_ARGUMENTS_RE = re.compile(r'([^=,]*?)\s*["\']?\s*,\s*["\']?(.*)', re.DOTALL)
 NAME = CALL.rstrip("(")
 # The call named in markup: `<function=browse_act>` (qwen), `invoke name="browse_act"` (dsml, invoke).
 _MARKUP_CALL_RE = re.compile(r'(?:<function=|invoke\s+name=["\']?)' + NAME + r'\b')

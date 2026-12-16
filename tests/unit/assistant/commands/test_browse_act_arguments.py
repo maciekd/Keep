@@ -114,9 +114,10 @@ class TestTheReplyToTheBrowser:
         reply = 'browse_act("10=Marcus", "11=4000 0000 0000 0002; 12")\n'
         assert actions(commands, reply) == [("10", "Marcus"), ("11", "4000 0000 0000 0002"), ("12", None)]
 
-    @pytest.mark.xfail(strict=True, reason="join_arguments glues an index and its value into 'N=value', which the "
-                       "batch split then cuts wherever '; <index>' stands in the value: the rest is clicked or "
-                       "filled as an action of its own")
+    @pytest.mark.wontfix(reason="join_arguments glues an index and its value into 'N=value', which the batch split "
+                                "then cuts wherever '; <index>' stands in the value: the rest is clicked or filled as "
+                                "an action of its own — a rare value, and carrying it whole means a second way through "
+                                "Commands, the describe line and WebAccess on the normal browse_act path")
     @pytest.mark.parametrize("value, stray", [("Storgatan 1; 1102", "1102"), ("a=b; 4=c", "4")],
                              ids=["an address ending in a number", "a value that reads as a second fill"])
     def test_the_second_argument_is_typed_whole_and_acts_on_no_other_element(self, commands, value, stray):
@@ -124,8 +125,10 @@ class TestTheReplyToTheBrowser:
         assert stray not in [index for index, _ in done]
         assert done == [("45", value)]
 
-    @pytest.mark.xfail(strict=True, reason="the parser strips the pieces of an unquoted fill it split at a comma and "
-                       "join_arguments puts them back with ', ': 1,5 kg is typed as '1, 5 kg'")
+    @pytest.mark.wontfix(reason="the parser strips the pieces of an unquoted fill it split at a comma and "
+                                "join_arguments puts them back with ', ': 1,5 kg is typed as '1, 5 kg' — only an "
+                                "unquoted fill, and not worth a path for unparsed arguments through the parser every "
+                                "command shares")
     @pytest.mark.parametrize("value", ["1,5 kg", "Marcus,Charlotte"], ids=["a decimal comma", "a list without blanks"])
     def test_an_unquoted_fill_gets_back_the_comma_alone(self, commands, value):
         assert actions(commands, f"browse_act(45={value})\n") == [("45", value)]
@@ -157,9 +160,6 @@ class TestTheCommandLineInTheLog:
         assert "browse_act(72" in line
         assert "hunter2" not in line and "Tr0ub4dor" not in line
 
-    @pytest.mark.xfail(strict=True, reason="_TWO_ARGUMENTS_RE reads a two-argument call only behind an index: a "
-                       "refused call whose first argument is a name or a batch is logged with its value, while "
-                       "the same call as one argument (Password=…) is masked")
     @pytest.mark.parametrize("first", ["Password", "7; 8"], ids=["a field named instead of numbered", "a batch in front"])
     def test_the_value_of_a_call_that_was_refused_is_not_in_the_line_either(self, commands, first):
         assert "hunter2" not in self._logged(commands, [first, "hunter2-Tr0ub4dor"])
