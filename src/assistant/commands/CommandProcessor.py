@@ -88,6 +88,13 @@ class CommandProcessor:
                        "between its calls, so {why}: the reply was cut at copy {times}, {ran} command(s) "
                        "ran, the rest was dropped unread and no text after it reached the user. The "
                        "result(s) follow.")
+    # The dropped-block guard (prod 2026-12-15): 329 closed call blocks in one reply, none
+    # holding a call that could be read — the repeat guard counts read calls only, so the
+    # stream ran to the token cap. The reply is cut at the block that passes the allowance.
+    MAX_DROPPED_BLOCKS = 3
+    DROPPED_BLOCKS_CUT_NOTE = ("Your reply wrote {times} call blocks that name no function in the syntax this prompt "
+                               "teaches, the last one: {block}\nNone of them ran, so the reply was cut there: {ran} "
+                               "command(s) ran, the rest was dropped unread and no text after it reached the user.")
     # The degenerate-value guard (#123, prod 2026-10-29): a stream that drifts into bare
     # `<invoke>` blocks whose every value is quotes and brackets alone (`"`, `}`, `]`) — 313
     # `browse_eval` blocks after one real call, 14 of them run as JavaScript. Only a rescued
@@ -663,6 +670,8 @@ class CommandProcessor:
             block = content.removesuffix(remainder)
             if self._EMPTY_BLOCK_TAGS_RE.sub("", block).strip():
                 self._dropped_blocks.append(block.strip())
+                if self._cut_at_dropped_blocks():
+                    return ""
             else:
                 trace("The dropped block was empty — nothing to tell the LLM")
             return remainder
@@ -978,6 +987,19 @@ class CommandProcessor:
         note(f"Reply cut at the repeated call {label}: written {times} times in a row, {allowed} allowed "
              f"— the repeat does not run, the rest is dropped unread")
         self._cut_reply(self.REPEAT_CUT_NOTE.format(label=label, times=times, why=why, ran=self.commands_dispatched))
+        return True
+
+    def _cut_at_dropped_blocks(self) -> bool:
+        """The dropped-block guard: True when the block just dropped is the one too many of a
+        reply — the reply is cut there."""
+        times = len(self._dropped_blocks)
+        if times <= self.MAX_DROPPED_BLOCKS:
+            return False
+        block = self._dropped_blocks[-1]
+        error(f"Reply cut at call block {times} without a call that could be read, {self.MAX_DROPPED_BLOCKS} "
+              f"allowed — the rest is dropped unread: {block[:300]!r}")
+        shown = block if len(block) <= self.UNTERMINATED_COMMAND_SHOWN_CHARS else block[:self.UNTERMINATED_COMMAND_SHOWN_CHARS] + "…"
+        self._cut_reply(self.DROPPED_BLOCKS_CUT_NOTE.format(times=times, block=shown, ran=self.commands_dispatched))
         return True
 
     def _cut_at_degenerate_values(self, command_name: str, params: list[str]) -> bool:

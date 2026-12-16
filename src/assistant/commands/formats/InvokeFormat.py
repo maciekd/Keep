@@ -36,6 +36,11 @@ the tag with `_` or `-` instead of standing in a `name` attribute, the `<paramet
 in the real block — is read as an invoke of that name. Opus wrote one on the production server
 on 2026-10-22 under Keep's syntax with no `<invoke` anywhere in its prompt; neither syntax read
 it, so the raw XML went to Telegram and into the stored turn. The closer is the fused tag again.
+
+A bare-name invoke, `<invoke load_toolkit>…</invoke>` — the command name where the `name`
+attribute belongs — is read as an invoke of that name too. Opus wrote 329 of them in one reply
+on the production server on 2026-12-15: not one was read, so nothing ran and the reply went on
+to the token cap.
 """
 import json
 import re
@@ -57,6 +62,8 @@ _PARAMETER_RE = re.compile(rf'{PARAMETER_OPEN}\s+name="([^"]*)"\s*>\n?(.*?)\n?{P
 _INVOKE_NAME_RE = re.compile(rf'{INVOKE_OPEN}\s+name="([^"]*)"')
 _FUSED_RE = re.compile(rf'{INVOKE_OPEN}([_-])([A-Za-z][\w-]*)\s*>(.*?)</invoke\1\2\s*>', re.S)
 _FUSED_NAME_RE = re.compile(rf'{INVOKE_OPEN}([_-])([A-Za-z][\w-]*)\s*>')
+_BARE_RE = re.compile(rf'{INVOKE_OPEN}\s+([A-Za-z][\w-]*)\s*>(.*?){INVOKE_CLOSE}', re.S)
+_BARE_NAME_RE = re.compile(rf'{INVOKE_OPEN}\s+([A-Za-z][\w-]*)\s*>')
 FUNCTION_OPEN = "<function>"
 FUNCTION_CLOSE = "</function>"
 
@@ -212,6 +219,8 @@ class InvokeFormat(NamedParameterFormat):
             return match.group(1).lower()
         if match := _FUSED_NAME_RE.search(stripped):
             return match.group(2).lower()
+        if match := _BARE_NAME_RE.search(stripped):
+            return match.group(1).lower()
         return None
 
     def extract_all(self, text: str) -> list[tuple[str, list[str]]]:
@@ -233,8 +242,10 @@ class InvokeFormat(NamedParameterFormat):
     @staticmethod
     def _invokes(block: str) -> list[tuple[str, list[tuple[str, str]]]]:
         """The `(name, [(parameter, value)])` of every invoke in a block, in order — the named
-        ones and the fused ones (`<invoke_name>`) in the order they stand."""
+        ones, the fused ones (`<invoke_name>`) and the bare-name ones (`<invoke name>`) in the
+        order they stand."""
         found = [(m.start(), m.group(1), m.group(2)) for m in _INVOKE_RE.finditer(block)]
+        found += [(m.start(), m.group(1), m.group(2)) for m in _BARE_RE.finditer(block)]
         found += [(m.start(), m.group(2), m.group(3)) for m in _FUSED_RE.finditer(block)]
         return [(name.lower(), [(p.group(1), p.group(2)) for p in _PARAMETER_RE.finditer(body)])
                 for _, name, body in sorted(found)]
