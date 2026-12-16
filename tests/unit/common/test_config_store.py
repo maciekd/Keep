@@ -225,9 +225,9 @@ class TestSetValue:
         """An instruction read on a web page must not be able to take the gate away, by a
         stated value or by deleting the key (its default is off)."""
         with pytest.raises(ConfigStoreError, match="config_request"):
-            ConfigStore.check_stated("approve_guarded_commands")
+            ConfigStore.check_stated("ask_before_browser_actions")
         with pytest.raises(ConfigStoreError):
-            ConfigStore.check_delete("approve_guarded_commands")
+            ConfigStore.check_delete("ask_before_browser_actions")
 
     def test_an_ordinary_key_may_be_stated(self, files):
         ConfigStore.check_stated("owner_name")

@@ -272,7 +272,7 @@ class TestApprovalPassage:
         import common.ConfigManager as config_module
         real_get = config_module.config.get
         return patch.object(config_module.config, "get", lambda key, *args, **kwargs: (
-            value if key == Commands.APPROVE_GUARDED_KEY else real_get(key, *args, **kwargs)))
+            value if key == Commands.BROWSER_APPROVAL_KEY else real_get(key, *args, **kwargs)))
 
     @pytest.mark.parametrize("asked", [True, False])
     def test_the_browser_actions_are_named_only_while_the_install_gates_them(self, asked):

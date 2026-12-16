@@ -1837,12 +1837,12 @@ class TestCommandProcessorSensitiveGate:
         processor.kill()
 
     @staticmethod
-    def _guarded_approval(value):
+    def _browser_approval(value):
         import common.ConfigManager as config_module
         real_get = config_module.config.get
 
         def get(key, *args, **kwargs):
-            return value if key == "approve_guarded_commands" else real_get(key, *args, **kwargs)
+            return value if key == "ask_before_browser_actions" else real_get(key, *args, **kwargs)
         return patch.object(config_module.config, "get", get)
 
     @pytest.fixture
@@ -1854,8 +1854,8 @@ class TestCommandProcessorSensitiveGate:
 
     def test_a_browser_action_runs_without_a_card_unless_the_install_asked_for_one(self, monkeypatch, no_page_open):
         # A card per click would make a booking a series of taps, so the browser actions
-        # are gated only where approve_guarded_commands says so (PR #148).
-        with self._guarded_approval(False):
+        # are gated only where ask_before_browser_actions says so (PR #148).
+        with self._browser_approval(False):
             processor, run_calls, approval_calls, _ = self._run_with_decision(
                 "deny", monkeypatch, params=["3=query\n"], command="browse_act")
         assert approval_calls == []
@@ -1863,7 +1863,7 @@ class TestCommandProcessorSensitiveGate:
         processor.kill()
 
     def test_a_browser_action_is_approved_before_execution_when_the_install_asked_for_it(self, monkeypatch, no_page_open):
-        with self._guarded_approval(True):
+        with self._browser_approval(True):
             processor, run_calls, approval_calls, _ = self._run_with_decision(
                 "deny", monkeypatch, params=["3=query\n"], command="browse_act")
         assert len(approval_calls) == 1

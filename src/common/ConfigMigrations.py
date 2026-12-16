@@ -13,7 +13,10 @@ id — what the phone app's voice runs on) is on every server; `interfaces.voice
 the server's own microphones and speakers alone, which `local_outposts.enabled` used to switch
 inside it, and `voice_discovery.enabled` is `voice_id.discovery`. The old keys are taken out and
 what they said is kept: voice on with the outposts off becomes voice off. Nothing changes for the
-household, so this one leaves no note."""
+household, so this one leaves no note.
+
+2026-12-16: `approve_guarded_commands` is `ask_before_browser_actions`, its value kept: the old name
+read as the switch of every approval, and it is the browser's alone. No note either."""
 import io
 import re
 import time
@@ -35,6 +38,8 @@ CALENDAR_SECTION = "calendar"
 OUTPOSTS_SECTION = "local_outposts"
 DISCOVERY_SECTION = "voice_discovery"
 VOICE_ID_SECTION = "voice_id"
+OLD_BROWSER_APPROVAL_KEY = "approve_guarded_commands"
+BROWSER_APPROVAL_KEY = "ask_before_browser_actions"
 
 # The note for the household, set by the last run that changed something and taken once.
 pending_note: Optional[str] = None
@@ -54,7 +59,7 @@ def needed(data: dict) -> bool:
     """Whether a loaded config.yaml (plain dicts) still has something to migrate."""
     if not isinstance(data, dict):
         return False
-    if _voice_needed(data):
+    if _voice_needed(data) or OLD_BROWSER_APPROVAL_KEY in data:
         return True
     if any(isinstance(data.get(section), dict) for section in (*MAIL_SECTIONS, CALENDAR_SECTION)):
         return True
@@ -149,6 +154,22 @@ def migrate_voice(data: CommentedMap) -> list[str]:
     return done
 
 
+def migrate_browser_approval(data: CommentedMap) -> list[str]:
+    """The key renamed on 2026-12-16, in place; returns one line per change."""
+    if OLD_BROWSER_APPROVAL_KEY not in data:
+        return []
+    position = list(data.keys()).index(OLD_BROWSER_APPROVAL_KEY)
+    # The comment over the next section hangs on this key: it moves along.
+    comment = data.ca.items.pop(OLD_BROWSER_APPROVAL_KEY, None)
+    value = data.pop(OLD_BROWSER_APPROVAL_KEY)
+    if BROWSER_APPROVAL_KEY in data:
+        return [f"{OLD_BROWSER_APPROVAL_KEY} removed ({BROWSER_APPROVAL_KEY} is set)"]
+    data.insert(position, BROWSER_APPROVAL_KEY, value)
+    if comment is not None:
+        data.ca.items[BROWSER_APPROVAL_KEY] = comment
+    return [f"{OLD_BROWSER_APPROVAL_KEY} → {BROWSER_APPROVAL_KEY} ({value})"]
+
+
 def migrate(data: CommentedMap, date_text: str) -> list[str]:
     """Apply the mail and calendar mappings to the round-trip tree in place; returns one line
     per change."""
@@ -239,7 +260,7 @@ def run(path: str) -> list[str]:
         return []
     date_text = time.strftime("%Y-%m-%d")
     moved = migrate(data, date_text)
-    done = moved + migrate_voice(data)
+    done = moved + migrate_voice(data) + migrate_browser_approval(data)
     if not done:
         trace("Config migration: the old sections held nothing to move")
         return []

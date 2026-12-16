@@ -2,7 +2,7 @@
 accounts lists, run on temp copies — each mapping, the enabled-integrations rename, the
 commented-out originals, idempotence, and a file without the old sections left untouched; and
 the voice keys of 2026-11-30 — the outposts' switch folded into the voice interface's, the
-discovery's into voice id's."""
+discovery's into voice id's; and the browser's approval key, renamed on 2026-12-16."""
 import os
 
 import pytest
@@ -334,6 +334,29 @@ class TestVoiceKeys:
         assert manager.get("interfaces.voice.enabled") is False
         assert manager.get("voice_id.discovery") is False
         assert manager.get("local_outposts.enabled", "gone") == "gone"
+
+
+@pytest.mark.unit
+class TestBrowserApprovalKey:
+    """`ask_before_browser_actions` is a contract with config.yaml: an install that had switched
+    the gate on under the old name must not lose it to the rename."""
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_the_value_moves_to_the_new_name_in_place_with_every_comment(self, config_file, value):
+        config_file.write_text(f"role: server\n\n# the browser\napprove_guarded_commands: {str(value).lower()}   # mine\n\n"
+                               "# the vault\nvault:\n  key: real-passphrase\n")
+        before = config_file.read_text()
+        ConfigMigrations.run(str(config_file))
+        assert _load(config_file)["ask_before_browser_actions"] is value
+        assert config_file.read_text().split() == before.replace(
+            "approve_guarded_commands", "ask_before_browser_actions").split()
+        assert not ConfigMigrations.needed(_load(config_file))
+        assert ConfigMigrations.take_note() is None
+
+    def test_a_value_already_under_the_new_name_wins(self, config_file):
+        config_file.write_text("ask_before_browser_actions: true\napprove_guarded_commands: false\n")
+        ConfigMigrations.run(str(config_file))
+        assert _load(config_file) == {"ask_before_browser_actions": True}
 
 
 @pytest.mark.unit

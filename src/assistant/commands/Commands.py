@@ -123,19 +123,20 @@ class Commands:
     which is built per Commands. `_owners` maps a set's command names to it, and `run`,
     `describe` and the flags (sensitive, pure, multi-param, approval note) ask the command's
     owner — this object for a core command. The command name list handed to the parser is
-    derived from the `cmd_` method names of all of them; SENSITIVE_COMMANDS go through the
-    notifier's approval gate before running, GUARDED_COMMANDS only while the root config key
-    `approve_guarded_commands` is true.
+    derived from the `cmd_` method names of all of them; SENSITIVE_COMMANDS always go through
+    the notifier's approval gate before running; the root config key `ask_before_browser_actions`
+    adds BROWSER_ACTIONS to them.
     """
     SENSITIVE_COMMANDS = frozenset({"send_email", "restart_server", "try_pull_request", "leave_own_branch",
                                     "report_issue", "pr_feedback", "improve_local_integration", "restore_backup"})
-    # The browser actions that can submit a form or run a script on a site. Off by default
-    # because a card per click would make a multi-step browsing task unusable and the
-    # autonomous check, which has no approval channel, could not browse at all (PR #148).
-    GUARDED_COMMANDS = frozenset({"browse_act", "browse_key", "browse_eval", "browse_click_at"})
+    # The browser actions that can submit a form or run a script on a site: the one group whose
+    # approval is the install's choice (BROWSER_APPROVAL_KEY). Not asked for by default, because
+    # a card per click would make a multi-step browsing task unusable and the autonomous check,
+    # which has no approval channel, could not browse at all (PR #148).
+    BROWSER_ACTIONS = frozenset({"browse_act", "browse_key", "browse_eval", "browse_click_at"})
     BROWSE_ACT_ARGUMENTS_ERROR = ("ERROR: browse_act takes one spec — '3', '3=value' or '3=a; 4=b; 5'. "
                                   "Nothing was done.")
-    APPROVE_GUARDED_KEY = "approve_guarded_commands"
+    BROWSER_APPROVAL_KEY = "ask_before_browser_actions"
     # What the approval prompt shows under the title when the command has no parameters
     # to preview — the user should know what saying yes does before the screen goes blank.
     APPROVAL_NOTES = {
@@ -2163,7 +2164,7 @@ class Commands:
                               "switch now.")
     TELEMETRY_HINT = ("Telemetry reads it for every event: false is in force from the next event on, "
                       "no restart needed. Switching telemetry.enabled back to true takes a restart_server.")
-    APPROVE_GUARDED_HINT = "Read at each command: in force from the next one on, no restart needed."
+    BROWSER_APPROVAL_HINT = "Read at each command: in force from the next one on, no restart needed."
     AI_FOOTER_HINT = "Read at each send: in force from the next message on, no restart needed."
 
     IS_DEVELOPER_HINT = ("Read at each prompt build: the self_improvement toolkit is offered (true) or "
@@ -2184,8 +2185,8 @@ class Commands:
             return cls.PREPEND_HINT
         if key == cls.AI_FOOTER_KEY:
             return cls.AI_FOOTER_HINT
-        if key == cls.APPROVE_GUARDED_KEY:
-            return cls.APPROVE_GUARDED_HINT
+        if key == cls.BROWSER_APPROVAL_KEY:
+            return cls.BROWSER_APPROVAL_HINT
         if key.startswith("telemetry."):
             return cls.TELEMETRY_HINT
         if key.startswith("interfaces."):
@@ -2808,24 +2809,21 @@ class Commands:
 
     def is_sensitive(self, command_name: str) -> bool:
         """Whether the command goes through the approval gate: always for a sensitive one,
-        for a guarded one while the config key says so — read per call, so a
-        change of the key switches the gate without a restart."""
-        owner = self._owner(command_name)
-        if command_name in owner.SENSITIVE_COMMANDS:
-            return True
-        if command_name in owner.GUARDED_COMMANDS:
-            return bool(ConfigManager.get_instance().get(self.APPROVE_GUARDED_KEY, False))
-        return False
+        for a browser action while the config key says so."""
+        return (command_name in self._owner(command_name).SENSITIVE_COMMANDS
+                or command_name in self._gated_browser_actions())
+
+    @classmethod
+    def _gated_browser_actions(cls) -> frozenset[str]:
+        """Read per call, so a change of the key switches the gate without a restart."""
+        return cls.BROWSER_ACTIONS if ConfigManager.get_instance().get(cls.BROWSER_APPROVAL_KEY, False) else frozenset()
 
     @classmethod
     def approval_commands(cls) -> frozenset[str]:
         """Every command that goes through the approval gate as the config stands, core and
         discovered sets, for a caller without an instance (the toolkit texts say it of theirs)."""
-        guarded = bool(ConfigManager.get_instance().get(cls.APPROVE_GUARDED_KEY, False))
-        names = set()
-        for owner in (cls, *CommandSet.discover()):
-            names |= owner.SENSITIVE_COMMANDS | (owner.GUARDED_COMMANDS if guarded else frozenset())
-        return frozenset(names)
+        return cls._gated_browser_actions().union(
+            *(owner.SENSITIVE_COMMANDS for owner in (cls, *CommandSet.discover())))
 
     def approval_note(self, command_name: str) -> str:
         return self._owner(command_name).APPROVAL_NOTES.get(command_name, "")

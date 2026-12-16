@@ -1412,9 +1412,9 @@ class TestCmdSendEmail:
         assert commands_instance.is_sensitive("send_email")
 
 
-class TestGuardedCommands:
+class TestBrowserApproval:
     """The browser actions that can submit a form are gated only while the install asks for it:
-    `approve_guarded_commands` is a contract with config.yaml."""
+    `ask_before_browser_actions` is a contract with config.yaml."""
     ACTIONS = ("browse_act", "browse_key", "browse_eval", "browse_click_at")
     READS = ("browse_open", "browse_inspect", "browse_snapshot", "browse_extract")
 
@@ -1424,7 +1424,7 @@ class TestGuardedCommands:
         real_get = config_module.config.get
 
         def get(key, *args, **kwargs):
-            return value if key == "approve_guarded_commands" else real_get(key, *args, **kwargs)
+            return value if key == "ask_before_browser_actions" else real_get(key, *args, **kwargs)
         return patch.object(config_module.config, "get", get)
 
     def test_browser_actions_are_not_sensitive_by_default(self, commands_instance):

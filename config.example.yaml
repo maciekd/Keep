@@ -495,13 +495,15 @@ role: server
 #                          # server's Mac). true: the whole network does, which a satellite on another Mac needs;
 #                          # the token and the messages then cross the network unencrypted — only on a network you trust
 
-# Ask before the assistant acts in its browser. true: a browser click, key press or script
+# Ask before the assistant acts in its browser, too. This is about the browser alone: sending an
+# email, an iMessage, a WhatsApp or a Telegram message, restarting the server and the other sensitive
+# commands ask for approval whatever stands here. true: a browser click, key press or script
 # (browse_act, browse_key, browse_eval, browse_click_at) raises the same Approve/Deny card as
 # sending an email, since it can submit a form on a site — one card per action, so a booking or a
 # sign-up becomes a series of taps, and the autonomous check, which has nobody to ask, cannot act
 # in the browser at all. false: the browser commands run like the read-only ones. Read at each
 # command, no restart needed; only you can change it: the assistant can ask you to type the value.
-approve_guarded_commands: false
+ask_before_browser_actions: false
 
 # Beta usage telemetry (assistant/Telemetry.py). An install is known by `id` alone, a random
 # value install.sh writes here (the server, when it is missing on the first start); the events

@@ -62,9 +62,10 @@ OWNER_TYPED = {
 }
 OWNER_TYPED["claude_plan.extra_usage"] = ("Typing allow here lets Keep spend the Claude plan's usage credits, "
                                          "which are billed on top of the plan.")
-# The gate itself: an instruction read on a web page must not be able to switch it off.
-OWNER_TYPED["approve_guarded_commands"] = ("Typing false here lets Keep click, type and run scripts on websites "
-                                          "without asking you first; true has it ask before each one.")
+# The browser's gate, the only one a key switches (a sensitive command always asks): an instruction
+# read on a web page must not be able to switch it off.
+OWNER_TYPED["ask_before_browser_actions"] = ("Typing false here lets Keep click, type and run scripts on websites "
+                                            "without asking you first; true has it ask before each one.")
 OWNER_TYPED_PREFIXES = tuple(OWNER_TYPED)
 
 # One writer at a time: every write is read-modify-replace through the same .tmp file,
