@@ -4,6 +4,7 @@ owner's alone — a device that is another user's is told so and learns nothing.
 import asyncio
 import json
 import threading
+from datetime import timedelta
 
 import pytest
 from quart import Quart
@@ -15,7 +16,7 @@ from interfaces.app import routes
 from interfaces.app.AppTransport import AppTransport
 from interfaces.app.Transcript import Transcript
 from interfaces.chat.ChatHub import ChatHub
-from tests.unit.assistant.memory_fakes import NOW
+from tests.unit.assistant.memory_fakes import NOW, last_use
 from tests.unit.interfaces.app.household import PHONE
 
 OWNERS_PHONE, CHARLOTTES_PHONE = "marcus-phone-0001", "charlotte-phone-0002"
@@ -91,6 +92,7 @@ class TestTheCards:
         assert view.threads and view.threads[0] != loop_thread, "reading the memory's files never holds up a stream"
 
     def test_the_fields_of_the_cards_are_a_contract_with_the_apps(self, transport, memory):
+        last_use(Procedures, loaded={"courier": timedelta(hours=5)})
         status, cards, _, _ = get(transport, memory, "/app/memory")
         assert status == 200
         assert set(cards) == {"notice", "growth", "bank", "procedures", "memos", "watch"}
@@ -122,7 +124,7 @@ class TestTheCards:
         assert cards["procedures"]["rows"] == [
             {"id": "courier", "name": "courier", "share": 1.0, "accent": 0, "kind": "section", "parts": [],
              "size": str(len("## courier" + "When: rebooking a delivery" + "call the courier")),
-             "when": "rebooking a delivery", "used": "never", "used_state": "never"}]
+             "when": "rebooking a delivery", "used": "5h", "used_state": "today"}]
         assert "1 procedure" in cards["procedures"]["detail"] and "1 memo" in cards["memos"]["detail"]
         assert set(cards["memos"]["rows"][0]) == set(cards["procedures"]["rows"][0])
         assert [fact["key"] for fact in cards["watch"]["facts"]] == ["size", "next_check", "last_check", "watching"]

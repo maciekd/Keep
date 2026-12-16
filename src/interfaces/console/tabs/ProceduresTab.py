@@ -10,7 +10,7 @@ from interfaces.console.widgets.Board import SummaryTile
 
 class ProceduresTab(MemoryTab):
     """Every procedure in full, each under its name. The outline's Used column and the Last
-    used and Unused tiles say when the LLM last loaded each one (`MemoryDocs.last_used`)."""
+    used and Unused tiles say when each one was last read or written (`MemoryDocs.last_used`)."""
 
     TITLE = "Procedures"
     SECTIONS_LABEL = "Procedures"

@@ -15,7 +15,7 @@ from assistant.Procedures import Procedures
 from common import MarkdownBlocks
 from common.vault.Redactor import Redactor
 from common.vault.Vault import Vault
-from tests.unit.assistant.memory_fakes import NOW, item
+from tests.unit.assistant.memory_fakes import NOW, item, last_use
 
 PHONE = "+46701740605"
 BANK = ("# The Family\n\n"
@@ -66,8 +66,7 @@ def watch(*items: WatchList.Item):
 
 
 def used(cls, **ago: timedelta):
-    cls.USED_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cls.USED_FILE.write_text(json.dumps({name.replace("_", "-"): (NOW - delta).isoformat() for name, delta in ago.items()}))
+    last_use(cls, {name.replace("_", "-"): delta for name, delta in ago.items()})
 
 
 def fact(card: dict, key: str) -> dict:
@@ -318,7 +317,7 @@ class TestDocsCards:
         assert [(row["id"], row["name"], row["when"], row["accent"]) for row in rows] == \
             [("courier", "courier", "rebooking a delivery", 0), ("shop-checkout", "shop-checkout", "paying at shop.example", 1)]
 
-    def test_the_rows_come_last_loaded_first_and_the_never_loaded_after_them_by_name(self, view):
+    def test_the_rows_come_last_used_first_and_those_used_at_one_moment_by_name(self, view):
         for name in ("courier", "printer", "router", "shop", "tyres"):
             Procedures.save(name, "a when", "step one")
         used(Procedures, printer=timedelta(days=3), shop=timedelta(hours=5), courier=timedelta(days=20))
@@ -338,23 +337,33 @@ class TestDocsCards:
         assert {row["name"]: row["id"] for row in before} == {row["name"]: row["id"] for row in after}
         assert "open the cart" in view.document("procedures", "shop", NOW)["text"]
 
-    def test_a_row_says_when_it_was_last_loaded_and_how_fresh_that_is(self, view):
+    def test_a_row_says_when_it_was_last_used_and_how_fresh_that_is(self, view):
         for name in ("courier", "printer", "router", "shop", "tyres"):
             Procedures.save(name, "a when", "step one")
         used(Procedures, courier=timedelta(hours=5), printer=timedelta(days=3), router=timedelta(days=20),
              shop=timedelta(days=IDLE_DAYS + 5))
         rows = {row["name"]: (row["used"], row["used_state"]) for row in view.snapshot(NOW)["procedures"]["rows"]}
         assert rows == {"courier": ("5h", "today"), "printer": ("3d", "week"), "router": ("2w", "month"),
-                        "shop": ("5w", "idle"), "tyres": ("never", "never")}
+                        "shop": ("5w", "idle"), "tyres": ("1y", "idle")}
 
-    def test_the_unused_fact_counts_the_never_loaded_and_the_idle(self, view):
+    def test_a_memo_written_since_it_was_loaded_shows_the_write_and_moves_to_the_top(self, view):
+        """What the nightly curation does to a memo: a write, and no load."""
+        for name in ("trip", "wine-list", "workouts"):
+            Memos.save(name, "a when", "a line")
+        last_use(Memos, loaded={"trip": timedelta(hours=11), "wine-list": timedelta(hours=12)},
+                 written={"trip": timedelta(days=1), "wine-list": timedelta(hours=5), "workouts": timedelta(hours=2)})
+        rows = view.snapshot(NOW)["memos"]["rows"]
+        assert [(row["name"], row["used"]) for row in rows] == [("workouts", "2h"), ("wine-list", "5h"), ("trip", "11h")]
+        assert "2h ago" in view.document("memos", "workouts", NOW)["detail"]
+
+    def test_the_unused_fact_counts_what_was_neither_loaded_nor_written_lately(self, view):
         for name in ("courier", "printer", "shop"):
             Procedures.save(name, "a when", "step one")
         used(Procedures, courier=timedelta(days=IDLE_DAYS + 1), shop=timedelta(days=1))
         card = view.snapshot(NOW)["procedures"]
         unused = fact(card, "unused")
         assert (unused["value"], unused["state"]) == ("2 of 3", "attention")
-        assert fact(card, "used")["details"][0]["text"] == "shop", "the latest load is named"
+        assert fact(card, "used")["details"][0]["text"] == "shop", "the latest use is named"
         assert "3 procedures" in card["detail"] and "2 unused" in card["detail"]
 
     def test_nothing_unused_is_as_it_should_be(self, view):
@@ -366,15 +375,16 @@ class TestDocsCards:
     def test_a_record_of_a_file_that_is_gone_is_not_counted(self, view):
         Procedures.save("shop", "a when", "step one")
         used(Procedures, removed_by_hand=timedelta(minutes=1))
-        assert fact(view.snapshot(NOW)["procedures"], "used")["state"] == "idle"
+        assert fact(view.snapshot(NOW)["procedures"], "used")["details"][0]["text"] == "shop"
 
     def test_the_memos_and_the_procedures_are_apart_each_with_its_own_record(self, view):
         Procedures.save("courier", "rebooking a delivery", "call the courier")
         Memos.save("wine-list", "choosing wine", "Barolo")
+        used(Memos)
         used(Procedures, wine_list=timedelta(hours=1))
         cards = view.snapshot(NOW)
         assert [row["name"] for row in cards["procedures"]["rows"]] == ["courier"]
-        assert [(row["name"], row["used"]) for row in cards["memos"]["rows"]] == [("wine-list", "never")]
+        assert [(row["name"], row["used"]) for row in cards["memos"]["rows"]] == [("wine-list", "1y")]
 
     def test_a_files_own_headings_are_its_parts_and_no_rows(self, view):
         """One procedure with two parts: its parts would divide the text were they left to."""
@@ -562,9 +572,8 @@ class TestDocument:
         Procedures.save("shop-checkout", "paying at shop.example", "open the cart\n\n## Card declined\nuse the other card")
         assert view.document("procedures", "shop-checkout", NOW)["text"] == Procedures.read("shop-checkout")
 
-    def test_a_procedure_says_when_it_was_last_loaded(self, view):
+    def test_a_procedure_says_when_it_was_last_used(self, view):
         Procedures.save("courier", "rebooking a delivery", "call the courier")
-        assert "never" in view.document("procedures", "courier", NOW)["detail"]
         used(Procedures, courier=timedelta(days=3))
         assert "3d" in view.document("procedures", "courier", NOW)["detail"]
 
@@ -866,7 +875,7 @@ class TestTextsThatStrainTheReading:
         Procedures.save("alarm", "arming the house", "```\narm --all\n```")
         Procedures.save("boiler", "bleeding a radiator", "open the valve")
         rows = view.snapshot(NOW)["procedures"]["rows"]
-        assert [row["name"] for row in rows] == ["alarm", "boiler"]
+        assert {row["name"] for row in rows} == {"alarm", "boiler"}
         assert code_lines(view.document("procedures", "alarm", NOW)) == ["arm --all"]
 
     def test_a_fence_left_open_in_one_procedure_hides_none_of_the_others(self, view):
@@ -874,7 +883,7 @@ class TestTextsThatStrainTheReading:
         Procedures.save("boiler", "bleeding a radiator", "open the valve")
         Procedures.save("courier", "rebooking a delivery", "call the courier")
         card = view.snapshot(NOW)["procedures"]
-        assert [row["name"] for row in card["rows"]] == ["alarm", "boiler", "courier"]
+        assert {row["name"] for row in card["rows"]} == {"alarm", "boiler", "courier"}
         assert all(view.document("procedures", row["id"], NOW) for row in card["rows"])
 
     def test_a_comment_in_a_procedures_fence_is_shown_as_it_was_written(self, view):

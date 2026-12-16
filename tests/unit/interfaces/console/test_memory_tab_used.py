@@ -1,6 +1,5 @@
-"""The Procedures and Memos tabs say when the LLM last loaded each file: a Used column in the
+"""The Procedures and Memos tabs say when each file was last loaded or written: a Used column in the
 outline, and the Last used and Unused tiles."""
-import json
 import re
 from datetime import datetime, timedelta
 
@@ -15,6 +14,7 @@ from interfaces.console.framework.TUIScreen import TUIScreen
 from interfaces.console.tabs.MemosTab import MemosTab
 from interfaces.console.tabs.ProceduresTab import ProceduresTab
 from interfaces.console.tabs.TabView import SUB_CONTENT_TOP
+from tests.unit.assistant.memory_fakes import last_use
 
 WIDTH, HEIGHT = 160, 30
 NOW = datetime(2026, 3, 12, 14, 0)
@@ -35,8 +35,7 @@ def make(cls, tmp_path):
 
 
 def used(cls, **ago: timedelta):
-    cls.USED_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cls.USED_FILE.write_text(json.dumps({name.replace("_", "-"): (NOW - delta).isoformat() for name, delta in ago.items()}))
+    last_use(cls, {name.replace("_", "-"): delta for name, delta in ago.items()}, now=NOW)
 
 
 def rows(tab) -> list[str]:
@@ -57,16 +56,16 @@ def tile(tab, label: str) -> tuple:
 
 @pytest.mark.unit
 class TestTheUsedColumn:
-    def test_each_procedure_shows_how_long_ago_it_was_loaded_or_never(self, tmp_path):
+    def test_each_procedure_shows_how_long_ago_it_was_loaded_or_else_written(self, tmp_path):
         for name in ("courier", "printer", "shop"):
             Procedures.save(name, "a when", "step one\nstep two")
         used(Procedures, courier=timedelta(days=3, hours=2), shop=timedelta(minutes=5))
         tab = make(ProceduresTab, tmp_path)
         assert used_cell(tab, "courier") == "3d"
         assert used_cell(tab, "shop") == "5m"
-        assert used_cell(tab, "printer") == "never"
+        assert used_cell(tab, "printer") == "1y"
 
-    def test_the_outline_lists_the_last_loaded_first(self, tmp_path):
+    def test_the_outline_lists_the_last_used_first(self, tmp_path):
         for name in ("courier", "printer", "shop"):
             Procedures.save(name, "a when", "step one\nstep two")
         used(Procedures, courier=timedelta(days=3), shop=timedelta(minutes=5))
@@ -86,12 +85,12 @@ class TestTheUsedColumn:
         used(Procedures, wine_list=timedelta(hours=1))
         tab = make(MemosTab, tmp_path)
         assert used_cell(tab, "trip") == "5h"
-        assert used_cell(tab, "wine-list") == "never"
+        assert used_cell(tab, "wine-list") == "1y"
 
 
 @pytest.mark.unit
 class TestTheTiles:
-    def test_last_used_names_the_latest_load(self, tmp_path):
+    def test_last_used_names_the_latest_use(self, tmp_path):
         for name in ("courier", "shop"):
             Procedures.save(name, "a when", "step one")
         used(Procedures, courier=timedelta(days=2), shop=timedelta(hours=3))
@@ -105,19 +104,17 @@ class TestTheTiles:
         used(Procedures, removed_by_hand=timedelta(minutes=1))
         tab = make(ProceduresTab, tmp_path)
         tab.draw(TUIScreen(WIDTH, HEIGHT), 0)
-        assert tile(tab, "Last used")[1] == "–"
+        assert tile(tab, "Last used")[3][0][0] == "shop"
 
-    def test_unused_counts_the_never_loaded_and_the_idle(self, tmp_path):
+    def test_unused_counts_what_was_neither_loaded_nor_written_lately(self, tmp_path):
         for name in ("courier", "printer", "shop"):
             Procedures.save(name, "a when", "step one")
         used(Procedures, courier=timedelta(days=IDLE_DAYS + 1), shop=timedelta(days=1))
         tab = make(ProceduresTab, tmp_path)
         tab.draw(TUIScreen(WIDTH, HEIGHT), 0)
-        _, value, _, segments = tile(tab, "Unused")
-        assert value == "2 of 3"
-        assert any(text.startswith("1 never") for text, _ in segments)
+        assert tile(tab, "Unused")[1] == "2 of 3"
 
-    def test_unused_is_none_when_every_procedure_was_loaded_lately(self, tmp_path):
+    def test_unused_is_none_when_every_procedure_was_used_lately(self, tmp_path):
         Procedures.save("shop", "a when", "step one")
         used(Procedures, shop=timedelta(days=IDLE_DAYS - 1))
         tab = make(ProceduresTab, tmp_path)

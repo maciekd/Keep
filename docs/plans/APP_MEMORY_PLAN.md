@@ -23,7 +23,7 @@ rows in the same words.
   | Card | Line under the title | A row |
   |---|---|---|
   | **Memory bank** | when it was last curated, the notes taken since | a section: its dot, name, a bar of its share, its size. The notes since the last curation are a last row of their own, in yellow |
-  | **Procedures** | how many, how many unused | a procedure: dot, name, bar, size, when Keep last loaded it ("3d", "never") |
+  | **Procedures** | how many, how many unused | a procedure: dot, name, bar, size, when Keep last used it — read or wrote it, whichever came later ("3d") |
   | **Memos** | the same | the same |
   | **Watch list** | the next check, how many are watched | an item, most urgent first: a dot in its state's colour, name, its status ("check due", "on track"), a bar filling towards the next check, the due date |
 
@@ -135,7 +135,7 @@ contract with the apps.
 | `growth` | the memory's size per day, the chart over the cards: `total` ("153 KB"), `ceiling` (the top of the axis, KB), `days` (ISO dates, oldest first, today last) and `layers` — the stack, the base first, each `key` (`bank`, `procedures`, `memos`, `watchlist`), `name` and `sizes` (KB a day, aligned with `days`; null where the part was not recorded) |
 | `bank`, `procedures`, `memos`, `watch` | each `size` ("12.3 KB"), `facts`, `rows`, `empty` (what to say with no rows: "No memos saved yet.") |
 | a fact | `label`, `value`, `state`, `details` |
-| a row of the first three | `id`, `name`, `size` ("1.2k"), `share` (0–1 of the largest), `accent` (the section's index); the bank's notes row has `kind: "notes"`; the procedures and the memos come the last loaded first, the never loaded after them by name, and each adds `when`, `used` ("3d", "never"), `idle` |
+| a row of the first three | `id`, `name`, `size` ("1.2k"), `share` (0–1 of the largest), `accent` (the section's index); the bank's notes row has `kind: "notes"`; the procedures and the memos come the last used first — loaded by the assistant or written, whichever came later — and each adds `when`, `used` ("3d", "never"), `idle` |
 | a watch row | `id`, `name`, `state`, `status`, `reason`, `next` ("in 2h 5m", "3h late"), `progress` (0–1 of the cadence gone, above 1 when late, null when not polled), `last`, `every`, `due`, `due_state` (`none`, `soon`, `passed`) |
 
 An `id` is a slug: a file's name, `WatchList.slug`, a section's title slugged (a second section

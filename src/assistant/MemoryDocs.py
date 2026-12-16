@@ -10,8 +10,10 @@ deleted version is copied to the log folder first, which is a debugging trail th
 A subclass states its folder, its log folder, its words for itself and its command names. The
 commands and the memory curator's command block both go through `run`.
 
-`load_all` — the LLM's load command, never the curator's reading — stamps each file it found in
-`USED_FILE` (`last_used`), which the console's Memory tabs show as when a file was last used.
+A file was last used (`last_used`, which the Memory tabs of the console and the app show) when it
+was last read or written: `load_all` — the LLM's load command, never the curator's reading, which
+takes in every file every night — stamps each file it found in `USED_FILE`, and a write by anybody,
+the curator included, is the file's own modification time.
 """
 import json
 import re
@@ -164,12 +166,17 @@ class MemoryDocs:
 
     @classmethod
     def last_used(cls) -> dict[str, datetime]:
-        """When the LLM last loaded each file, by name; a file never loaded is absent."""
+        """When each file was last loaded by the LLM or written, whichever came later, by name."""
+        loaded = cls._read_used()
         used = {}
-        for name, stamp in cls._read_used().items():
+        for name in cls.names():
             try:
-                used[name] = datetime.fromisoformat(stamp)
-            except (TypeError, ValueError):
+                used[name] = datetime.fromtimestamp(cls._path(name, cls.DIR).stat().st_mtime)
+            except OSError:
+                continue
+            try:
+                used[name] = max(used[name], datetime.fromisoformat(loaded[name]))
+            except (KeyError, TypeError, ValueError):
                 continue
         return used
 

@@ -42,7 +42,7 @@ FIRST_CURATION_NOTICE = ("Keep is building its memory for the first time. What y
 NOTES_BAND = "New notes"
 NO_BANK = "No memory bank yet."
 
-# A file the LLM has not loaded for this many days is counted as unused.
+# A file neither loaded by the LLM nor written for this many days is counted as unused.
 IDLE_DAYS = 30
 # A check this many cadences after the last one is no longer merely due: it was missed.
 LATE_FACTOR = 1.5
@@ -57,7 +57,7 @@ PLAIN, QUIET, NONE = "", "quiet", "none"
 CHECK_OK, CHECK_DUE_NOW, CHECK_LATE = "ok", "due", "late"
 # Where a due date is (NONE without one).
 DUE_AHEAD, DUE_SOON, DUE_PASSED = "ahead", "soon", "passed"
-# When a file was last loaded.
+# When a file was last used: loaded by the LLM or written.
 USED_TODAY, USED_WEEK, USED_MONTH, USED_IDLE, USED_NEVER = "today", "week", "month", "idle", "never"
 
 BANK, PROCEDURES, MEMOS, WATCH = "bank", "procedures", "memos", "watch"
@@ -210,25 +210,23 @@ def idle_names(names: List[str], used: Dict[str, datetime], now: datetime) -> Li
 
 
 def used_facts(store, names: List[str], used: Dict[str, datetime], now: datetime) -> List[Fact]:
-    """When the files of `store` were last loaded, and how many have not been for long."""
+    """When the files of `store` were last used, and how many have not been for long."""
     used = {name: used[name] for name in names if name in used}
     if not used:
-        last = fact("used", "Last used", "–", IDLE, f"no {store.NOUN} loaded yet")
+        last = fact("used", "Last used", "–", IDLE, f"no {store.NOUN} yet")
     else:
         name, moment = max(used.items(), key=lambda pair: pair[1])
-        last = fact("used", "Last used", f"{span(now - moment)} ago", OK, name, when(moment, now))
+        last = fact("used", "Last used", f"{span(max(timedelta(0), now - moment))} ago", OK, name, when(moment, now))
     if not names:
         return [last, fact("unused", "Unused", "–", IDLE, store.EMPTY)]
     idle = idle_names(names, used, now)
     if not idle:
-        return [last, fact("unused", "Unused", "none", OK, f"all loaded in the last {IDLE_DAYS} days")]
-    never = len(names) - len(used)
-    details = [f"not loaded in {IDLE_DAYS} days"] + ([f"{never} never"] if never else [])
-    return [last, fact("unused", "Unused", f"{len(idle)} of {len(names)}", ATTENTION, *details)]
+        return [last, fact("unused", "Unused", "none", OK, f"all used in the last {IDLE_DAYS} days")]
+    return [last, fact("unused", "Unused", f"{len(idle)} of {len(names)}", ATTENTION, f"not used in {IDLE_DAYS} days")]
 
 
 def used_words(moment: Optional[datetime], now: datetime) -> Tuple[str, str]:
-    """When a file was last loaded as a cell says it, and how fresh that is."""
+    """When a file was last used as a cell says it, and how fresh that is; "never" for one just gone."""
     if moment is None:
         return "never", USED_NEVER
     delta = max(timedelta(0), now - moment)
@@ -469,7 +467,7 @@ def bank_text(path: str = None) -> Tuple[str, bool]:
 
 
 def by_last_use(names: List[str], used: Dict[str, datetime]) -> List[str]:
-    """`names` as every screen lists them: the one the LLM loaded last first, the never loaded after them by name."""
+    """`names` as every screen lists them: the last used first."""
     return sorted(sorted(names), key=lambda name: (name in used, used.get(name, datetime.min)), reverse=True)
 
 
@@ -676,7 +674,7 @@ class MemoryView:
         document = self._parse(lines, {}, DOCS_TOP_LEVEL)
         sections = [heading for heading in document.headings if heading.depth == 0]
         taken, rows, texts = set(), [], {}
-        # A row's id is its name's, whatever was loaded since: an app opens the row it listed.
+        # A row's id is its name's, whatever was used since: an app opens the row it listed.
         ids = {name: _unique(slug(mask(name)), taken) for name in sorted(name for name, _ in files)}
         for heading, (name, own) in zip(sections, files):
             row_id = ids[name]
@@ -801,7 +799,7 @@ class MemoryView:
         detail = ([row.within] if row.within else []) + [f"{amount(row.size)} chars"]
         if box in STORES:
             words, state = used_words(STORES[box].last_used().get(row.name), now)
-            detail.append("never loaded" if state == USED_NEVER else f"loaded {words} ago" if words != "now" else "loaded just now")
+            detail.append("never used" if state == USED_NEVER else f"used {words} ago" if words != "now" else "used just now")
             text = reading.files.get(row.id, "")
         else:
             if entries:
