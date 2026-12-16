@@ -107,6 +107,7 @@ Safe by design, not by promise:
 - 🧰 **No shell**<br>Keep can only run its own named commands (home, mail, calendar and so on). There is no terminal for it to reach.
 - ✋ **You approve what leaves the house**<br>Sending an email or a message in your name, opening the garage, changing the heating: these wait for your yes. Reading, searching and looking things up never do, so Keep stays useful. 
 - 🔐 **It never sees your secrets**<br>Passwords and card numbers live in the Keep Vault, encrypted on your machine, and the AI works with placeholders.
+- 🪝 **Prompt injection protection**<br>Keep catches the obvious prompt injection attacks automatically. For the ones that slip through, sensitive commands still need your approval, and guests in your chats can't run any commands at all.
 
 <br>
 
