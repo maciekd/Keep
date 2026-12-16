@@ -435,9 +435,9 @@ class TestPlan:
         llm = ChatGPTPlanLLM()
         llm.initialize()
         llm.client = Client()
-        with pytest.raises(RuntimeError, match="chatgpt_login"):
+        with pytest.raises(LLMUnavailable, match="chatgpt_login"):   # not possible yet, so a backlog keeps its item
             llm.create_completion(CHAT)
-        assert llm.missing_api_key() is None
+        assert llm.missing_api_key() is None and llm.client.requests == []
 
 
 class TestWhatTheStreamCarriesBesideTheReply:
@@ -553,12 +553,12 @@ class TestPlanProbe:
 
 
 class TestPlanSignInTrouble:
-    def test_a_sign_in_that_cannot_be_refreshed_fails_the_request_with_the_reason(self, monkeypatch, usage):
+    def test_a_sign_in_that_cannot_be_refreshed_is_unavailable_with_the_reason(self, monkeypatch, usage):
         def unreachable(force_refresh=False, refused=None):
             raise ChatGPTLogin.LoginError("OpenAI's sign-in could not be reached")
         monkeypatch.setattr(ChatGPTLogin, "signed_in", lambda: True)
         monkeypatch.setattr(ChatGPTLogin, "headers", unreachable)
         llm = backend(ChatGPTPlanLLM)
-        with pytest.raises(RuntimeError, match="could not be reached") as failed:
+        with pytest.raises(LLMUnavailable, match="could not be reached"):
             llm.create_completion(CHAT)
-        assert not isinstance(failed.value, LLMUnavailable) and llm.client.requests == []
+        assert llm.client.requests == []
