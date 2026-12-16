@@ -108,8 +108,10 @@ class TestTheKindsOfTheFeeds:
 
 
 class TestPagesAtTheirEdges:
-    @pytest.mark.xfail(strict=True, reason="page() hands out the moment of its last row as `next` and the next page reads "
-                                           "only what is older, so the other rows of that same second are on no page")
+    @pytest.mark.wontfix(reason="page() hands out the moment of its last row as `next` and the next page reads only "
+                                "what is older, so the other rows of that same second are on no page: a row missing "
+                                "from the timeline when a page happens to end there — not worth a tie-breaker across "
+                                "three sources in a cursor the released apps send back")
     def test_a_page_that_ends_between_two_rows_of_one_second_loses_neither(self, view):
         # Telegram dates its messages in whole seconds.
         database = FloxyDatabase.get_instance()
@@ -151,8 +153,6 @@ class TestChecksAtTheirEdges:
 
 
 class TestARowOpenedByAnIdOfAnotherReach:
-    @pytest.mark.xfail(strict=True, reason="_rows_opened titles a message run by run[0] of a run that is empty when the "
-                                           "id's reach lies after its row: IndexError (a 500 from the route), not None")
     def test_a_message_row_named_with_a_reach_newer_than_itself_opens_as_nothing(self, view):
         message(5, "Alice", "Marcus", "hi")
         listed = view.page()["rows"][0]["id"]

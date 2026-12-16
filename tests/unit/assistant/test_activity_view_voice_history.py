@@ -118,3 +118,10 @@ class TestATalkTheHistoryWrote:
         spoken(history, 5, "Turn it off", "Done.", who="marcus", place="Sauna")
         (row,) = view.page(kind=VOICE)["rows"]
         assert row["text"].split(" · ") == ["Charlotte, Marcus", "Sauna"]
+
+    def test_a_talk_named_with_a_reach_newer_than_itself_opens_as_nothing(self, history, view):
+        spoken(history, 6, "Is the sauna on?", "It is.")
+        (row,) = view.page(kind=VOICE)["rows"]
+        newest = row["id"].split(".")[1]
+        assert view.detail(row["id"]) is not None
+        assert view.detail(f"v.{newest}.{int((NOW + 3600) * 1000)}") is None

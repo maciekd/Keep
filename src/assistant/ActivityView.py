@@ -388,6 +388,9 @@ class ActivityView:
             return None
         rows = database.system_history(before=anchor.at + 0.001, since=oldest, source=anchor.key[0], limit=RUN_ROWS)
         run = [event for row in reversed(rows) if (event := row_event(row, kinds)).key == anchor.key]
+        if not run:
+            trace(f"Activity: '{row_id}' has a reach that starts after its own row — nothing to open")
+            return None
         message = anchor.kind == MESSAGE
         items = [{"kind": "notice", "at": event.at, "title": f"{event.source} · {event.title}" if message else event.source,
                   "html": escape(mask_for_display(event.body.strip(PLACEHOLDERS + " \n\t") or event.text))}
@@ -402,6 +405,9 @@ class ActivityView:
         anchor = turn_event(newest)
         turns = database.spoken_turns(SOURCE_VOICE, before=anchor.at + 0.001, since=oldest, limit=RUN_ROWS)
         talk = [turn for turn in reversed(turns) if turn_event(turn).key == anchor.key and not misfire(turn)]
+        if not talk:
+            trace(f"Activity: '{row_id}' holds no spoken turn — nothing to open")
+            return None
         return self._opened(row_id, talk_line([turn_event(turn) for turn in reversed(talk)]) or SPOKEN_LABEL,
                             [item for turn in talk for item in self._turn_items(turn)])
 
