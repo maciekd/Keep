@@ -802,8 +802,13 @@ class TestTelemetry:
 # they are a stand-in that prints the two step headers and leaves a config.yaml. What main() asks
 # the machine for its install report is answered here too — the Mac's version and chip, and git about
 # a checkout no step made: three processes a run, and the ones that put a satellite's run over 100 ms.
+# So are the three behind the log's first line and the summary's user: the day, and twice the user's
+# name. A test that makes the user root has said so before MAIN, and its `id` stays.
+USER_NAME = 'marcus'
 MAIN = (
     'sw_vers() { echo 15.1; }; sysctl() { echo "Apple M4"; }; git() { return 1; }\n'
+    'date() { echo "2026-03-10 09:00:00"; }\n'
+    f'declare -F id >/dev/null || id() {{ if [ "$1" = -un ]; then echo "{USER_NAME}"; else command id "$@"; fi; }}\n'
     'for step in check_mac ensure_clt ensure_browser ensure_python ensure_repo ensure_venv install_requirements launch; do\n'
     '  eval "$step() { echo \\"ran:$step\\"; }"\n'
     'done\n'
@@ -928,7 +933,8 @@ class TestSatelliteInstall:
 
         from common import Role
         from common.imessage import Satellite
-        result = harness.run(MAIN, KEEP_ROLE=SATELLITE, KEEP_NO_TELEMETRY='1')
+        # The summary is the next test's: reading the config back for it is eight processes.
+        result = harness.run('summary() { :; }\n' + MAIN, KEEP_ROLE=SATELLITE, KEEP_NO_TELEMETRY='1')
         assert result.returncode == 0, result.stdout
         path = harness.keep_dir / 'config.yaml'
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -1694,10 +1700,9 @@ class TestTheLinuxInstallEndToEnd:
         assert counted == [(n, len(counted)) for n in range(1, len(counted) + 1)]
 
     def test_lingering_is_asked_for_the_installing_user_without_sudo(self, harness):
-        import pwd
         on_linux(harness, LINUX_MAIN, KEEP_NO_TELEMETRY='1')
         (call,) = harness.calls('loginctl')
-        assert call.split()[-2:] == ['enable-linger', pwd.getpwuid(os.getuid()).pw_name]
+        assert call.split()[-2:] == ['enable-linger', USER_NAME]
         assert harness.calls('sudo') == []
 
     def test_a_mac_install_asks_neither_systemd_nor_apt_anything(self, harness):
