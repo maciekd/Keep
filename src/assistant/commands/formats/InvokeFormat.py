@@ -62,7 +62,9 @@ _PARAMETER_RE = re.compile(rf'{PARAMETER_OPEN}\s+name="([^"]*)"\s*>\n?(.*?)\n?{P
 _INVOKE_NAME_RE = re.compile(rf'{INVOKE_OPEN}\s+name="([^"]*)"')
 _FUSED_RE = re.compile(rf'{INVOKE_OPEN}([_-])([A-Za-z][\w-]*)\s*>(.*?)</invoke\1\2\s*>', re.S)
 _FUSED_NAME_RE = re.compile(rf'{INVOKE_OPEN}([_-])([A-Za-z][\w-]*)\s*>')
-_BARE_RE = re.compile(rf'{INVOKE_OPEN}\s+([A-Za-z][\w-]*)\s*>(.*?){INVOKE_CLOSE}', re.S)
+# One pattern for both spellings: a bare-name opener quoted in a named invoke's value is consumed
+# with that invoke — a scan of its own would close it with the outer closer and run it.
+_NAMED_OR_BARE_RE = re.compile(rf'{INVOKE_OPEN}\s+(?:name="([^"]*)"|([A-Za-z][\w-]*))\s*>(.*?){INVOKE_CLOSE}', re.S)
 _BARE_NAME_RE = re.compile(rf'{INVOKE_OPEN}\s+([A-Za-z][\w-]*)\s*>')
 FUNCTION_OPEN = "<function>"
 FUNCTION_CLOSE = "</function>"
@@ -244,8 +246,7 @@ class InvokeFormat(NamedParameterFormat):
         """The `(name, [(parameter, value)])` of every invoke in a block, in order — the named
         ones, the fused ones (`<invoke_name>`) and the bare-name ones (`<invoke name>`) in the
         order they stand."""
-        found = [(m.start(), m.group(1), m.group(2)) for m in _INVOKE_RE.finditer(block)]
-        found += [(m.start(), m.group(1), m.group(2)) for m in _BARE_RE.finditer(block)]
+        found = [(m.start(), m.group(1) or m.group(2) or "", m.group(3)) for m in _NAMED_OR_BARE_RE.finditer(block)]
         found += [(m.start(), m.group(2), m.group(3)) for m in _FUSED_RE.finditer(block)]
         return [(name.lower(), [(p.group(1), p.group(2)) for p in _PARAMETER_RE.finditer(body)])
                 for _, name, body in sorted(found)]

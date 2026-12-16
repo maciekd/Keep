@@ -430,6 +430,14 @@ class TestBareNameInvoke:
         text = f'{OPEN}\n<invoke restart_server>\n{INVOKE_CLOSE}\n<invoke name="turn_on">\n{parameter("light_name", "Lamp")}\n{INVOKE_CLOSE}\n{CLOSE}'
         assert fmt.extract_all(text) == [("restart_server", []), ("turn_on", ["Lamp"])]
 
+    @pytest.mark.parametrize("wrap", [f"{OPEN}\n%s\n{CLOSE}", "%s"], ids=["in a block", "standing alone"])
+    def test_one_quoted_in_a_value_is_text_and_never_runs(self, fmt, wrap):
+        """The outer call's closer must not close the quoted opener into a call of its own."""
+        quoted = "Opus wrote <invoke restart_server> there."
+        call = wrap % f'<invoke name="turn_on">\n{parameter("light_name", quoted)}\n{INVOKE_CLOSE}'
+        assert fmt.extract_all(call) == [("turn_on", [quoted])]
+        assert fmt.extract(call)[1] == ""
+
     def test_reported_by_name_when_the_stream_ends_inside(self, fmt):
         assert fmt.unterminated(self.BARE[:-5]) == "load_toolkit"
 
