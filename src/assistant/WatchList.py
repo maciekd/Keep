@@ -166,12 +166,16 @@ def save(name: str, note: str, due: str | None = None, directory: Path = None, l
         else:
             _log_copy(item, log_dir or LOG_DIR)
             item.note = note.strip()
+            had_due = item.due
             if due is not None:
                 item.due = "" if due == "-" else due
             if every is not None:
                 item.every = "" if every == "-" else every
             item.updated = today
-            info(f"Watch list: '{item.name}' updated" + (f", checked every {item.every}" if item.every else ""))
+            due_fact = (f"due {item.due}" + ("" if due is not None else " (kept)") if item.due
+                        else f"due {had_due} cleared" if had_due else "no due")
+            info(f"Watch list: '{item.name}' updated, {due_fact}"
+                 + (f", checked every {item.every}" if item.every else ""))
         if looked:
             item.checked = _now()
         else:

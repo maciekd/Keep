@@ -177,7 +177,7 @@ line of its own.
 The commands:
 - `save_watch("name", \"\"\"note\"\"\", "due", "every")` — a new item, or the new note of the item with that name;
   the note in a triple-quoted block; `due` as YYYY-MM-DD, optional; `every` how often the AI must check it ("1d",
-  "weekly"), optional — omitted, both are kept as they were. A note longer than {WATCH_WORD_LIMIT} words is refused
+  "weekly"), optional — omitted or empty, both are kept as they were; "-" removes either. A note longer than {WATCH_WORD_LIMIT} words is refused
   and the item keeps its old note. Never `checked_watch`: only a real check stamps it
 - `delete_watch("name", "outcome")` — the item is over
 - `save_procedure("name", "when to load it", \"\"\"the full text\"\"\")` — a NEW procedure; the text in a

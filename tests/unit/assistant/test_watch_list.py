@@ -352,6 +352,18 @@ class TestRun:
         item, = WatchList.items(wl)
         assert (item.note, item.due) == ("at the depot", "2026-03-12")
 
+    def test_a_dash_for_the_due_takes_a_passed_date_off_the_item_and_off_the_index(self, wl, log):
+        passed = (TODAY - timedelta(days=1)).isoformat()
+        WatchList.run("save_watch", ["Blinds", "quote asked", passed], wl, log)
+        assert WatchList.run("save_watch", ["Blinds", "still waiting", "", "2d"], wl, log) == ""
+        assert WatchList.get("Blinds", wl).due == passed
+        assert "overdue" in WatchList.render_index(wl, TODAY)
+        assert WatchList.run("save_watch", ["Blinds", "still waiting", "-", "2d"], wl, log) == ""
+        item = WatchList.get("Blinds", wl)
+        assert (item.due, item.every) == ("", "2d")
+        assert "due" not in WatchList.render_index(wl, TODAY)
+        assert WatchList.fell_due(item) is None and WatchList.due_moment(item) is None
+
     def test_save_watch_takes_the_cadence_as_its_fourth_argument(self, wl, log):
         assert WatchList.run("save_watch", ["Tickets", "not yet", "", "1d"], wl, log) == ""
         item, = WatchList.items(wl)
