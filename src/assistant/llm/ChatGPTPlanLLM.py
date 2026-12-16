@@ -51,13 +51,16 @@ class ChatGPTPlanLLM(OpenAIResponsesLLM):
         return f"{ChatGPTLogin.CODEX_BASE}/responses"
 
     def _headers(self, refresh: bool = False) -> dict:
+        """A sign-in that is missing or cannot be used is LLMUnavailable — a normal state of the
+        route (`initialize`), so a caller indexing a backlog keeps its item for after the sign-in."""
         try:
             headers = ChatGPTLogin.headers(force_refresh=refresh, refused=self._sent_token if refresh else None)
         except ChatGPTLogin.NotSignedIn as e:
             info(f"ChatGPT plan: {e}")
-            raise RuntimeError(self.NOT_SIGNED_IN) from e
+            raise LLMUnavailable(self.NOT_SIGNED_IN) from e
         except ChatGPTLogin.LoginError as e:
-            raise RuntimeError(f"The ChatGPT sign-in cannot be used: {e}") from e
+            info(f"ChatGPT plan: the sign-in cannot be used — {e}")
+            raise LLMUnavailable(f"The ChatGPT sign-in cannot be used: {e}") from e
         self._sent_token = headers.get("Authorization", "").removeprefix("Bearer ")
         return headers
 
