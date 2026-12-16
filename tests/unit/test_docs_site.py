@@ -125,7 +125,9 @@ def test_a_readme_link_is_counted_by_its_name_and_then_followed(site, tmp_path, 
     assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
 
     link = (tmp_path / "out" / "go" / "sails" / "index.html").read_text()
-    assert link.index("posthog.capture('readme_link', {\"link\": \"sails\"}") < link.index("; go() }")
+    leaves = link.index("; go() }")
+    assert link.index("posthog.capture('readme_link', {\"link\": \"sails\"}") < leaves
+    assert link.index("posthog.capture('$pageview'") < leaves    # Web analytics lists the paths of pageviews alone
     assert f'location.replace("{site.REPOSITORY}/blob/master/docs/sails.md")' in link
 
 
