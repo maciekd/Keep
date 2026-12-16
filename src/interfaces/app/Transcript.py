@@ -283,7 +283,8 @@ class Transcript:
             return
         chat_id, start, end = span
         if self.chats.say({chat_id: self._spoken(start, end)}):
-            trace(f"{self._name}: what was said last in chat {chat_id[:8]} changed, the apps are told")
+            if len(said) == 1:      # not for every piece a reply being written grows by
+                trace(f"{self._name}: what was said last in chat {chat_id[:8]} changed, the apps are told")
             self._publish(("chats",), self._chats_line(spoken=False))
 
     def _chats_line(self, spoken: bool = True) -> dict:
