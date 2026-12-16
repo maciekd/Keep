@@ -99,6 +99,11 @@ Keep stores everything on your machine; with a cloud model it thinks on that ven
 | **ChatGPT Plus, Pro or Business** | <b>Astra 6.3</b>, on your existing plan | Using a ChatGPT sign-in. Keep shares the limits with your own use of ChatGPT |
 | **A Mac with Apple Silicon and 32+ GB** | [100% local AI](https://keep-ai.dev/go/local-ai/) | The installer sets everything up for you |
 
+### What it costs
+
+- **On Claude Pro or a ChatGPT plan: nothing extra.**<br>Keep uses your plan's limits and shows them clearly in the terminal and the Keep app. Background work pauses at 80% of a limit, so there's room left to chat. At 100%, Keep tells you which limit and when it resets, then waits. It never goes on to Claude's paid extra usage unless you type `allow` for it.
+- **On Claude Max, Ultra or Team: you get $100–500 of free API credits a month.**<br>Claim them at claude.ai → Settings → Billing → API credits. Keep stops when your credits run out, unless you have turned on auto-reload.
+
 <br>
 
 ## Safety
