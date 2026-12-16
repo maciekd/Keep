@@ -20,7 +20,7 @@ from common.Paths import CACHE_DIR
 from common.RequestKilledException import RequestKilledException
 from common.logging import error, info, trace
 
-from . import extra_usage_allowed
+from . import PAID_ON_PLAN_FAMILIES, extra_usage_allowed
 from .AbstractLLM import AbstractLLM, LLMUnavailable, Thinking, note_thinking
 from .ClaudeLLM import ClaudeLLM
 from .LLMUsage import LLMUsage
@@ -326,7 +326,8 @@ class ClaudeCodeLLM(ClaudeLLM):
 
     def unavailable(self) -> str | None:
         """Why no request is sent now: the plan refused one and its window has not reset, a call
-        drew on paid extra usage, or — while extra usage is not allowed — a window is full.
+        drew on paid extra usage, or — while extra usage is not allowed — the model is one the
+        plan bills to usage credits or a window is full.
         A block ends with its time, and before it with what its kind names: the owner allowing
         paid usage (the config is read live), a newer reading with room in every window."""
         cls = type(self)
@@ -348,7 +349,12 @@ class ClaudeCodeLLM(ClaudeLLM):
             info(f"Claude Code: {why} — requests are sent again")
         if reason:
             return reason
-        if allowed or full is None:
+        if allowed:
+            return None
+        if any(family in self.model.lower() for family in PAID_ON_PLAN_FAMILIES):
+            # `config_set` refuses such a model; a config written before the plan route may name one.
+            return f"{self.model} is billed to usage credits on a Claude plan" + self._paid_hint()
+        if full is None:
             return None
         return (PlanUsage.shared().refusal(now) or f"{reading.plan}'s limit is reached") + self._paid_hint()
 

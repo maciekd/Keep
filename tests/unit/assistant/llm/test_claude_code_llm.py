@@ -672,6 +672,21 @@ class TestLimits:
         assert "claude_plan.extra_usage" in str(refused.value)
         assert len(children.started) == 1
 
+    @pytest.mark.parametrize("model", ["claude-fable-5-2", "claude-mythos-5-2"])
+    def test_a_model_the_plan_bills_to_usage_credits_is_never_started(self, children, model):
+        """A config from before the plan route may name one: `config_set` is not the only way in."""
+        paid = llm(model)
+        for ask in (lambda: paid.create_completion(HISTORY), lambda: paid.create_completion_with_images(HISTORY, [b"jpeg"], background=True)):
+            with pytest.raises(LLMUnavailable) as refused:
+                ask()
+            assert model in str(refused.value) and "claude_plan.extra_usage" in str(refused.value)
+        assert children.started == [] and llm().unavailable() is None      # another tier's model still goes out
+
+    def test_a_paid_model_goes_out_once_the_owner_allows_paid_usage(self, children):
+        children.will_answer(*reply("Done."))
+        with patch.object(module, "extra_usage_allowed", return_value=True):
+            assert llm("claude-fable-5-2").create_completion(HISTORY) == "Done."
+
     def test_allowing_paid_usage_lets_requests_through_at_once(self, children):
         children.will_answer(message_start(input_tokens=2), block("text"), text("Done."), BLOCK_END, message_end(),
                              limits(isUsingOverage=True, resetsAt=LATER), result())
