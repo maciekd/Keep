@@ -4,9 +4,11 @@
     python3 docs/site.py --out _site    # build alone, as the Pages workflow does
 
 `PAGES` is the one list of the site's pages: each is a folder of docs/ whose build.py writes the page, served
-under the folder's name. `MEDIA` is the files of the repository the site holds as they are. The preview builds them into a temporary folder and builds again whenever a file a page is
-made from changes — the source tree, the texts, a builder or its template — and the open tab reloads by itself. A
-build that fails prints what is wrong and leaves the page as it last was.
+under the folder's name. `MEDIA` is the files of the repository the site holds as they are. `LINKS` is the readme's
+links that are counted: GitHub runs no script of ours, so each leads to a page here that counts the click and goes on.
+The preview builds them into a temporary folder and builds again whenever a file a page is made from changes — the
+source tree, the texts, a builder or its template — and the open tab reloads by itself. A build that fails prints what
+is wrong and leaves the page as it last was.
 
 The preview also shows the repository's Markdown the way GitHub lays it out, under /repo/: the readme at /repo/ and
 every other document at its path, so the links between them and to the pages above lead somewhere. That part needs
@@ -57,6 +59,13 @@ POSTHOG_PROJECT_KEY = "phc_nvbSSUXHLCDv5oDic5ULNwQXTJT2Xk4SrdMSQbMGjyCk"
 POSTHOG_OPTIONS = {"defaults": "2026-08-30", "cookieless_mode": "always", "person_profiles": "never",
                    "disable_session_recording": True, "disable_surveys": True}
 REPOSITORY = "https://github.com/maciekd/Keep"
+DOCUMENTS_URL = REPOSITORY + "/blob/master/"
+# Where /go/<name>/ leads. A click is the event `readme_link` with the name as its `link`.
+LINKS = {"app": "https://testflight.apple.com/join/mxRZAfM4",
+         "voice": SITE_URL + "voice.mp4",
+         "telegram": DOCUMENTS_URL + "docs/images/telegram_interface.gif",
+         "local-ai": DOCUMENTS_URL + "docs/local-ai.md",
+         "features": DOCUMENTS_URL + "docs/features.md"}
 # How long the root waits for PostHog's script before it redirects uncounted.
 REDIRECT_WITHOUT_ANALYTICS_MS = 1500
 DEFAULT_PORT = 8765
@@ -82,7 +91,12 @@ def build(out: Path, docs: Path = HERE, published: bool = False) -> bool:
             page.write_text(counted(page.read_text(encoding="utf-8")), encoding="utf-8")
     if published:
         out.mkdir(parents=True, exist_ok=True)
-        (out / "index.html").write_text(redirect(), encoding="utf-8")
+        (out / "index.html").write_text(redirect(REPOSITORY + "#readme", "$pageview"), encoding="utf-8")
+    for name, target in LINKS.items():
+        page = out / "go" / name / "index.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(redirect(target, "readme_link", link=name) if published else redirect(previewed(target)),
+                        encoding="utf-8")
     for name, source in MEDIA.items():
         out.mkdir(parents=True, exist_ok=True)
         try:
@@ -108,21 +122,26 @@ def counted(text: str) -> str:
     return text.replace("</head>", analytics() + "</head>", 1) if "</head>" in text else text + analytics()
 
 
-def redirect() -> str:
-    """The published site's root: on to the repository's readme, counted as a visit on the way."""
-    readme = REPOSITORY + "#readme"
+def previewed(target: str) -> str:
+    """Where a link leads in the preview: to this machine's copy of what the site or the repository holds."""
+    return target.replace(DOCUMENTS_URL, REPO_PATH).replace(SITE_URL, "/")
+
+
+def redirect(target: str, event: str = "", **properties) -> str:
+    """A page that goes straight on to `target`, counted as `event` on the way when one is given."""
     head = ('<!doctype html><meta charset="utf-8"><title>Keep</title>\n'
             '<meta name="color-scheme" content="light dark">\n'
-            f'<link rel="canonical" href="{REPOSITORY}">\n')
-    if not POSTHOG_PROJECT_KEY:
-        return (head + f'<meta http-equiv="refresh" content="0; url={readme}">\n'
-                f'<script>location.replace("{readme}")</script>\n')
+            f'<link rel="canonical" href="{target.partition("#")[0]}">\n')
+    if not (event and POSTHOG_PROJECT_KEY):
+        return (head + f'<meta http-equiv="refresh" content="0; url={target}">\n'
+                f'<script>location.replace("{target}")</script>\n')
     # Sent as a beacon, past PostHog's queue: the request outlives the page, so the redirect need not wait for it.
-    visit = "posthog.capture('$pageview', {}, {send_instantly: true, transport: 'sendBeacon'}); go()"
+    visit = (f"posthog.capture('{event}', {json.dumps(properties)}, "
+             "{send_instantly: true, transport: 'sendBeacon'}); go()")
     tag = analytics(visit, "go()", capture_pageview=False, capture_pageleave=False, autocapture=False,
                     advanced_disable_flags=True)
-    return (head + f'<noscript><meta http-equiv="refresh" content="0; url={readme}"></noscript>\n'
-            f'<script>function go() {{ location.replace("{readme}") }}\n'
+    return (head + f'<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>\n'
+            f'<script>function go() {{ location.replace("{target}") }}\n'
             f'setTimeout(go, {REDIRECT_WITHOUT_ANALYTICS_MS})</script>\n{tag}\n')
 
 

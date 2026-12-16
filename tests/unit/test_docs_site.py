@@ -108,6 +108,29 @@ def test_the_root_without_a_key_redirects_at_once_and_the_preview_has_no_redirec
     assert f'content="0; url={site.REPOSITORY}#readme"' in root
 
 
+def test_a_readme_link_is_counted_by_its_name_and_then_followed(site, tmp_path, monkeypatch):
+    _one_page(site, tmp_path, monkeypatch)
+    monkeypatch.setattr(site, "LINKS", {"sails": site.DOCUMENTS_URL + "docs/sails.md"})
+
+    assert site.build(tmp_path / "out", tmp_path / "docs", published=True) is True
+
+    link = (tmp_path / "out" / "go" / "sails" / "index.html").read_text()
+    assert link.index("posthog.capture('readme_link', {\"link\": \"sails\"}") < link.index("; go() }")
+    assert f'location.replace("{site.REPOSITORY}/blob/master/docs/sails.md")' in link
+
+
+def test_a_readme_link_in_the_preview_stays_on_this_machine_uncounted(site, tmp_path, monkeypatch):
+    _one_page(site, tmp_path, monkeypatch)
+    monkeypatch.setattr(site, "LINKS", {"sails": site.DOCUMENTS_URL + "docs/sails.md",
+                                        "film": site.SITE_URL + "sails.mp4"})
+
+    assert site.build(tmp_path / "out", tmp_path / "docs") is True
+
+    sails, film = ((tmp_path / "out" / "go" / name / "index.html").read_text() for name in ("sails", "film"))
+    assert 'location.replace("/repo/docs/sails.md")' in sails and 'location.replace("/sails.mp4")' in film
+    assert "posthog" not in sails + film
+
+
 @pytest.mark.parametrize("asked, answered", [
     ("", (0, 99)), ("bytes=0-", (0, 99)), ("bytes=10-19", (10, 19)), ("bytes=90-500", (90, 99)),
     ("bytes=-10", (90, 99)), ("bytes=40-", (40, 99)),
