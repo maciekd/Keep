@@ -64,6 +64,7 @@ DOCUMENTS_URL = REPOSITORY + "/blob/master/"
 LINKS = {"app": "https://testflight.apple.com/join/mxRZAfM4",
          "voice": SITE_URL + "voice.mp4",
          "telegram": DOCUMENTS_URL + "docs/images/telegram_interface.gif",
+         "manual-install": DOCUMENTS_URL + "docs/manual-install.md",
          "local-ai": DOCUMENTS_URL + "docs/local-ai.md",
          "features": DOCUMENTS_URL + "docs/features.md"}
 # How long the root waits for PostHog's script before it redirects uncounted.

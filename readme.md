@@ -40,7 +40,9 @@ curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | b
 ```
 The installer asks which AI you want to use.
 
-**Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. Say "not now" and just chat.
+**Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. <b>Say "not now" and just chat</b>.
+
+[Manual installation](https://keep-ai.dev/go/manual-install/) shows what the installer does, step by step.
 <br>
 <br>
 
