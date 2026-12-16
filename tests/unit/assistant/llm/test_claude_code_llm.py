@@ -474,6 +474,31 @@ class TestFailures:
         assert children.started[0].returncode == -9      # the child is not left running
 
 
+class TestRetries:
+    FAILING = (failed("overloaded", "Overloaded"), result(is_error=True))
+
+    def test_a_failure_after_text_was_written_is_not_asked_again(self, children, clock):
+        """A second child would write the reply's beginning a second time behind the first."""
+        children.will_answer(message_start(input_tokens=2), block("text"), text("The gate "), *self.FAILING)
+        children.will_answer(*reply("The gate is closed."))
+        written = []
+        with pytest.raises(RuntimeError):
+            for chunk in llm().create_streaming_completion(HISTORY):
+                written.append(chunk)
+        assert written == ["The gate "]
+        assert len(children.started) == 1 and clock.slept == []
+
+    def test_anthropic_failing_through_every_attempt_fails_the_request_with_its_words(self, children, clock):
+        delays = ClaudeCodeLLM.OVERLOADED_RETRY_DELAYS
+        for _ in range(len(delays) + 2):
+            children.will_answer(*self.FAILING)
+        with pytest.raises(RuntimeError, match="Overloaded") as failure:
+            llm().create_completion(HISTORY)
+        assert not isinstance(failure.value, LLMUnavailable)
+        assert len(children.started) == len(delays) + 1 and clock.slept == list(delays)
+        assert all(child.returncode is not None for child in children.started)
+
+
 class TestReadiness:
     LOGGED_OUT = ClaudeCli.AuthStatus("/opt/bin/claude")
     CONSOLE = ClaudeCli.AuthStatus("/opt/bin/claude", True, "", "console", "firstParty")

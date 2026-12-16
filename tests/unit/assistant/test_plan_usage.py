@@ -404,3 +404,18 @@ class TestResetWords:
         plan = usage()
         plan.note_claude_event(event({}, status="rejected", limited="five_hour", resets=float("inf")))
         assert "5-hour" in plan.refusal()
+
+
+class TestWhoIsAsked:
+    """With no fetchers handed in, a route's limits are asked of its own vendor's probe."""
+
+    @pytest.mark.parametrize("route, plan", [(CLAUDE_PLAN, "Claude Max"), (CHATGPT_PLAN, "ChatGPT Team")])
+    def test_each_route_asks_its_own_vendor(self, fetches, monkeypatch, route, plan):
+        from common import ChatGPTLogin, ClaudeCli
+        monkeypatch.setattr(ClaudeCli, "usage", lambda: {
+            "subscription_type": "max", "rate_limits": {"seven_day": {"utilization": 12, "resets_at": NEXT_MONDAY}}})
+        monkeypatch.setattr(ChatGPTLogin, "usage", lambda: {
+            "plan_type": "team", "rate_limit": {"primary_window": {"used_percent": 30, "limit_window_seconds": 18000}}})
+        usage = PlanUsage(route=lambda: route)
+        usage.refresh()
+        assert usage.reading().plan == plan

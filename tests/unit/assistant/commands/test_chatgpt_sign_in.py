@@ -7,6 +7,7 @@ from assistant.commands.DebugCommands import DebugCommands
 from common import ChatGPTLogin
 
 FAR = 4_000_000_000.0
+READ_THE_LIMITS_AGAIN = ChatGPTSignIn._take_requests_again     # the real one: the fixture stands in for it
 CODE = ChatGPTLogin.DeviceCode("KEEP-4711", "device-1", 5.0, FAR)
 NEWER = ChatGPTLogin.DeviceCode("KEEP-4712", "device-2", 5.0, FAR)
 
@@ -166,3 +167,44 @@ class TestTheEnd:
 
 def test_a_wipe_takes_the_sign_in_with_it():
     assert ChatGPTLogin.TOKEN_PATH in [path for path, _ in Backups.STATE]
+
+
+class TestWhatCannotBeToldForSure:
+    def test_a_sign_in_that_cannot_be_checked_right_now_is_not_replaced_on_the_models_word(self, sign_in, monkeypatch):
+        """OpenAI out of reach says nothing about the login: a code handed out now would replace a good one."""
+        def unreachable():
+            raise ChatGPTLogin.LoginError("OpenAI's sign-in could not be reached")
+        sign_in.signed_in = True
+        monkeypatch.setattr(ChatGPTLogin, "access_token", unreachable)
+        ChatGPTSignIn.ask(from_chat=True)
+        assert sign_in.waits == [] and sign_in.codes == [CODE, NEWER]
+
+    def test_a_wait_that_breaks_still_tells_the_chat_and_leaves_room_for_a_new_code(self, sign_in, monkeypatch):
+        def broken(code, stop=None):
+            raise KeyError("authorization_code")
+        ChatGPTSignIn.start()
+        monkeypatch.setattr(ChatGPTLogin, "wait", broken)
+        ChatGPTSignIn.finish(*sign_in.waits[0])
+        assert len(sign_in.notes) == 1 and "did not complete" in sign_in.notes[0]
+        assert ChatGPTSignIn._pending is None
+
+
+class TestRequestsAfterTheSignIn:
+    def test_what_the_old_login_was_refused_is_forgotten_and_the_limits_are_the_new_plans(self, monkeypatch):
+        from assistant.llm.ChatGPTPlanLLM import ChatGPTPlanLLM
+        from assistant.llm.OpenAIResponsesLLM import Outage
+        from assistant.PlanUsage import CHATGPT_PLAN, PlanUsage
+        outage = Outage()
+        outage.refuse("ChatGPT Plus's weekly limit is reached", until=FAR)
+        monkeypatch.setattr(ChatGPTPlanLLM, "_outage", outage)
+        monkeypatch.setattr(ChatGPTPlanLLM, "_not_included", {"gpt-6-luna": ("the plan does not include gpt-6-luna", FAR)})
+        answer = {"plan_type": "pro", "rate_limit": {"primary_window": {"used_percent": 3}}}
+        usage = PlanUsage(route=lambda: CHATGPT_PLAN, fetchers={CHATGPT_PLAN: lambda: answer})
+        monkeypatch.setattr(PlanUsage, "shared", classmethod(lambda cls: usage))
+        luna, astra = ChatGPTPlanLLM("gpt-6-luna"), ChatGPTPlanLLM("gpt-6.3-astra")
+        assert luna.unavailable() and astra.unavailable()
+
+        READ_THE_LIMITS_AGAIN()
+
+        assert luna.unavailable() is None and astra.unavailable() is None
+        assert usage.reading().plan == "ChatGPT Pro"

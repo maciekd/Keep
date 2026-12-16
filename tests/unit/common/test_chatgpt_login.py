@@ -286,3 +286,109 @@ class TestAsking:
         signed_in(jwt(expires=NOW * 2))
         wire.answers = [Answer(200, {"models": [{"slug": "gpt-6.3-astra"}, {"id": "gpt-6-luna"}, "junk"]})]
         assert ChatGPTLogin.models() == ["gpt-6.3-astra", "gpt-6-luna"]
+
+
+class TestWhatDoesNotGetThrough:
+    def test_a_start_that_cannot_reach_openai_is_a_login_error(self, wire):
+        wire.answers = [requests.ConnectionError("down")]
+        with pytest.raises(ChatGPTLogin.LoginError):
+            ChatGPTLogin.begin()
+
+    def test_a_poll_that_does_not_get_through_is_asked_again_not_the_end_of_the_sign_in(self, wire):
+        """The owner is typing the code meanwhile: a network blip of the server's must not cost it."""
+        wire.answers = [requests.ConnectionError("down"),
+                        Answer(200, {"authorization_code": "grant-1", "code_verifier": "verifier-1"}),
+                        Answer(200, {"access_token": jwt(), "refresh_token": "refresh-1"})]
+        assert ChatGPTLogin.wait(CODE, sleep=lambda _: None, clock=lambda: NOW) is True
+        assert ChatGPTLogin.signed_in()
+
+    def test_a_poll_openai_refuses_for_good_ends_the_wait_with_its_words(self, wire):
+        wire.answers = [Answer(400, {"error_description": "the code was denied"}), Answer(403)]
+        with pytest.raises(ChatGPTLogin.LoginError, match="the code was denied"):
+            ChatGPTLogin.wait(CODE, sleep=lambda _: None, clock=lambda: NOW)
+        assert len(wire.calls) == 1
+
+    def test_an_exchange_that_cannot_reach_openai_is_a_login_error_and_keeps_nothing(self, wire):
+        wire.answers = [Answer(200, {"authorization_code": "grant-1", "code_verifier": "verifier-1"}),
+                        requests.ConnectionError("down")]
+        with pytest.raises(ChatGPTLogin.LoginError):
+            ChatGPTLogin.poll(CODE)
+        assert not ChatGPTLogin.signed_in()
+
+    def test_a_token_without_a_refresh_token_is_used_until_it_expires_and_then_is_no_login(self, wire):
+        """Nothing to refresh with: no request is made either way."""
+        access = jwt(expires=NOW + 60)
+        signed_in(access, refresh="")
+        assert ChatGPTLogin.access_token(now=NOW) == access
+        with pytest.raises(ChatGPTLogin.NotSignedIn):
+            ChatGPTLogin.access_token(now=NOW + 61)
+        assert wire.calls == []
+
+    @pytest.mark.parametrize("answer", [Answer(500, {"error": {"message": "busy"}}), Answer(200), Answer(200, ["junk"])],
+                             ids=["a server error", "no JSON", "JSON that is no object"])
+    def test_a_usage_answer_that_cannot_be_read_is_none(self, wire, answer):
+        signed_in(jwt(expires=NOW * 2))
+        wire.answers = [answer]
+        assert ChatGPTLogin.usage() is None
+
+
+class Stream(Answer):
+    """An answer read as an event stream, the way `requests.post(stream=True)` hands it over."""
+
+    def __init__(self, status: int = 200, body=None, lines=()):
+        super().__init__(status, body)
+        self._lines = lines
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def iter_lines(self):
+        return iter(self._lines)
+
+
+def data(**event) -> bytes:
+    return b"data: " + json.dumps(event).encode()
+
+
+class TestProof:
+    """`prove`: what the installer asks before it writes `cloud_backend: chatgpt_plan`."""
+
+    @pytest.fixture(autouse=True)
+    def login(self, wire):
+        self.access = jwt(expires=NOW * 2)
+        signed_in(self.access)
+
+    def test_a_completed_answer_is_the_proof_asked_of_the_codex_address_on_the_login(self, wire):
+        wire.answers = [Stream(lines=[b"event: response.created", b"", b"data: not json",
+                                      data(type="response.output_text.delta", delta="OK"), "data: " + json.dumps(
+                                          {"type": "response.completed"})])]
+        assert ChatGPTLogin.prove("gpt-6-luna") is None
+        _, url, sent = wire.calls[0]
+        assert url.startswith(ChatGPTLogin.CODEX_BASE)
+        assert sent["headers"]["Authorization"] == f"Bearer {self.access}" and sent["json"]["model"] == "gpt-6-luna"
+
+    def test_a_refused_request_fails_with_the_servers_words(self, wire):
+        wire.answers = [Stream(400, {"detail": "The model is not supported on this plan"})]
+        with pytest.raises(ChatGPTLogin.LoginError, match="not supported on this plan"):
+            ChatGPTLogin.prove()
+
+    @pytest.mark.parametrize("failure", [{"type": "response.failed", "response": {"error": {"message": "out of capacity"}}},
+                                         {"type": "error", "message": "out of capacity"}],
+                             ids=["a failed response", "an error event"])
+    def test_a_failure_inside_the_stream_fails_with_its_message(self, wire, failure):
+        wire.answers = [Stream(lines=[data(**failure), data(type="response.completed")])]
+        with pytest.raises(ChatGPTLogin.LoginError, match="out of capacity"):
+            ChatGPTLogin.prove()
+
+    def test_a_stream_that_ends_without_its_final_event_is_no_proof(self, wire):
+        wire.answers = [Stream(lines=[data(type="response.output_text.delta", delta="OK")])]
+        with pytest.raises(ChatGPTLogin.LoginError):
+            ChatGPTLogin.prove()
+
+    def test_an_address_out_of_reach_is_a_login_error(self, wire):
+        wire.answers = [requests.ConnectionError("down")]
+        with pytest.raises(ChatGPTLogin.LoginError):
+            ChatGPTLogin.prove()
