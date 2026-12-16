@@ -38,35 +38,8 @@ You can have Keep running in minutes:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash
 ```
-The installer asks which AI you want to use, then opens a chat in your terminal.
-
-**Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. Say "not now" and just chat.
-
-**What gets installed:** Keep itself in `~/Keep`, a `keep` command, and Python 3.12 if you don't have it. It asks before installing Chrome, which it uses to search the web. Local AI adds a model and the app that runs it. On Linux it also adds a background service and any missing system packages.
-
-**What we see:** usage events, and for the first 7 days also your chats with Keep, so we can fix what trips people up. To send nothing, end the command with `KEEP_NO_TELEMETRY=1 bash` instead of `bash`. [More on privacy](#privacy).
-
-<details>
-<summary><b>How to remove it</b></summary>
+The installer asks which AI you want to use.
 <br>
-
-This also deletes Keep's memory and settings.
-
-Mac:
-```bash
-~/Keep/stop.sh; sleep 10
-rm -rf ~/Keep ~/Desktop/Keep.app ~/.local/bin/keep
-```
-If "Keep Autostart" is listed in System Settings > General > Login Items & Extensions, remove it there.
-
-Linux:
-```bash
-systemctl --user disable --now keep
-rm -rf ~/Keep ~/.local/bin/keep ~/.config/systemd/user/keep.service
-```
-
-Python, Chrome, local AI and any backups in `~/KeepBackups` are left in place.
-</details>
 <br>
 
 ## Interfaces
