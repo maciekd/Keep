@@ -3,6 +3,7 @@ taking the other pages with it, and the preview has to notice exactly the files 
 import importlib.util
 import io
 import os
+import re
 from email.message import Message
 from types import SimpleNamespace
 
@@ -106,6 +107,15 @@ def test_the_root_without_a_key_redirects_at_once_and_the_preview_has_no_redirec
     root = (tmp_path / "again" / "index.html").read_text()
     assert "posthog" not in root and "setTimeout" not in root
     assert f'content="0; url={site.REPOSITORY}#readme"' in root
+
+
+def test_every_counted_link_of_the_readme_has_its_page_and_leads_to_a_file_that_exists(site):
+    readme = next(path for path in REPO_DIR.iterdir() if path.name.lower() == "readme.md").read_text()
+    files = [target.removeprefix(site.DOCUMENTS_URL) for target in site.LINKS.values()
+             if target.startswith(site.DOCUMENTS_URL)]
+
+    assert set(re.findall(re.escape(site.SITE_URL) + r"go/([^/)\"]+)/", readme)) == set(site.LINKS)
+    assert [file for file in files if not (REPO_DIR / file).is_file()] == []
 
 
 def test_a_readme_link_is_counted_by_its_name_and_then_followed(site, tmp_path, monkeypatch):

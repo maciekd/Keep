@@ -24,7 +24,7 @@ Keep learns from your messages and photos and has excellent long-term memory: it
 
 Talks to you through the Keep app, terminal and voice.
 
-You own it. Keep runs on your Mac or Linux machine, on a [local model](docs/local-ai.md) if you like, and its memory is plain Markdown files on your disk.
+You own it. Keep runs on your Mac or Linux machine, on a [local model](https://keep-ai.dev/go/local-ai/) if you like, and its memory is plain Markdown files on your disk.
 
 [Safe](#safety) by design.
 
@@ -50,7 +50,7 @@ The installer asks which AI you want to use.
 Keep hears, thinks and answers in its own voice, fast enough to feel like a real conversation. This can be done through local mics on the server or the Keep app:
 
 <p align="center">
-<a href="https://keep-ai.dev/voice.mp4"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
+<a href="https://keep-ai.dev/go/voice/"><img src="docs/images/voice_interface.webp" width="300" alt="Play the video: a conversation with Keep in voice mode"></a>
 </p>
 
 ### Keep app
@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/5abcfb86-b5aa-4512-8502-f6df98ee4fca
 
 <p align="center">
 <img src="docs/images/app_interface.webp" width="300" alt="A chat with Keep"><br><br>
-<a href="https://testflight.apple.com/join/mxRZAfM4"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
+<a href="https://keep-ai.dev/go/app/"><img src="docs/images/app-store-badge.svg" height="48" alt="Download on the App Store"></a><br>
 <sub>Currently available over TestFlight</sub>
 </p>
 
@@ -74,7 +74,7 @@ Text chat in a Claude Code-style terminal UI.
 </p>
 
 ### Telegram
-The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
+The same chat in a [Telegram bot](https://keep-ai.dev/go/telegram/), with images and voice messages.
 
 ### iMessage
 Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
@@ -95,7 +95,7 @@ Keep stores everything on your machine; with a cloud model it thinks on that ven
 | **Claude Max, Ultra or Team** | Our <b>Opus + Fable</b> hybrid | Using Anthropic API, the plan's <b>$100–500 of free</b> monthly credits pay for it. Recommended. |
 | **Claude Pro** | <b>Opus</b>, on your existing plan | Using Claude Code under the hood. Keep shares the limits with your own use of Claude |
 | **ChatGPT Plus, Pro or Business** | <b>Astra 6.3</b>, on your existing plan | Using a ChatGPT sign-in. Keep shares the limits with your own use of ChatGPT |
-| **A Mac with Apple Silicon and 32+ GB** | [100% local AI](docs/local-ai.md) | The installer sets everything up for you |
+| **A Mac with Apple Silicon and 32+ GB** | [100% local AI](https://keep-ai.dev/go/local-ai/) | The installer sets everything up for you |
 
 <br>
 
@@ -119,7 +119,7 @@ Everything else — email, smart home, cameras, cars — is optional, and Keep w
 
 ## Features
 
-Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs. [Some examples of what Keep did in a real home](docs/features.md).
+Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs. [Some examples of what Keep did in a real home](https://keep-ai.dev/go/features/).
 
 <br>
 
@@ -141,7 +141,7 @@ Curious how it fits together? The [Keep Atlas](https://keep-ai.dev/atlas/) is a 
 
 Let's be honest: an assistant that reads your mail, sees your photos and messages is a privacy minefield. Here is where Keep stands today.
 
-When running [100% local AI](docs/local-ai.md) everything stays on your private machine (but see the note about telemetry below).
+When running [100% local AI](https://keep-ai.dev/go/local-ai/) everything stays on your private machine (but see the note about telemetry below).
 
 When running on Claude:
 
