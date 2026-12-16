@@ -24,7 +24,7 @@ Keep learns from your messages and photos and has excellent long-term memory: it
 
 Talks to you through the Keep app, terminal and voice.
 
-You own it. Keep runs on your Mac or Linux machine, on a [local model](https://keep-ai.dev/go/local-ai/) if you like, and its memory is plain Markdown files on your disk.
+You own it. Keep runs on your Mac or Linux machine, on a [local model](docs/local-ai.md) if you like, and its memory is plain Markdown files on your disk.
 
 [Safe](#safety) by design.
 
@@ -44,7 +44,7 @@ The installer asks which AI you want to use.
 
 **Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. <b>Say "not now" and just chat</b>.
 
-[Manual installation](https://keep-ai.dev/go/manual-install/) shows what the installer does, step by step.
+[Manual installation](docs/manual-install.md) shows what the installer does, step by step.
 <br>
 <br>
 
@@ -78,7 +78,7 @@ Text chat in a Claude Code-style terminal UI.
 </p>
 
 ### Telegram
-The same chat in a [Telegram bot](https://keep-ai.dev/go/telegram/), with images and voice messages.
+The same chat in a [Telegram bot](docs/images/telegram_interface.gif), with images and voice messages.
 
 ### iMessage
 Keep as a contact of its own: give it an Apple ID and the family texts it like a friend, alone or in a group chat.
@@ -99,7 +99,7 @@ Keep stores everything on your machine; with a cloud model it thinks on that ven
 | **Claude Max, Ultra or Team** | Our <b>Opus + Fable</b> hybrid | Using Anthropic API, the plan's <b>$100–500 of free</b> monthly credits pay for it. Recommended. |
 | **Claude Pro** | <b>Opus</b>, on your existing plan | Using Claude Code under the hood. Keep shares the limits with your own use of Claude |
 | **ChatGPT Plus, Pro or Business** | <b>Astra 6.3</b>, on your existing plan | Using a ChatGPT sign-in. Keep shares the limits with your own use of ChatGPT |
-| **A Mac with Apple Silicon and 32+ GB** | [100% local AI](https://keep-ai.dev/go/local-ai/) | The installer sets everything up for you |
+| **A Mac with Apple Silicon and 32+ GB** | [100% local AI](docs/local-ai.md) | The installer sets everything up for you |
 
 ### What it costs
 
@@ -129,7 +129,7 @@ Everything else — email, smart home, cameras, cars — is optional, and Keep w
 
 ## Features
 
-Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs. [Some examples of what Keep did in a real home](https://keep-ai.dev/go/features/).
+Keep is a state-of-the-art digital assistant that shops, finds any photo you ever took, watches the house and fixes its own bugs. [Some examples of what Keep did in a real home](docs/features.md).
 
 <br>
 
@@ -151,7 +151,7 @@ Curious how it fits together? The [Keep Atlas](https://keep-ai.dev/atlas/) is a 
 
 Let's be honest: an assistant that reads your mail, sees your photos and messages is a privacy minefield. Here is where Keep stands today.
 
-When running [100% local AI](https://keep-ai.dev/go/local-ai/) everything stays on your private machine (but see the note about telemetry below).
+When running [100% local AI](docs/local-ai.md) everything stays on your private machine (but see the note about telemetry below).
 
 When running on Claude:
 

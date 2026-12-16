@@ -89,3 +89,5 @@ cd - && scripts/local_ds4_start.sh            # or: scripts/local_ds4_start.sh g
 ```
 
 Then set `local_backend: ds4` in `config.yaml` and restart Keep. The `ds4:` section is only needed if the server runs on another machine. DwarfStar and oMLX both use port 8000 by default, so stop one before you start the other.
+
+<img src="https://count.keep-ai.dev/local-ai.gif" width="1" height="1" alt="">

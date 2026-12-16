@@ -6,6 +6,8 @@
 `PAGES` is the one list of the site's pages: each is a folder of docs/ whose build.py writes the page, served
 under the folder's name. `MEDIA` is the files of the repository the site holds as they are. `LINKS` is the readme's
 links that are counted: GitHub runs no script of ours, so each leads to a page here that counts the click and goes on.
+A link to a document of the repository is not one of them — the GitHub app would leave for the browser — and the
+document carries a counting image instead (`COUNTED_DOCUMENTS`).
 The preview builds them into a temporary folder and builds again whenever a file a page is made from changes — the
 source tree, the texts, a builder or its template — and the open tab reloads by itself. A build that fails prints what
 is wrong and leaves the page as it last was.
@@ -69,11 +71,14 @@ REMINDER = "mailto:?subject=" + quote("Install Keep on my computer") + "&body=" 
 # event PostHog's Web analytics lists the paths of.
 LINKS = {"app": "https://testflight.apple.com/join/mxRZAfM4",
          "voice": SITE_URL + "voice.mp4",
-         "telegram": DOCUMENTS_URL + "docs/images/telegram_interface.gif",
-         "manual-install": DOCUMENTS_URL + "docs/manual-install.md",
-         "local-ai": DOCUMENTS_URL + "docs/local-ai.md",
-         "features": DOCUMENTS_URL + "docs/features.md",
          "remind": REMINDER}
+# The documents whose views are counted, each ending in the image COUNTER_URL + "<name>.gif": the event `doc_view`
+# with the name as its `doc`, sent by the Worker of tools/view_counter, which answers for these names alone.
+COUNTER_URL = "https://count.keep-ai.dev/"
+COUNTED_DOCUMENTS = {"manual-install": "docs/manual-install.md",
+                     "local-ai": "docs/local-ai.md",
+                     "features": "docs/features.md"}
+COUNTING_IMAGE = re.compile(r"<img src=\"%s[^>]*>\n?" % re.escape(COUNTER_URL))
 # How long the root waits for PostHog's script before it redirects uncounted.
 REDIRECT_WITHOUT_ANALYTICS_MS = 1500
 DEFAULT_PORT = 8765
@@ -254,7 +259,7 @@ def render_markdown(text: str) -> str:
     from markdown_it.token import Token
 
     markdown = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
-    tokens = markdown.parse(text)
+    tokens = markdown.parse(COUNTING_IMAGE.sub("", text))     # a preview is no view
     out = []
     for i, token in enumerate(tokens):
         out.append(token)

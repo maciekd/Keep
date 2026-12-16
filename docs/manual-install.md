@@ -97,3 +97,5 @@ loginctl enable-linger
 It never runs as root. On Linux it uses `sudo` for the system packages and the browser, and shows you each command first. On a Mac it uses no `sudo`; if you choose local AI and don't have Homebrew, Homebrew's own installer asks for your password.
 
 Everything it did is in `~/Keep/log/install.log`.
+
+<img src="https://count.keep-ai.dev/manual-install.gif" width="1" height="1" alt="">

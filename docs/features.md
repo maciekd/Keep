@@ -167,3 +167,5 @@ Gaggenau service was booked while the house stood empty. I sorted the two time w
 <br>
 
 Back to the [readme](../readme.md), or [try it out](../readme.md#try-it-out).
+
+<img src="https://count.keep-ai.dev/features.gif" width="1" height="1" alt="">

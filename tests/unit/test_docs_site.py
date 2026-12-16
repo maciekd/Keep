@@ -120,6 +120,23 @@ def test_every_counted_link_of_the_readme_has_its_page_and_leads_to_a_file_that_
     assert [file for file in files if not (REPO_DIR / file).is_file()] == []
 
 
+def test_a_counted_document_is_a_plain_link_of_the_readme_and_ends_in_its_own_image(site):
+    readme = next(path for path in REPO_DIR.iterdir() if path.name.lower() == "readme.md").read_text()
+
+    for name, file in site.COUNTED_DOCUMENTS.items():
+        images = re.findall(re.escape(site.COUNTER_URL) + r"([^\"]+)\.gif", (REPO_DIR / file).read_text())
+        assert images == [name], file
+        assert f"]({file})" in readme, file      # the GitHub app follows it without leaving for the browser
+    assert site.COUNTER_URL not in readme
+
+
+def test_the_preview_of_a_counted_document_fetches_no_counting_image(site):
+    pytest.importorskip("markdown_it")
+    text = (REPO_DIR / site.COUNTED_DOCUMENTS["features"]).read_text()
+
+    assert site.COUNTER_URL in text and site.COUNTER_URL not in site.render_markdown(text)
+
+
 def test_a_readme_link_is_counted_by_its_name_and_then_followed(site, tmp_path, monkeypatch):
     _one_page(site, tmp_path, monkeypatch)
     monkeypatch.setattr(site, "LINKS", {"sails": site.DOCUMENTS_URL + "docs/sails.md"})
