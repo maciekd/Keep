@@ -12,6 +12,8 @@ from ..ChannelProfile import SOURCE_VOICE
 from ..Memos import Memos
 from ..Procedures import Procedures
 from ..llm import create_llm, parse_llm_config
+from . import MemoryChanges as Changes
+from .MemoryChanges import MemoryChanges
 from .MemoryCondenser import MemoryCondenser
 from common.ConfigManager import ConfigManager
 from common.FloxyDatabase import FloxyDatabase, NO_INTERACTIONS
@@ -446,6 +448,7 @@ class LongTermMemoryCurator:
             summary = {'chunks': total, 'curated': 0, 'empty': 0, 'failed': 0, 'aborted': False, 'interaction_count': 0,
                        'period_start': periods[0][0].isoformat(timespec='minutes'),
                        'period_end': periods[-1][1].isoformat(timespec='minutes')}
+            changes, words = MemoryChanges(), None
             info(f"Rem: curating {start:%Y-%m-%d} .. {end:%Y-%m-%d} in {total} chunk(s) of up to "
                  f"{CURATION_CHUNK_DAYS} days" + (f", resuming at chunk {first_chunk + 1}" if first_chunk else ""))
             for index, (period_start, planned_end) in enumerate(periods[first_chunk:], start=first_chunk + 1):
@@ -462,7 +465,7 @@ class LongTermMemoryCurator:
                                                              if more_follow else "the last chunk, the watch list is today's again"))
                 try:
                     metadata = cls._curate_period(curator, period_start, period_end, history, record=total == 1,
-                                                  more_follow=more_follow)
+                                                  more_follow=more_follow, changes=changes)
                 except Exception as e:
                     error(f"Rem: chunk {index}/{total} failed: {type(e).__name__}: {e} — carrying on with the next")
                     metadata = None
@@ -475,6 +478,8 @@ class LongTermMemoryCurator:
                     else:
                         summary['curated'] += 1
                     summary['interaction_count'] += metadata.get('interaction_count', 0)
+                    if metadata.get('words'):
+                        words = (words or metadata['words'])[0], metadata['words'][1]
                 if on_chunk is not None and on_chunk(index, total, metadata) is False:
                     summary['aborted'] = True
                     info(f"Rem: span stopped by the caller after chunk {index}/{total}")
@@ -482,7 +487,8 @@ class LongTermMemoryCurator:
             info(f"Rem: span complete — {summary['curated']} of {total} chunk(s) curated, {summary['empty']} empty, "
                  f"{summary['failed']} failed, {summary['interaction_count']} interactions")
             if total > 1 and history is not None:
-                history.add_context_message("system", cls.span_note(summary), time.time(), source=HISTORY_SOURCE)
+                history.add_context_message("system", cls.span_note(summary, words, changes), time.time(),
+                                            source=HISTORY_SOURCE)
             return summary
         finally:
             cls._backfilling = False
@@ -527,23 +533,27 @@ class LongTermMemoryCurator:
 
     @classmethod
     def _curate_period(cls, curator: 'LongTermMemoryCurator', period_start, period_end, history,
-                       record: bool = True, more_follow: bool = False) -> dict:
+                       record: bool = True, more_follow: bool = False, changes: MemoryChanges = None) -> dict:
         """One period, lock already held: curate, run the commands, save the bank and its debug
         log and, when `record`, leave the completion in the history. The commands run before
         the bank is written: the bank keeps only a pointer to what the commands move into a
         procedure or a memo, so a refused `save_procedure` or `save_memo` must be known before
-        the bank is replaced — its text is then kept in the bank. A period with no interactions changes nothing."""
+        the bank is replaced — its text is then kept in the bank. What the commands changed is noted
+        in `changes`, a span's one for all its chunks. A period with no interactions changes nothing."""
+        changes = MemoryChanges() if changes is None else changes
         new_memory, metadata = curator.curate_memory(period_start, period_end, more_follow=more_follow)
         if metadata.get('empty'):
             info("Rem: nothing happened in this period — memory bank unchanged.")
             return metadata
-        metadata['command_results'], unsaved = curator.run_commands(metadata.get('commands', ''))
+        metadata['command_results'], unsaved = curator.run_commands(metadata.get('commands', ''), changes=changes)
         if unsaved:
             new_memory = "\n\n".join([new_memory.rstrip("\n")] + unsaved) + "\n"
             metadata['new_memory_size'] = len(new_memory)
         # Redacted once here: the bank's write redacts on its own, the debug copy must not
         # keep what the bank was not allowed to.
         new_memory = redact_for_storage(new_memory)
+        if 'old_memory' in metadata:
+            metadata['words'] = cls.word_count(metadata['old_memory']), cls.word_count(new_memory)
         curator.save_memory(new_memory, metadata)
         curator.save_debug_log(new_memory, metadata)
         info(f"Rem: cycle complete — dreamt through {metadata['interaction_count']} interactions, "
@@ -553,32 +563,48 @@ class LongTermMemoryCurator:
         elif not record:
             trace("Rem: one chunk of a span — the span's row records the completion")
         else:
-            history.add_context_message("system", cls.completion_note(metadata), time.time(),
+            history.add_context_message("system", cls.completion_note(metadata, changes), time.time(),
                                         source=HISTORY_SOURCE)
         return metadata
 
-    @staticmethod
-    def span_note(summary: dict) -> str:
-        """The system row a finished multi-chunk span leaves in the dialog history: the span and
-        what it learnt from; the chunks that failed are mentioned only when there were any."""
-        start, end = (datetime.fromisoformat(summary[k]) for k in ('period_start', 'period_end'))
-        text = (f"Long term memory curated over {start.day} {start:%B} .. {end.day} {end:%B} "
-                f"from {summary['interaction_count']} interactions")
+    @classmethod
+    def span_note(cls, summary: dict, words: tuple[int, int] = None, changes: MemoryChanges = None) -> str:
+        """The system row a finished multi-chunk span leaves in the dialog history: what it did
+        to the memory and what it learnt from; the chunks that failed are mentioned only when
+        there were any."""
+        lines = cls._change_lines(words, changes)
         if summary['failed']:
-            text += f"; {summary['failed']} of its {summary['chunks']} chunks failed and left nothing"
-        return text + "."
+            lines.append(f"{summary['failed']} of its {summary['chunks']} chunks failed and left nothing")
+        return "\n".join([Changes.title(words), *lines, cls._read_line(summary)])
+
+    @classmethod
+    def completion_note(cls, metadata: dict, changes: MemoryChanges = None) -> str:
+        """The system row a finished curation leaves in the dialog history: a title, what
+        became of each part of the memory, and what was read."""
+        if metadata.get('truncated'):
+            return "Memory curation aborted: memory unchanged\nThe AI's reply was cut short.\n" + cls._read_line(metadata)
+        if metadata.get('rejected'):
+            return ("Memory curation failed: memory unchanged\nThe AI's reply held no usable memory bank.\n"
+                    + cls._read_line(metadata))
+        words = metadata.get('words')
+        lines = [Changes.title(words), *cls._change_lines(words, changes)]
+        if metadata.get('condense'):
+            lines.append(f"Condensed, being over its limit: {metadata['condense']['from']} → {metadata['condense']['to']} words")
+        return "\n".join([*lines, cls._read_line(metadata)])
 
     @staticmethod
-    def completion_note(metadata: dict) -> str:
-        """The system row a finished curation leaves in the dialog history."""
-        if metadata.get('truncated'):
-            note = "Long term memory curation aborted - the AI's reply was cut short, memory unchanged"
-        else:
-            note = "Long term memory curation complete - memory updated"
-        note += f" ({metadata.get('interaction_count', 0)} interactions"
-        if metadata.get('period_start'):
-            note += f", {metadata['period_start']} .. {metadata['period_end']}"
-        return note + ")."
+    def _change_lines(words: tuple[int, int] | None, changes: MemoryChanges | None) -> list[str]:
+        bank = [f"Memory bank: {words[0]} → {words[1]} words"] if words else []
+        return bank + (changes.lines() if changes else [])
+
+    @staticmethod
+    def _read_line(read: dict) -> str:
+        """What a run read: "Read 826 interactions, 15 December 00:00 – 16 December 04:52"."""
+        line = f"Read {read.get('interaction_count', 0)} interactions"
+        if read.get('period_start'):
+            start, end = (datetime.fromisoformat(read[key]) for key in ('period_start', 'period_end'))
+            line += f", {start.day} {start:%B %H:%M} – {end.day} {end:%B %H:%M}"
+        return line
 
     def curate_memory(self,
                       period_start: datetime | date = None,
@@ -810,7 +836,8 @@ class LongTermMemoryCurator:
         response, commands = self._split_commands(self._answer(response))
         new_memory, truncated = self._accept(response, current_memory)
         condense = None
-        if new_memory is current_memory:
+        rejected = new_memory is current_memory
+        if rejected:
             commands = ""
         elif self.needs_condensing(self.word_count(new_memory)):
             info(f"Rem: the curated bank is more than {CONDENSE_TRIGGER:.0%} over the limit — condensing it")
@@ -835,6 +862,7 @@ class LongTermMemoryCurator:
             'llm_duration_seconds': llm_duration,
             'llm_call': llm_call,
             'truncated': truncated,
+            'rejected': rejected,
             'condense': condense,
             'timestamp': time.time(),
             'old_memory': current_memory,
@@ -1306,15 +1334,16 @@ class LongTermMemoryCurator:
         return args
 
     def run_commands(self, block: str, watchlist_dir: Path = None, procedures_dir: Path = None,
-                     log_dir: Path = None, memos_dir: Path = None) -> tuple[list[str], list[str]]:
+                     log_dir: Path = None, memos_dir: Path = None,
+                     changes: MemoryChanges = None) -> tuple[list[str], list[str]]:
         """Run the curator's command block against the watch list, the procedures and the memos, one
         command after the other; a line that is not one of CURATOR_COMMANDS is skipped. A
         `save_watch` here is a rewrite, not a look, so it leaves the item's `checked` stamp alone.
         Returns one line per command for the debug log (the command, and why it failed if it
         did), and the bank sections that keep the text of every refused `save_procedure` and
         `save_memo`: the bank is rewritten to hold a one-line pointer in its place, so the text
-        would be lost otherwise. The directories default to the curator's own; `propose_split` points them at
-        its proposal."""
+        would be lost otherwise. `changes` is told what each command did. The directories default to
+        the curator's own; `propose_split` points them at its proposal."""
         watchlist_dir = watchlist_dir or self.watchlist_dir
         procedures_dir = procedures_dir or self.procedures_dir
         memos_dir = memos_dir or self.memos_dir
@@ -1322,6 +1351,7 @@ class LongTermMemoryCurator:
             trace("Rem: no watch list, procedure or memo commands this run")
             return [], []
         results, unsaved = [], []
+        changes = MemoryChanges() if changes is None else changes
         skipped, chunks = self._command_chunks(block)
         for line in skipped:
             info(f"Rem: skipped a line that is not a curator command: {line[:120]}")
@@ -1333,17 +1363,22 @@ class LongTermMemoryCurator:
                 info(f"Rem: skipped a post_message — tips are off: {shown[:120]}")
                 results.append(f"SKIPPED (tips are off): {shown[:200]}")
                 continue
+            name, existed = params[0] if params else "", False
             if command == TIPS_COMMAND:
                 failure = self._post_tip(params)
             elif command in WatchList.COMMANDS:
+                existed = WatchList.get(name, watchlist_dir) is not None
                 failure = WatchList.run(command, params, watchlist_dir, log_dir, looked=False)
             elif command in Memos.COMMANDS:
+                existed = Memos.read(name, memos_dir) is not None
                 failure = Memos.run(command, params, memos_dir, log_dir)
             else:
+                existed = Procedures.read(name, procedures_dir) is not None
                 failure = Procedures.run(command, params, procedures_dir, log_dir, allow_replace=False)
             if failure:
                 error(f"Rem: {shown} — {failure}")
                 results.append(f"FAILED {shown} — {failure}")
+                changes.refused += 1
                 if command in MOVES and len(params) > 2 and "".join(params[2:]).strip():
                     unsaved.append(f"## {MOVES[command]} not saved: {params[0]}\n"
                                    f"({failure}; move it with the commands)\nWhen: {params[1]}\n\n"
@@ -1352,6 +1387,10 @@ class LongTermMemoryCurator:
             else:
                 info(f"Rem: {shown}")
                 results.append(shown)
+                if command == TIPS_COMMAND:
+                    changes.tips += 1
+                else:
+                    changes.note(command, name, existed)
         info(f"Rem: {len(results)} watch list / procedure / memo command(s) handled, "
              f"{sum(r.startswith('FAILED') for r in results)} failed")
         return results, unsaved

@@ -71,9 +71,10 @@ class TestLongTermMemoryCurator:
         curator = LongTermMemoryCurator(llm=mock_llm, test_mode=True)
 
         current = "A" * 1000  # 1000 chars
-        memory, _ = curator.curate_memory_with_data("history", "calendar", current)
+        memory, metadata = curator.curate_memory_with_data("history", "calendar", current)
         # Should keep old memory
         assert memory == current
+        assert "unchanged" in LongTermMemoryCurator.completion_note(metadata)
 
     def test_reply_cut_off_at_max_tokens_keeps_the_previous_bank(self):
         """A truncated bank is a bank missing its tail; saving it forgets every section
@@ -101,7 +102,7 @@ class TestLongTermMemoryCurator:
         memory, metadata = curator.curate_memory_with_data("history", "calendar", "B" * 1000)
         assert memory.startswith("# Memory")
         assert metadata['truncated'] is False
-        assert "memory updated" in LongTermMemoryCurator.completion_note(metadata)
+        assert "unchanged" not in LongTermMemoryCurator.completion_note(metadata)
 
     def test_validation_accepts_normal_length_memory(self):
         mock_llm = Mock()
@@ -510,15 +511,17 @@ class TestRun:
     def test_run_records_the_completion_in_the_history(self):
         curator = _mock_curator()
         curator.curate_memory.return_value = ("bank", {
-            'interaction_count': 17, 'new_memory_size': 4,
+            'interaction_count': 17, 'new_memory_size': 4, 'old_memory': "a bank of five words",
             'period_start': '2026-09-08T00:00', 'period_end': '2026-09-10T04:00'})
         history = Mock()
         LongTermMemoryCurator.run(curator=curator, history=history)
         history.add_context_message.assert_called_once()
         role, content, _ = history.add_context_message.call_args.args
         assert role == "system" and history.add_context_message.call_args.kwargs['source'] == HISTORY_SOURCE
-        assert content == ("Long term memory curation complete - memory updated "
-                           "(17 interactions, 2026-09-08T00:00 .. 2026-09-10T04:00).")
+        first, rest = content.split("\n", 1)
+        assert "4 words shorter" in first
+        for fact in ("5 → 1 words", "17 interactions", "8 September 00:00", "10 September 04:00"):
+            assert fact in rest
 
     def test_second_run_while_one_is_in_progress_is_skipped(self):
         started, release = threading.Event(), threading.Event()
@@ -760,14 +763,22 @@ class TestRunSpan:
         history = Mock()
         LongTermMemoryCurator.run_span(self.START, self.END, curator=_span_curator(), history=history)
         rows = [c.args[1] for c in history.add_context_message.call_args_list]
-        assert rows == ["Long term memory curated over 1 August .. 10 August from 6 interactions."]
+        assert len(rows) == 1
+        assert "6 interactions, 1 August" in rows[0] and "10 August" in rows[0]
         assert history.add_context_message.call_args.kwargs['source'] == HISTORY_SOURCE
 
     def test_span_note_mentions_failed_chunks_only_when_there_were_any(self):
         summary = {'chunks': 3, 'curated': 1, 'empty': 0, 'failed': 2, 'interaction_count': 6,
                    'period_start': '2026-08-01T00:00', 'period_end': '2026-08-10T23:59'}
-        assert LongTermMemoryCurator.span_note(summary) == ("Long term memory curated over 1 August .. 10 August from "
-                                                            "6 interactions; 2 of its 3 chunks failed and left nothing.")
+        assert "2 of its 3 chunks failed" in LongTermMemoryCurator.span_note(summary)
+        assert "failed" not in LongTermMemoryCurator.span_note({**summary, 'failed': 0})
+
+    def test_a_span_row_measures_the_bank_from_its_first_chunk_to_its_last(self):
+        banks = {1: "one two three", 5: "bank", 9: "bank"}
+        curator = _span_curator(lambda start: {'old_memory': banks[start.day]})
+        history = Mock()
+        LongTermMemoryCurator.run_span(self.START, self.END, curator=curator, history=history)
+        assert "3 → 1 words" in history.add_context_message.call_args.args[1]
 
     def test_single_chunk_span_records_only_the_completion_row(self):
         history = Mock()
