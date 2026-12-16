@@ -2163,6 +2163,7 @@ class Commands:
                               "switch now.")
     TELEMETRY_HINT = ("Telemetry reads it for every event: false is in force from the next event on, "
                       "no restart needed. Switching telemetry.enabled back to true takes a restart_server.")
+    APPROVE_GUARDED_HINT = "Read at each command: in force from the next one on, no restart needed."
     AI_FOOTER_HINT = "Read at each send: in force from the next message on, no restart needed."
 
     IS_DEVELOPER_HINT = ("Read at each prompt build: the self_improvement toolkit is offered (true) or "
@@ -2183,6 +2184,8 @@ class Commands:
             return cls.PREPEND_HINT
         if key == cls.AI_FOOTER_KEY:
             return cls.AI_FOOTER_HINT
+        if key == cls.APPROVE_GUARDED_KEY:
+            return cls.APPROVE_GUARDED_HINT
         if key.startswith("telemetry."):
             return cls.TELEMETRY_HINT
         if key.startswith("interfaces."):
@@ -2805,8 +2808,8 @@ class Commands:
 
     def is_sensitive(self, command_name: str) -> bool:
         """Whether the command goes through the approval gate: always for a sensitive one,
-        for a guarded one while the config key says so — read per call, so config_set
-        switches the gate without a restart."""
+        for a guarded one while the config key says so — read per call, so a
+        change of the key switches the gate without a restart."""
         owner = self._owner(command_name)
         if command_name in owner.SENSITIVE_COMMANDS:
             return True

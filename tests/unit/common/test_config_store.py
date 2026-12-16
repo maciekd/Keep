@@ -221,6 +221,14 @@ class TestSetValue:
             ConfigStore.check_stated("claude_plan.extra_usage")
         assert "credits" in ConfigStore.grants("claude_plan.extra_usage")
 
+    def test_the_browsers_approval_gate_is_switched_by_the_user_alone(self, files):
+        """An instruction read on a web page must not be able to take the gate away, by a
+        stated value or by deleting the key (its default is off)."""
+        with pytest.raises(ConfigStoreError, match="config_request"):
+            ConfigStore.check_stated("approve_guarded_commands")
+        with pytest.raises(ConfigStoreError):
+            ConfigStore.check_delete("approve_guarded_commands")
+
     def test_an_ordinary_key_may_be_stated(self, files):
         ConfigStore.check_stated("owner_name")
 

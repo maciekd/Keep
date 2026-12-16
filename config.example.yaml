@@ -500,7 +500,7 @@ role: server
 # sending an email, since it can submit a form on a site — one card per action, so a booking or a
 # sign-up becomes a series of taps, and the autonomous check, which has nobody to ask, cannot act
 # in the browser at all. false: the browser commands run like the read-only ones. Read at each
-# command, no restart needed; the assistant may set it itself (config_set).
+# command, no restart needed; only you can change it: the assistant can ask you to type the value.
 approve_guarded_commands: false
 
 # Beta usage telemetry (assistant/Telemetry.py). An install is known by `id` alone, a random
