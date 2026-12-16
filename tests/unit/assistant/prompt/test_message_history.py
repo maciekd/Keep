@@ -732,8 +732,6 @@ class TestBulkyRowsCollapseBeforeTheTrim:
         assert 'began "# Procedure: ha-ui"' in stub and "browser" in stub and "web" in stub
         assert section.loaded_toolkits() == {}
 
-    @pytest.mark.xfail(strict=True, reason="_collapsed_text lists _toolkit_names as they come, one per header: "
-                       "a toolkit the row holds twice is named twice in the stub")
     def test_a_toolkit_the_row_held_twice_is_named_once(self):
         """A round that loaded a toolkit on its own and again beside another one."""
         section = self._section()

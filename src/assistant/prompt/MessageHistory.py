@@ -542,14 +542,14 @@ class MessageHistory:
 
     @staticmethod
     def _toolkit_names(entry: dict, content: str | None = None) -> list[str]:
-        """The toolkit names a `command` row's reference text carries (none for other rows).
+        """The toolkit names a `command` row's reference text carries, each once (none for other rows).
         `content` is the row as rendered when that is what counts: a collapsed reference
         renders without its header and so holds no toolkit."""
         from assistant.commands.Toolkits import loaded_name
         if entry["role"] != MessageHistory.ROLE_COMMAND:
             return []
         text = entry["content"] if content is None else content
-        return [name for name in (loaded_name(line) for line in text.split("\n")) if name]
+        return list(dict.fromkeys(name for line in text.split("\n") if (name := loaded_name(line))))
 
     @staticmethod
     def _stub_text(names: list[str]) -> str:
