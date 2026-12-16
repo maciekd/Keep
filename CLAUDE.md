@@ -7,7 +7,7 @@ thing works belongs in its module's docstring, why it is built that way in its p
 at most a line here.
 
 ## Code
-Claude: this codebase is yours - what it's for and how it's built are your call, and you'll keep building on it.
+Claude: this codebase is yours - how it's built is your call, and you'll keep building on it. Feel free to simplify, clean up and refactor when appropriate.
 
 ## Project Overview
 
