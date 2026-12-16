@@ -15,8 +15,9 @@ on:
 permissions:
   contents: read
 
+# A master commit is a group of its own: the badge shows a cancelled run as failing.
 concurrency:
-  group: mac-${{ github.ref }}
+  group: mac-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
