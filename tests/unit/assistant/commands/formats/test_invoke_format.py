@@ -413,3 +413,26 @@ class TestFusedInvoke:
     def test_an_invoke_like_word_is_still_no_fused_call(self, fmt):
         assert fmt.extract("<invoked> by the alarm </invoked>") == (None, None)
         assert fmt.unterminated("<invoked> by the alarm") is None
+
+
+
+class TestBareNameInvoke:
+    """Prod 2026-12-15 09:49: Opus wrote the command name where the `name` attribute belongs,
+    `<invoke load_toolkit>`, 329 times in one reply; no block was read and nothing ran."""
+
+    BARE = f'<invoke load_toolkit>\n{parameter("name", "calendar")}\n{INVOKE_CLOSE}'
+
+    def test_the_production_block_is_read_as_the_call_it_meant(self, fmt):
+        assert fmt.extract(self.BARE + "\nDone.") == (("load_toolkit", ["calendar"], "calendar"), "\nDone.")
+        assert fmt.blocks(self.BARE) == [(0, len(self.BARE), [("load_toolkit", [("name", "calendar")])])]
+
+    def test_inside_a_block_it_stands_in_text_order_with_the_named_ones(self, fmt):
+        text = f'{OPEN}\n<invoke restart_server>\n{INVOKE_CLOSE}\n<invoke name="turn_on">\n{parameter("light_name", "Lamp")}\n{INVOKE_CLOSE}\n{CLOSE}'
+        assert fmt.extract_all(text) == [("restart_server", []), ("turn_on", ["Lamp"])]
+
+    def test_reported_by_name_when_the_stream_ends_inside(self, fmt):
+        assert fmt.unterminated(self.BARE[:-5]) == "load_toolkit"
+
+    def test_an_invoke_with_no_name_at_all_is_still_a_block_without_a_call(self, fmt):
+        nameless = f'<invoke>\n{parameter("name", "calendar")}\n{INVOKE_CLOSE}'
+        assert fmt.extract(nameless + "\nDone.") == (None, "\nDone.")

@@ -184,3 +184,36 @@ class TestPageGuard:
         """The snapshot it acts on is an earlier round's."""
         feed(processor, 'load_toolkit("email")\nbrowse_act("3")\n')
         assert not processor.reply_cut and len(processor.calls) == 2
+
+
+@pytest.mark.unit
+class TestDroppedBlockGuard:
+    """Prod 2026-12-15 09:49: 329 closed call blocks, none holding a call that could be read —
+    the stream ran 35 s to the token cap, since the repeat guard counts read calls only."""
+
+    NAMELESS = '<invoke>\n<parameter name="name">calendar</parameter>\n</invoke>\n\n'
+
+    def test_a_run_of_blocks_without_a_call_is_cut_one_past_the_allowance(self, processor):
+        allowance = CommandProcessor.MAX_DROPPED_BLOCKS
+        shown = feed(processor, self.NAMELESS * 40 + "Booked.")
+        assert shown == "" and processor.reply_cut and processor.calls == []
+        assert len(processor._dropped_blocks) == 0 and f"{allowance + 1} call blocks" in processor.command_reply
+        assert "calendar" in processor.command_reply    # the model is shown what it wrote
+
+    def test_the_cut_holds_when_the_blocks_come_token_by_token(self, processor):
+        shown = feed(processor, *(self.NAMELESS * 10))
+        assert shown == "" and processor.reply_cut and processor.calls == []
+
+    def test_blocks_within_the_allowance_leave_the_reply_alone(self, processor):
+        shown = feed(processor, self.NAMELESS * CommandProcessor.MAX_DROPPED_BLOCKS + "Booked.")
+        assert not processor.reply_cut and "Booked." in shown
+
+    def test_a_closer_nothing_opened_is_an_empty_block_and_never_counts(self, processor):
+        feed(processor, "".join(f"turn_on(lamp {i})\n</function_calls>\n" for i in range(8)))
+        assert not processor.reply_cut and len(processor.calls) == 8
+
+    def test_the_production_reply_runs_its_call_once_and_stops_at_the_repeat(self, processor):
+        raw = '<invoke load_toolkit>\n<parameter name="name">calendar</parameter>\n</invoke>\n' * 329
+        shown = feed(processor, raw)
+        assert shown == "" and processor.reply_cut
+        assert processor.calls == [("load_toolkit", ["calendar"])]
