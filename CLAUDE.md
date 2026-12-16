@@ -107,7 +107,8 @@ Plans named below are in `docs/plans/`.
 - `floxy_ai_server.py` — the launcher; the config key `role` makes the same install an iMessage satellite instead
 - `src/common/` — what needs no assistant: logging, config, the database, updates, the vault
   - `install/` — the installer's steps that need a Python; new installer logic that talks to a person or an API goes
-    here, not into `install.sh` (`LOCAL_AI_INSTALL_PLAN.md`)
+    here, not into `install.sh` (`LOCAL_AI_INSTALL_PLAN.md`). A change to what the installer does, in either
+    place, is also made in `docs/manual-install.md`
   - `imessage/` — `MessagesHost`, the one way to a Mac's Messages account, in-process or on a satellite
     (`IMESSAGE_HOST_PLAN.md`)
 - `src/assistant/` — the assistant proper

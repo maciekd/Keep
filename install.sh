@@ -59,6 +59,9 @@
 #                      Skips that prompt; without a terminal to ask on, 0 is assumed.
 # (KEEP_OS names the system instead of `uname -s`. It is for the tests alone, as in scripts/role.sh.)
 #
+# docs/manual-install.md describes these steps for people: a change to what the installer does, here
+# or in src/common/install, goes there too.
+#
 # Written for the bash 3.2 that ships with macOS: no associative arrays, mapfile or ${var,,}.
 # Everything sits inside main() so a truncated download runs nothing at all.
 
