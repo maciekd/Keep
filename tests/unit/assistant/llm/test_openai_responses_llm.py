@@ -9,6 +9,7 @@ import pytest
 
 from assistant import PlanUsage as plan_usage_module
 from assistant.PlanUsage import CHATGPT_PLAN, FIVE_HOUR, PlanUsage
+from assistant.llm import ChatGPTPlanLLM as plan_module
 from assistant.llm import OpenAIResponsesLLM as wire_module
 from assistant.llm.AbstractLLM import AbstractLLM, LLMRefusalError, LLMUnavailable, Thinking, take_thinking
 from assistant.llm.ChatGPTPlanLLM import ChatGPTPlanLLM
@@ -437,3 +438,127 @@ class TestPlan:
         with pytest.raises(RuntimeError, match="chatgpt_login"):
             llm.create_completion(CHAT)
         assert llm.missing_api_key() is None
+
+
+class TestWhatTheStreamCarriesBesideTheReply:
+    def test_lines_that_are_no_event_cost_nothing_of_the_reply(self):
+        lines = [": keep-alive", "data: {cut off", "data: 42", *reply("Locked.")]
+        llm = backend(OpenAIResponsesLLM, Response(lines=lines))
+        assert llm.create_completion(CHAT) == "Locked." and len(llm.client.requests) == 1
+
+    def test_the_parts_of_a_thinking_summary_are_paragraphs(self):
+        lines = [event("response.reasoning_summary_part.added"),
+                 event("response.reasoning_summary_text.delta", delta="The sensor says closed."),
+                 event("response.reasoning_summary_part.added"),
+                 event("response.reasoning_summary_text.delta", delta="The lock agrees."), *reply("Locked.")]
+        llm = backend(OpenAIResponsesLLM, Response(lines=lines))
+        llm.create_completion(CHAT)
+        assert take_thinking() == "The sensor says closed.\n\nThe lock agrees."
+
+    def test_a_cache_id_that_cannot_be_kept_still_holds_for_the_run(self, monkeypatch, tmp_path):
+        """A cache folder that cannot be written costs the cache across restarts, never a request."""
+        (tmp_path / "a_file").write_text("in the way")
+        monkeypatch.setattr(wire_module, "INSTALL_ID_PATH", tmp_path / "a_file" / "openai_cache_id")
+        llm = backend(OpenAIResponsesLLM, Response(lines=reply("Locked.")), Response(lines=reply("Locked.")))
+        llm.create_completion(CHAT)
+        llm.create_completion(CHAT)
+        first, second = (request["body"]["prompt_cache_key"] for request in llm.client.requests)
+        assert first == second
+
+
+class TestKeyProbe:
+    def test_a_probe_goes_out_though_the_key_is_refused_and_ends_the_outage_once_it_is_answered(self):
+        refused = {"error": {"type": "insufficient_quota", "message": "You exceeded your quota"}}
+        llm = backend(OpenAIResponsesLLM, Response(status=429, body=refused), Response(status=429, body=refused),
+                      Response(lines=reply("OK")))
+        with pytest.raises(LLMUnavailable):
+            llm.create_completion(CHAT)
+        assert llm.probe() is False and llm.unavailable()
+        assert llm.probe() is True and llm.unavailable() is None
+        assert len(llm.client.requests) == 3
+
+
+@pytest.fixture
+def at_now(monkeypatch):
+    """The plan backend and the plan's limits read the wire's clock."""
+    clock = SimpleNamespace(time=lambda: NOW, sleep=lambda _: None)
+    monkeypatch.setattr(plan_module, "time", clock)
+    monkeypatch.setattr(plan_usage_module, "time", clock)
+
+
+@pytest.fixture
+def usage_address(monkeypatch):
+    """The plan's limits with a usage address to ask: what it answers is the test's to set."""
+    answers = {}
+    usage = PlanUsage(route=lambda: CHATGPT_PLAN, fetchers={CHATGPT_PLAN: lambda: answers.get("usage")})
+    monkeypatch.setattr(plan_usage_module.PlanUsage, "shared", classmethod(lambda cls: usage))
+    return answers
+
+
+def limit_reached(**detail) -> dict:
+    return {"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached", **detail}}
+
+
+class TestPlanLimitThatNamesNoMoment:
+    def test_a_refusal_that_counts_its_reset_down_is_unavailable_for_that_long(self, login, usage, at_now):
+        llm = backend(ChatGPTPlanLLM, Response(status=429, body=limit_reached(resets_in_seconds=1200)))
+        with pytest.raises(LLMUnavailable):
+            llm.create_completion(CHAT)
+        assert ChatGPTPlanLLM._outage.until == NOW + 1200
+
+    def test_a_refusal_that_names_no_reset_holds_until_the_full_windows_own(self, login, usage, at_now):
+        headers = {**TestPlan.LIMITS, "x-codex-primary-used-percent": "100"}
+        llm = backend(ChatGPTPlanLLM, Response(status=429, headers=headers, body=limit_reached()))
+        with pytest.raises(LLMUnavailable, match="5-hour"):
+            llm.create_completion(CHAT)
+        assert ChatGPTPlanLLM._outage.until == int(NOW + 3600)
+
+    def test_a_refusal_with_no_reset_and_no_window_read_is_asked_again_within_the_hour(self, login, usage, at_now):
+        llm = backend(ChatGPTPlanLLM, Response(status=429, body=limit_reached()))
+        with pytest.raises(LLMUnavailable, match="usage limit has been reached"):
+            llm.create_completion(CHAT)
+        assert NOW < ChatGPTPlanLLM._outage.until <= NOW + 3600
+        assert not llm.out_of_credits(), "a plan's limit lifts by itself: it is no account to top up"
+
+
+class TestPlanProbe:
+    FULL = {**TestPlan.LIMITS, "x-codex-primary-used-percent": "100"}
+
+    def refused(self) -> ChatGPTPlanLLM:
+        llm = backend(ChatGPTPlanLLM, Response(status=429, headers=self.FULL, body=limit_reached()))
+        with pytest.raises(LLMUnavailable):
+            llm.create_completion(CHAT)
+        assert llm.unavailable()
+        return llm
+
+    @staticmethod
+    def answer(percent: int, allowed: bool) -> dict:
+        return {"plan_type": "plus", "rate_limit": {"allowed": allowed, "primary_window": {
+            "used_percent": percent, "limit_window_seconds": 18000, "reset_at": NOW + 18000}}}
+
+    def test_room_at_the_usage_address_ends_the_refusal_without_a_request_to_the_model(self, login, usage_address, at_now):
+        llm = self.refused()
+        usage_address["usage"] = self.answer(4, allowed=True)
+        assert llm.probe() is True and llm.unavailable() is None
+        assert len(llm.client.requests) == 1
+
+    def test_a_window_still_full_keeps_the_refusal(self, login, usage_address, at_now):
+        llm = self.refused()
+        usage_address["usage"] = self.answer(100, allowed=False)
+        assert llm.probe() is False and llm.unavailable()
+
+    def test_a_usage_address_that_does_not_answer_keeps_the_refusal(self, login, usage_address, at_now):
+        llm = self.refused()
+        assert llm.probe() is False and llm.unavailable()
+
+
+class TestPlanSignInTrouble:
+    def test_a_sign_in_that_cannot_be_refreshed_fails_the_request_with_the_reason(self, monkeypatch, usage):
+        def unreachable(force_refresh=False, refused=None):
+            raise ChatGPTLogin.LoginError("OpenAI's sign-in could not be reached")
+        monkeypatch.setattr(ChatGPTLogin, "signed_in", lambda: True)
+        monkeypatch.setattr(ChatGPTLogin, "headers", unreachable)
+        llm = backend(ChatGPTPlanLLM)
+        with pytest.raises(RuntimeError, match="could not be reached") as failed:
+            llm.create_completion(CHAT)
+        assert not isinstance(failed.value, LLMUnavailable) and llm.client.requests == []

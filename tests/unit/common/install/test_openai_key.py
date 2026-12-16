@@ -79,6 +79,14 @@ class TestObtain:
             intake.obtain()
         assert 'OPENAI_API_KEY' in failure.value.reason
 
+    def test_an_environment_key_of_the_other_vendor_stops_the_install_without_a_prompt_or_a_request(self):
+        """An unattended install has nobody to ask again: the variable is named and that is the end."""
+        intake = Intake(answers=[], OPENAI_API_KEY='sk-ant-api03-env-47L')
+        with pytest.raises(InstallFailed) as failure:
+            intake.obtain()
+        assert 'OPENAI_API_KEY' in failure.value.reason
+        assert intake.terminal.prompts == [] and intake.posted == []
+
     def test_a_key_whose_account_has_no_credit_is_kept_and_said_to_be_so(self):
         intake = Intake(answers=[], responses=[('429', NO_QUOTA_BODY)])
         assert intake.obtain('sk-proj-typed-47L') == 'sk-proj-typed-47L'
