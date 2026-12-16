@@ -11,10 +11,10 @@ Claude: this codebase is yours - how it's built is your call, and you'll keep bu
 
 ## Project Overview
 
-Keep is a home automation voice assistant: a Python server (`floxy_ai_server.py`) with multiple LLM backends (Claude,
+Keep is an AI assistant: a Python server (`floxy_ai_server.py`) with multiple LLM backends (Claude,
 GPT, Gemini, local models). This repository is the server. Its clients are called "Outposts" and act as mics: local
 ones are microphones on the server machine, remote ones (the Android / iOS apps, not in this repository) run on-device
-STT and send text. The other ways in are chats — the phone app, Telegram, the terminal console (`tui.py`), iMessage —
+STT and send text. The other ways in are chats — the iPhone app, Telegram, the terminal console (`tui.py`), iMessage —
 and HTTP.
 
 The repository is public: every commit, branch, tag, issue and PR body is public the moment it reaches GitHub.
@@ -42,7 +42,6 @@ Never hard-code `master` in a git command: `CodeQualityMaintainer.target_branch(
 - Keep code concise and readable
 - Keep it simple
 - NO trivial comments - only add comments when they add real value
-- Follow existing patterns in each codebase
 - Python: Class files use uppercase naming (e.g., `VoiceSynthesizer.py` contains `class VoiceSynthesizer`)
 - A new module's docstring opens with one plain sentence: the Keep Atlas shows it
 - Paths come from `common/Paths.py`, never from `Path(__file__).parents[N]`
