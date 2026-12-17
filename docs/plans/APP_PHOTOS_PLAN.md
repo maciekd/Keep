@@ -86,12 +86,15 @@ library of 12,000 photos the first 100 by score were about 30 motifs.
   one is typically 2,000 places further down: the app, which has the pages scrolled so far, could
   neither count them nor fill its pages.
 - **Time alone does not do it**: photos less than a minute apart chain up to 222 into one. A photo
-  belongs to a motif when it was taken within 10 minutes of its latest take **and** looks like it:
+  belongs to a motif when it was taken within a minute of its latest take **and** looks like it:
   Apple's Vision makes a print of the library's thumbnail (2 ms, on the Mac, no LLM), and the
-  distance to the mean of the motif's prints is at most 0.5. 12,000 photos become 5,450 tiles, the
-  largest motif 196.
+  distance to the mean of the motif's prints is at most 0.43 right after the latest take, falling
+  to 0.23 at a minute. 12,400 photos become 6,900 tiles, the largest motif 136.
+- The numbers (`MotifRule`) were chosen by eye in `tools/photo_motifs_tuner`, a page with a slider
+  for each over the owner's own library. It began at 10 minutes and 0.5, and the owner chose a
+  stricter one. Who is on a photo was a slider too, and was left at zero.
 - `src/integrations/photos/PhotoMotifs.py` does it on a thread of its own, 1,500 photos at a time, the
-  newest first: the feed's own fetch waits for the LLM while a library is indexed. The prints are not stored: a break of 10 minutes ends every motif, so a new photo
+  newest first: the feed's own fetch waits for the LLM while a library is indexed. The prints are not stored: a break of a minute ends every motif, so a new photo
   only has the photos around it grouped again.
 - The table `photo_motifs` holds the result. A photo not in it yet is a motif of its own.
 - The tile shows the motif's best photo by the order's score, by `pretty_score` in New, where its

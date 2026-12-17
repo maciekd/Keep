@@ -12,7 +12,7 @@ from common.logging import info, error, trace, note
 # Bumped when a one-off data migration in migrate_from_old_db_versions() must run against
 # existing databases. SQLite keeps it in the file header (PRAGMA user_version); a fresh
 # database is stamped with the current value before the migrations run, so it never replays them.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 # `source` of the history entries PhotoProcessor writes for indexed assets; the purge of hidden
 # assets removes those rows by it.
 PHOTO_HISTORY_SOURCE = "iCloud Photos"
@@ -443,6 +443,14 @@ class FloxyDatabase:
                 note(f"Database migration: forgot {cursor.rowcount} photos skipped when the LLM call failed "
                      f"(a rate limit or empty credits is no longer a verdict on the photo). The feed's "
                      f"sweep indexes them again once it is live.")
+        has_motifs = cursor.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'photo_motifs'").fetchone()[0]
+        if has_motifs and version < 4:
+            # The rule for what is one motif changed (PhotoMotifs.MotifRule): its thread groups the
+            # whole library again, in about half a minute for 12,000 photos.
+            cursor.execute("DELETE FROM photo_motifs")
+            if cursor.rowcount:
+                note(f"Database migration: {cursor.rowcount} photos are to be grouped into motifs again.")
         if version < SCHEMA_VERSION:
             cursor.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             trace(f"Database schema version {version} -> {SCHEMA_VERSION}")

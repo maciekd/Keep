@@ -2,10 +2,10 @@
 
 Two photos are takes of one motif when they were taken close in time and look alike. Alike is
 measured by Apple's Vision: a print of each thumbnail, 768 numbers of length 1, worked out on this
-Mac in about 2 ms. A photo joins the motif whose prints' mean is nearest, within `MAX_DISTANCE`;
-against the mean and not the last take, or a slow pan would chain a whole evening into one.
+Mac in about 2 ms. A photo joins the motif whose prints' mean is nearest, within a limit
+(`MotifRule`); against the mean and not the last take, or a slow pan would chain a whole evening into one.
 
-No motif reaches across `MAX_GAP_SECONDS` without a photo, so the library falls into sessions that
+No motif reaches across `max_gap` seconds without a photo, so the library falls into sessions that
 are grouped each on its own: a new photo means doing its session again, and the prints need not be
 stored. That runs on a thread of its own and not in the feed's fetch, which may wait for the LLM for
 hours while a library is being indexed. A video, and a photo without a thumbnail, is always a motif
@@ -14,6 +14,7 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -22,15 +23,27 @@ import numpy as np
 from common.FloxyDatabase import FloxyDatabase
 from common.logging import error, info, trace
 
-MAX_GAP_SECONDS = 600
-# The owner's pick of 0.5 and 0.6 from a contact sheet. Two random photos are about 1.05 apart, a burst's 0.25.
-MAX_DISTANCE = 0.5
 PHOTOS_PER_RUN = 1500
 THREADS = 4
 # The prints of the latest sessions: photos arrive one by one, and each has its session done again.
 PRINTS_KEPT = 3000
 PAUSE_SECONDS, POLL_SECONDS, RETRY_SECONDS = 0.5, 10, 600      # after a share, when done, after a failure
 STOP_SECONDS = 5
+
+
+@dataclass(frozen=True)
+class MotifRule:
+    """When a photo is another take of a motif: its print is within a limit of the motif's mean, and the
+    limit shrinks with the time since the motif's latest take. Two random photos are about 1.05 apart,
+    two of a burst 0.25. The owner chose the numbers in `tools/photo_motifs_tuner`; a change of them
+    takes a migration that empties `photo_motifs`, as the one to schema version 4 does."""
+    max_distance: float = 0.33
+    max_gap: float = 60         # seconds since the motif's latest take
+    closeness: float = 0.1      # added to the limit right after that take, taken off it at `max_gap`
+
+    def limits(self, apart: np.ndarray) -> np.ndarray:
+        """The limit for each motif, by the seconds since its latest take."""
+        return self.max_distance + self.closeness * (1 - 2 * np.log1p(apart) / np.log1p(self.max_gap))
 
 
 class PhotoMotifs:
@@ -90,18 +103,18 @@ class PhotoMotifs:
         return left
 
     @staticmethod
-    def sessions(photos: list[dict]) -> list[list[dict]]:
-        """*photos*, in the order they were taken, cut where none was taken for `MAX_GAP_SECONDS`."""
+    def sessions(photos: list[dict], max_gap: float = MotifRule.max_gap) -> list[list[dict]]:
+        """*photos*, in the order they were taken, cut where none was taken for *max_gap* seconds."""
         sessions = []
         for photo in photos:
-            if sessions and photo["creation_date"] - sessions[-1][-1]["creation_date"] <= MAX_GAP_SECONDS:
+            if sessions and photo["creation_date"] - sessions[-1][-1]["creation_date"] <= max_gap:
                 sessions[-1].append(photo)
             else:
                 sessions.append([photo])
         return sessions
 
     @staticmethod
-    def group(session: list[dict], prints: dict[int, np.ndarray]) -> list[list[int]]:
+    def group(session: list[dict], prints: dict[int, np.ndarray], rule: MotifRule = MotifRule()) -> list[list[int]]:
         """The photo ids of a session, one list for each motif."""
         motifs, alone, latest = [], [], []
         means = np.empty((len(session), len(next(iter(prints.values()), ()))), dtype=np.float32)
@@ -111,10 +124,12 @@ class PhotoMotifs:
                 alone.append([photo_id])
                 continue
             own, count = prints[photo_id], len(motifs)
-            distances = np.linalg.norm(means[:count] - own, axis=1)
-            distances[taken - np.array(latest, dtype=float) > MAX_GAP_SECONDS] = np.inf
-            nearest = int(distances.argmin()) if count else None
-            if nearest is None or distances[nearest] > MAX_DISTANCE:
+            apart = taken - np.array(latest, dtype=float)
+            near = np.flatnonzero(apart <= rule.max_gap)      # the motifs still open
+            # How far outside its limit each is; the photo joins the one it is deepest inside.
+            outside = np.linalg.norm(means[near] - own, axis=1) - rule.limits(apart[near])
+            nearest = int(near[outside.argmin()]) if len(near) else None
+            if nearest is None or outside.min() > 0:
                 motifs.append([photo_id])
                 latest.append(taken)
                 means[count] = own

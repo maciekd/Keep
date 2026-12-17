@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Photo motifs</title>
+<style>
+:root { --ground:#16181a; --card:#212427; --line:#34383c; --text:#e6e8ea; --dim:#9aa1a8; --accent:#7fd18a; --bad:#f08a7a; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--ground); color:var(--text); font:14px/1.4 -apple-system,system-ui,sans-serif }
+button, select { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:7px; padding:5px 11px; cursor:pointer }
+button:hover { border-color:var(--dim) } button:disabled { opacity:.4; cursor:default }
+button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+header { position:sticky; top:0; z-index:5; background:var(--ground); border-bottom:1px solid var(--line); padding:14px 20px 0 }
+#sliders { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:22px }
+.slider label { display:flex; justify-content:space-between; font-weight:600 }
+.slider output { font-variant-numeric:tabular-nums } .slider.moved output { color:var(--accent) }
+.slider input { width:100%; accent-color:var(--accent); margin:6px 0 2px }
+.slider small { color:var(--dim); display:block; min-height:2.8em }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px }
+.push { margin-left:auto } .dim { color:var(--dim) }
+nav { display:flex; gap:4px; margin-top:10px }
+nav button { background:none; border:0; border-bottom:2px solid transparent; border-radius:0; color:var(--dim); padding:7px 12px }
+nav button[aria-selected=true] { color:var(--text); border-color:var(--accent) }
+main { padding:16px 20px 110px }
+#grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:3px }
+.photo { position:relative; background:var(--card); aspect-ratio:1; cursor:pointer; overflow:hidden; border-radius:3px }
+.photo img { width:100%; height:100%; object-fit:cover; display:block }
+.photo.picked { outline:3px solid var(--accent); outline-offset:-3px }
+.photo button { position:absolute; right:5px; bottom:5px; padding:0 8px; border:0; border-radius:99px; background:rgba(0,0,0,.6); color:#fff; font-size:12px; font-weight:600; line-height:20px }
+.card { background:var(--card); border-radius:10px; padding:12px 14px; margin-bottom:12px }
+.sides { display:grid; grid-template-columns:1fr 1fr; gap:18px } .sides h3 { margin:0 0 6px; font-size:12px; color:var(--dim); font-weight:600 }
+.group { display:inline-flex; flex-wrap:wrap; gap:3px; align-items:center; border:1px solid var(--line); border-radius:8px; padding:4px; margin:0 6px 6px 0; vertical-align:top }
+.group .photo { width:84px; height:84px } .group span { color:var(--dim); padding:0 6px }
+.verdict { display:flex; gap:8px; margin-top:8px; align-items:center }
+.tag { font-size:12px; font-weight:600 } .right { color:var(--accent) } .wrong { color:var(--bad) }
+#bar, #takes { position:fixed; left:0; right:0; bottom:0; z-index:8; background:var(--card); border-top:1px solid var(--line); padding:12px 20px }
+#takes { z-index:7; max-height:62vh; overflow:auto; padding-bottom:80px }
+#bar { z-index:9; display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+#takes .group { border:0; padding:0 } #takes .group .photo { width:118px; height:118px }
+[hidden] { display:none !important }
+</style></head><body>
+<header>
+  <div id="sliders"></div>
+  <div class="row"><span id="stats" class="dim" role="status">Loading…</span>
+    <span class="push dim" id="against"></span>
+    <button id="pin" title="Changes are then counted from this setting">Compare with this setting</button>
+    <button id="unpin" hidden>Compare with the shipped rule</button>
+    <button id="reset">Back to shipped</button></div>
+  <nav role="tablist"><button data-tab="photos">Photos</button><button data-tab="changes">Changes</button><button data-tab="marks">Marks</button>
+    <label class="push dim">Order <select id="order"><option value="pretty">Pretty</option><option value="family">Family</option><option value="new">New</option></select></label></nav>
+</header>
+<main><p class="dim" id="hint"></p><div id="grid"></div><div id="list"></div></main>
+<section id="takes" hidden></section>
+<div id="bar" hidden><b id="count"></b><span id="why" class="dim"></span>
+  <button id="together" class="push">Belong together (T)</button><button id="apart">Do not belong together (A)</button><button id="clear">Clear (Esc)</button></div>
+<script>
+const GAPS = [5,10,20,30,60,120,300,600,1200,1800,3600,7200,14400,28800];
+const SLIDERS = [
+  ["max_distance","Likeness",.2,1,.01,"How different two takes may look. Right is looser."],
+  ["max_gap","Time gap",0,GAPS.length-1,1,"The longest pause within a motif."],
+  ["closeness","Time closeness",0,.3,.01,"Seconds apart may differ more; near the time gap, less."]];
+const HINTS = {
+  photos:"Click photos to pick them, then say whether they belong together. Click a number to see all the takes.",
+  changes:"What this setting does differently from the one it is compared with, the best photos first. Say which is right and it becomes a mark.",
+  marks:"What you have said, the ones this setting gets wrong first."};
+const $ = id => document.getElementById(id);
+let photos, shipped, rule, baseline, tab = "photos", order = "pretty", shown, picked = [], busy = false, again = false, open = null;
+
+const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const post = async (path, body) => {
+  const answer = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (!answer.ok) throw new Error(`${path}: ${answer.status}`);
+  return answer.json();
+};
+const span = s => s < 120 ? `${Math.round(s)} s` : s < 7200 ? `${Math.round(s/60)} min` : s < 172800 ? `${Math.round(s/3600)} h` : `${Math.round(s/86400)} days`;
+const same = (a, b) => Object.keys(a).every(k => a[k] === b[k]);
+const word = (key, value) => key === "max_gap" ? span(value) : value.toFixed(2);
+
+function photo(id, badge) {
+  const [at, people, pretty, family] = photos[id];
+  const e = el("div", {className:"photo" + (picked.includes(id) ? " picked" : ""), tabIndex:0,
+    title:`${new Date(at*1000).toLocaleString()}\n${people || "nobody named"}\npretty ${pretty}, family ${family}`});
+  e.dataset.id = id;
+  e.append(el("img", {src:`/thumb/${id}`, loading:"lazy", alt:""}));
+  e.onclick = () => pick(id);
+  e.onkeydown = event => { if (event.key === "Enter" && event.target === e) pick(id); };
+  if (badge) e.append(badge);
+  return e;
+}
+function group(ids, size) {
+  const e = el("div", {className:"group"}, ...ids.map(id => photo(id)));
+  if (size > ids.length) e.append(el("span", {textContent:`+${size - ids.length}`}));
+  return e;
+}
+function pick(id) {
+  picked = picked.includes(id) ? picked.filter(other => other !== id) : [...picked, id];
+  paintPicked();
+}
+async function paintPicked() {
+  document.querySelectorAll(".photo").forEach(e => e.classList.toggle("picked", picked.includes(+e.dataset.id)));
+  $("bar").hidden = !picked.length;
+  $("count").textContent = `${picked.length} picked`;
+  $("together").disabled = $("apart").disabled = picked.length < 2;
+  $("why").textContent = "";
+  if (picked.length !== 2) return;
+  const two = [...picked], {distance, seconds} = await post("/pair", {ids:two});
+  if (two.join() !== picked.join()) return;
+  $("why").textContent = `${distance === null ? "no print to compare" : `difference ${distance.toFixed(2)}`} · ${span(seconds)} apart · ${two.map(id => photos[id][1] || "nobody named").join("  |  ")}`;
+}
+async function mark(together, apart) { await post("/mark", {together, apart}); ask(); }
+async function markPicked(kind) {
+  if (picked.length < 2) return;
+  const pairs = picked.flatMap((a, n) => picked.slice(n + 1).map(b => [a, b]));
+  picked = []; paintPicked();
+  await mark(kind === "together" ? pairs : [], kind === "apart" ? pairs : []);
+}
+
+function paint() {
+  $("stats").textContent = `${shown.photos} photos → ${shown.total} tiles · ${shown.folded} folded, the largest ${shown.biggest} · ${shown.ms} ms`;
+  const pinned = !same(baseline, shipped);
+  $("against").textContent = pinned ? "Compared with the setting you pinned" : "Compared with the shipped rule";
+  $("unpin").hidden = !pinned; $("pin").disabled = same(rule, baseline); $("reset").disabled = same(rule, shipped);
+  const names = {photos:"Photos", changes:`Changes (${shown.changed})`,
+    marks: shown.marks.length ? `Marks (${shown.right} of ${shown.marks.length} right, ${shown.right_before} before)` : "Marks"};
+  document.querySelectorAll("nav button").forEach(b => { b.textContent = names[b.dataset.tab]; b.setAttribute("role", "tab"); b.setAttribute("aria-selected", b.dataset.tab === tab); });
+  $("hint").textContent = HINTS[tab];
+  $("grid").replaceChildren(...(tab === "photos" ? shown.tiles.map(ids => photo(ids[0], ids.length > 1 ? badge(ids) : null)) : []));
+  $("list").replaceChildren(...(tab === "changes" ? changes() : tab === "marks" ? marks() : []));
+  paintTakes(); paintPicked();
+}
+const badge = ids => el("button", {textContent:`x${ids.length}`, title:"All the takes", onclick(event) { event.stopPropagation(); open = ids[0]; paintTakes(); }});
+function paintTakes() {
+  const ids = open === null || tab !== "photos" ? null : shown.tiles.find(ids => ids.includes(open));
+  $("takes").hidden = !ids;
+  if (ids) $("takes").replaceChildren(el("div", {className:"row", style:"margin:0 0 10px"}, el("b", {textContent:`${ids.length} takes, best first`}),
+    el("button", {className:"push", textContent:"Close", onclick() { open = null; paintTakes(); }})), group(ids, ids.length));
+}
+function changes() {
+  if (!shown.changes.length) return [el("p", {textContent: same(rule, baseline) ? "Move a slider to see what it changes." : "This setting changes nothing."})];
+  const more = shown.changed > shown.changes.length ? [el("p", {className:"dim", textContent:`The first ${shown.changes.length} of ${shown.changed}; ${shown.merged} have fewer groups than before.`})] : [];
+  return [...more, ...shown.changes.map(change => {
+    const side = (title, groups) => el("div", {}, el("h3", {textContent:`${title}: ${groups.length} ${groups.length === 1 ? "group" : "groups"}`}),
+      ...groups.slice(0, 12).map(g => group(g.ids, g.size)), groups.length > 12 ? el("span", {className:"dim", textContent:`and ${groups.length - 12} more groups`}) : "");
+    const card = el("div", {className:"card"}, el("div", {className:"sides"}, side("Before", change.before), side("Now", change.now)));
+    const say = (text, together, apart) => el("button", {textContent:text, async onclick() {
+      card.querySelectorAll(".verdict button").forEach(b => b.disabled = true);
+      await mark(together, apart);
+    }});
+    const said = judged(change.together, change.apart) ? "now is right" : judged(change.apart, change.together) ? "before is right" : "";
+    card.append(el("div", {className:"verdict"}, ...(said ? [el("span", {className:"tag right", textContent:`Marked: ${said}`})]
+      : [say("Before is right", change.apart, change.together), say("Now is right", change.together, change.apart)])));
+    return card;
+  })];
+}
+// Whether there is a mark of just these pairs.
+function judged(together, apart) {
+  const key = pairs => pairs.map(pair => [...pair].sort().join("-")).sort().join();
+  return shown.marks.some(m => key(m.together) === key(together) && key(m.apart) === key(apart));
+}
+function marks() {
+  if (!shown.marks.length) return [el("p", {textContent:"No marks yet. Judge a few changes, or pick photos that should or should not be one."})];
+  const pairs = (title, list) => list.length ? [el("div", {}, el("h3", {textContent:title}), ...list.slice(0, 6).map(ids => group(ids, 2)),
+    list.length > 6 ? el("span", {className:"dim", textContent:`and ${list.length - 6} more pairs`}) : "")] : [];
+  return shown.marks.map(m => el("div", {className:"card"},
+    el("div", {className:"sides"}, ...pairs("Belong together", m.together), ...pairs("Do not belong together", m.apart)),
+    el("div", {className:"verdict"}, el("span", {className:"tag " + (m.right ? "right" : "wrong"), textContent:m.right ? "Right with this setting" : "Wrong with this setting"}),
+      el("button", {className:"push", textContent:"Remove", async onclick() { await post("/unmark", {at:m.at}); ask(); }}))));
+}
+
+async function ask() {
+  localStorage.motifs = JSON.stringify({rule, baseline, order});
+  if (busy) { again = true; return; }
+  busy = true;
+  try {
+    do { again = false; shown = await post("/group", {rule, baseline, order}); } while (again);
+    paint();
+  } catch (error) { $("stats").textContent = `No answer from the tuner (${error.message}). Is it still running?`; }
+  busy = false;
+}
+function setSliders() {
+  for (const [key] of SLIDERS) {
+    $(key).value = key === "max_gap" ? GAPS.reduce((best, gap, n) => Math.abs(gap - rule[key]) < Math.abs(GAPS[best] - rule[key]) ? n : best, 0) : rule[key];
+    label(key);
+  }
+}
+function label(key) {
+  $(key + "-value").textContent = word(key, rule[key]);
+  $(key).setAttribute("aria-valuetext", word(key, rule[key]));
+  $(key).closest(".slider").classList.toggle("moved", rule[key] !== shipped[key]);
+}
+async function start() {
+  ({photos, shipped} = await (await fetch("/start")).json());
+  rule = {...shipped}; baseline = {...shipped};
+  try {
+    const kept = JSON.parse(localStorage.motifs);
+    for (const key in shipped) { rule[key] = kept.rule[key] ?? shipped[key]; baseline[key] = kept.baseline[key] ?? shipped[key]; }
+    order = kept.order;
+  } catch {}
+  for (const [key, name, min, max, step, text] of SLIDERS) {
+    const input = el("input", {type:"range", id:key, min, max, step, oninput() { rule[key] = key === "max_gap" ? GAPS[+input.value] : +input.value; label(key); ask(); }});
+    $("sliders").append(el("div", {className:"slider"}, el("label", {htmlFor:key}, name, el("output", {id:key + "-value"})), input, el("small", {textContent:text})));
+  }
+  setSliders();
+  $("order").value = order;
+  $("order").onchange = () => { order = $("order").value; open = null; ask(); };
+  $("reset").onclick = () => { rule = {...shipped}; setSliders(); ask(); };
+  $("pin").onclick = () => { baseline = {...rule}; ask(); };
+  $("unpin").onclick = () => { baseline = {...shipped}; ask(); };
+  $("together").onclick = () => markPicked("together"); $("apart").onclick = () => markPicked("apart");
+  $("clear").onclick = () => { picked = []; paintPicked(); };
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; scrollTo(0, 0); paint(); });
+  document.onkeydown = event => {
+    if (event.metaKey || event.ctrlKey || event.target.tagName === "SELECT") return;
+    if (event.key === "t") markPicked("together"); else if (event.key === "a") markPicked("apart");
+    else if (event.key === "Escape") { if (picked.length) picked = []; else open = null; paintTakes(); paintPicked(); }
+  };
+  ask();
+}
+start().catch(error => { $("stats").textContent = `The tuner did not start (${error.message}).`; });
+</script></body></html>

@@ -7,9 +7,10 @@ import pytest
 
 from common.FloxyDatabase import FloxyDatabase
 from integrations.photos import PhotoMotifs as module
-from integrations.photos.PhotoMotifs import MAX_DISTANCE, MAX_GAP_SECONDS, PhotoMotifs
+from integrations.photos.PhotoMotifs import MotifRule, PhotoMotifs
 
 NOON = 1_790_000_000.0
+RULE = MotifRule()
 
 
 def at_angle(radians) -> np.ndarray:
@@ -73,15 +74,15 @@ class TestWhatIsOneMotif:
 
     def test_the_same_picture_taken_later_is_another_motif(self, roll):
         roll.add("harbour", 0, HARBOUR)
-        roll.add("kitchen", MAX_GAP_SECONDS - 10, KITCHEN)      # keeps the session going
-        roll.add("harbour again", MAX_GAP_SECONDS + 1, HARBOUR)
+        roll.add("kitchen", RULE.max_gap - 10, KITCHEN)      # keeps the session going
+        roll.add("harbour again", RULE.max_gap + 1, HARBOUR)
         roll.motifs.catch_up()
         assert roll.found() == {("harbour",), ("kitchen",), ("harbour again",)}
 
     def test_a_slow_pan_is_not_one_motif(self, roll):
         """Each picture is well within reach of the one before it, the last far from the first."""
         for n in range(8):
-            roll.add(f"pan {n}", n, at_angle(n * MAX_DISTANCE * 0.6))
+            roll.add(f"pan {n}", n, at_angle(n * RULE.max_distance * 0.6))
         roll.motifs.catch_up()
         assert 1 < len(roll.found()) < 8
 
@@ -150,3 +151,20 @@ class TestCatchingUp:
         [left] = roll.database.get_motif_photos(second, "pretty_score")
         assert (left["id"], left["alike"]) == (second, 1)
         assert roll.database.get_motif_sizes([first]) == {}
+
+
+@pytest.mark.unit
+class TestTheRule:
+    @staticmethod
+    def one_motif(angle, seconds, **rule) -> bool:
+        session = [{"id": 1, "creation_date": NOON}, {"id": 2, "creation_date": NOON + seconds}]
+        return len(PhotoMotifs.group(session, {1: at_angle(0), 2: at_angle(angle)}, MotifRule(**rule))) == 1
+
+    def test_seconds_apart_may_differ_more_and_minutes_apart_less(self):
+        plain = dict(max_distance=0.5, max_gap=600, closeness=0)
+        timed = plain | dict(closeness=0.1)
+        assert not self.one_motif(0.55, 1, **plain) and self.one_motif(0.55, 1, **timed)
+        assert self.one_motif(0.45, 590, **plain) and not self.one_motif(0.45, 590, **timed)
+
+    def test_the_longest_pause(self):
+        assert not self.one_motif(0.01, 61, max_gap=60) and self.one_motif(0.01, 61, max_gap=3600)

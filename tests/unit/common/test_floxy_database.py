@@ -447,6 +447,25 @@ def test_migrate_requeues_videos_whose_icloud_download_failed(tmp_path):
 
 
 @pytest.mark.unit
+def test_the_photos_are_grouped_into_motifs_again_once(tmp_path):
+    """The rule changed with schema version 4; a motif found since stays."""
+    db = FloxyDatabase.__new__(FloxyDatabase)
+    db.db_path, db.lock = str(tmp_path / "old.db"), threading.Lock()
+    db._init_database()
+    photo = db.store_photo(asset_guid="GUID/1", creation_date=1.0, latitude=None, longitude=None, location_text="",
+                           albums="", persons="", photo_type="photo", short_description="harbour",
+                           detailed_description="", pretty_score=1, family_importance_score=1, indexed_at=1.0)
+    db.set_photo_motifs({photo: photo})
+    with sqlite3.connect(db.db_path) as conn:
+        conn.execute("PRAGMA user_version = 3")
+    db._init_database()
+    assert db.count_photos_without_motif() == 1 and db.get_photo_count() == 1
+    db.set_photo_motifs({photo: photo})
+    db._init_database()
+    assert db.count_photos_without_motif() == 0
+
+
+@pytest.mark.unit
 def test_video_requeue_migrations_run_once(tmp_path):
     """Today's code re-creates the very rows the re-queue deletes remove, so replaying them on
     every start would re-download and re-analyze the same clips forever."""
