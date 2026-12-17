@@ -159,7 +159,7 @@ def test_on_a_mac_it_is_built_like_any_other(monitor, monkeypatch):
 
 @pytest.mark.unit
 def test_the_folders_that_load_a_mac_framework_are_the_mac_only_ones():
-    """Photos reads the Mac's Photos library, Reminders EventKit, HomeClaw an app that exists
-    for macOS alone: a Linux server must not build them from a config copied from a Mac."""
+    """Photos reads the Mac's Photos library, Reminders EventKit, Apple Notes the app's database,
+    HomeClaw an app that exists for macOS alone: a Linux server must not build them from a config copied from a Mac."""
     mac_only = {cls.config_name() for cls in integration_classes() if cls.mac_only}
-    assert mac_only == {"Photos", "Reminders", "HomeClaw"}
+    assert mac_only == {"Photos", "Reminders", "Apple Notes", "HomeClaw"}

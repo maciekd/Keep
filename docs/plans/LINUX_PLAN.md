@@ -30,7 +30,7 @@ with a warning and is not tested. A machine without a screen is the normal case.
   Dashboard cards).
 
 **Mac-only, and said so to the user and the LLM**: the server's own microphones and speakers,
-Photos, Reminders, HomeClaw, a *local* Messages host, the iMessage satellite role, the Desktop shortcut, Full Disk Access, the `watchdog` key, the
+Photos, Reminders, Apple Notes, HomeClaw, a *local* Messages host, the iMessage satellite role, the Desktop shortcut, Full Disk Access, the `watchdog` key, the
 local-backend start script (`scripts/local_ds4_start.sh`).
 
 **iMessage on Linux** works the way it already does across two Macs: `imessage.host` /

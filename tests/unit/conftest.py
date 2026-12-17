@@ -202,18 +202,19 @@ import sqlite3
 _sqlite_connect = sqlite3.connect
 
 
-# The Mac's own Messages database and AddressBook hold real people. A test reads a fixture
+# The Mac's own Messages database, AddressBook and Notes hold real people. A test reads a fixture
 # database under tmp_path; one that reaches the real folders (a default path left unpinned did,
 # 2026-11-09) is refused here whatever path it built, and the defaults of common/imessage point
 # at a folder that does not exist.
 _REAL_PEOPLE = (str(Path.home() / "Library" / "Messages"),
-                str(Path.home() / "Library" / "Application Support" / "AddressBook"))
+                str(Path.home() / "Library" / "Application Support" / "AddressBook"),
+                str(Path.home() / "Library" / "Group Containers" / "group.com.apple.notes"))
 
 
 def _connect_without_fsync(*args, **kwargs):
     database = str(args[0] if args else kwargs.get("database", ""))
     if any(folder in database for folder in _REAL_PEOPLE):
-        raise RuntimeError(f"a unit test tried to open the Mac's own Messages or AddressBook database: {database}")
+        raise RuntimeError(f"a unit test tried to open the Mac's own Messages, AddressBook or Notes database: {database}")
     conn = _sqlite_connect(*args, **kwargs)
     try:
         conn.execute("PRAGMA synchronous=OFF")

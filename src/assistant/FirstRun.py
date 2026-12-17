@@ -111,8 +111,8 @@ Guide the user through the setup one step at a time, with list_integrations and 
 Set up in this order:
 
 <!-- linux -->
-This server runs on Linux. Photos, Reminders, HomeClaw and microphones and speakers on the server itself need a
-Mac: list_integrations shows them as "needs macOS" — never offer them, and never send the user to System Settings.
+This server runs on Linux. Photos, Reminders, Apple Notes, HomeClaw and microphones and speakers on the server itself
+need a Mac: list_integrations shows them as "needs macOS" — never offer them, and never send the user to System Settings.
 
 1. Telegram — the chat on the user's phone.
 The Keep App is also a good option (can be downloaded from the Keep github page) but needs `interfaces.lan_access` on

@@ -71,11 +71,12 @@ def test_the_real_messages_app_cannot_be_scripted():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("folder", ["Library/Messages/chat.db",
-                                    "Library/Application Support/AddressBook/Sources/X/AddressBook-v22.abcddb"])
-def test_the_macs_own_messages_and_contacts_cannot_be_opened(folder):
+                                    "Library/Application Support/AddressBook/Sources/X/AddressBook-v22.abcddb",
+                                    "Library/Group Containers/group.com.apple.notes/NoteStore.sqlite"])
+def test_the_macs_own_messages_contacts_and_notes_cannot_be_opened(folder):
     import sqlite3
     from pathlib import Path
-    with pytest.raises(RuntimeError, match="Messages or AddressBook"):
+    with pytest.raises(RuntimeError, match="the Mac's own"):
         sqlite3.connect(f"file:{Path.home() / folder}?mode=ro", uri=True)
 
 
