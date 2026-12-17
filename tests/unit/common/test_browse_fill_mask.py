@@ -209,3 +209,28 @@ class TestMaskFills:
 
     def test_a_markup_call_cut_off_inside_its_value_is_masked_to_the_end(self):
         assert "737" not in BrowseFillMask.mask_fills('<function=browse_act>\n<parameter=spec>\n57=737')
+
+
+# The spellings of an invoke that carry the command's name in the tag itself, each read as a call
+# (`InvokeFormat`): the bare name since 2026-12-16, the fused ones since 2026-10-22.
+NAME_IN_THE_TAG = {
+    "bare": '<invoke browse_act>\n<parameter name="spec">56=12/29; 57=737</parameter>\n</invoke>',
+    "fused _": '<invoke_browse_act>\n<parameter name="spec">56=12/29; 57=737</parameter>\n</invoke_browse_act>',
+    "fused -": '<invoke-browse_act>\n<parameter name="spec">56=12/29; 57=737</parameter>\n</invoke-browse_act>',
+}
+
+
+@pytest.mark.unit
+class TestAnInvokeNamedInItsTag:
+    @pytest.mark.parametrize("written", NAME_IN_THE_TAG.values(), ids=NAME_IN_THE_TAG)
+    def test_the_spelling_is_a_call_that_runs(self, written):
+        from assistant.commands.formats.InvokeFormat import InvokeFormat
+        assert InvokeFormat(["browse_act"]).extract_all(written) == [("browse_act", ["56=12/29; 57=737"])]
+
+    @pytest.mark.xfail(strict=True, reason="mask_fills knows an invoke by its name attribute alone: the typed values of "
+                                           "`<invoke browse_act>` and `<invoke_browse_act>` reach the log in the clear")
+    @pytest.mark.parametrize("written", NAME_IN_THE_TAG.values(), ids=NAME_IN_THE_TAG)
+    def test_its_typed_values_stay_out_of_the_log(self, written):
+        masked = BrowseFillMask.mask_fills(f"Reply: {written}\nDone.")
+        assert "737" not in masked and "12/29" not in masked
+        assert masked.endswith("Done.")
