@@ -4,7 +4,8 @@ The app's Photos tab (`GET /app/photos`, `docs/plans/APP_PHOTOS_PLAN.md`) is the
 question the index is paged through (`FloxyDatabase.get_motifs_paginated`). A question goes to the
 assistant's own search: the photos with every word of it, or where no photo has them all, those with
 any. Its `SEARCH_LIMIT` best in the range are the whole answer: all by date would bury the photo that
-was meant. `BEST` is the search's own order, the one the assistant sees.
+was meant. `BEST` is the search's own order, the one the assistant sees: the match, and of photos that
+match alike the prettier.
 
 The takes of one motif are one entry in every list: the best of them, with how many there are as
 `alike`. `alike()` is all of them, for the strip under an opened photo. A take the user marked as a

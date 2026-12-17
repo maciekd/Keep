@@ -1140,10 +1140,13 @@ class FloxyDatabase:
     # FTS sort options blend relevance (via PERCENT_RANK over bm25) into scoring
     # so photos matching more search terms rank significantly higher.
     # fts_relevance is 0-100 where 100 = best match in the result set.
-    # bm25 prefers a short text, and a video's is less than half as long as a still's: each is ranked
-    # among its own kind, and the two are mixed by how many there are of each.
+    # "relevance" is the match, as a share of the best one's, and the looks: hundreds of photos of one
+    # person in one place match alike, and what then told them apart was the length of their texts. The
+    # match weighs three times the looks, so that a pretty photo that only mentions a word stays below.
+    # bm25 prefers a short text, and a video's is less than half as long as a still's: each is measured
+    # against the best of its own kind.
     FTS_SEARCH_SORT_OPTIONS = {
-        "relevance": "PERCENT_RANK() OVER (PARTITION BY every_word, is_video ORDER BY match_rank), match_rank",
+        "relevance": "match_share * 300 + p.pretty_score DESC, match_rank",
         "pretty": "(fts_relevance + p.pretty_score) DESC",
         "family": "(fts_relevance + p.family_importance_score) DESC",
         "best": "(fts_relevance + p.pretty_score + p.family_importance_score) DESC",
@@ -1184,7 +1187,8 @@ class FloxyDatabase:
                             JOIN photos_fts ON photos_fts.rowid = p.id
                             WHERE photos_fts MATCH ? AND rank MATCH '{self.PHOTO_RANK}'),
                         p AS (
-                            SELECT *, (1.0 - PERCENT_RANK() OVER (PARTITION BY is_video ORDER BY match_rank)) * 100 AS fts_relevance
+                            SELECT *, match_rank / MIN(match_rank) OVER (PARTITION BY every_word, is_video) AS match_share,
+                                   (1.0 - PERCENT_RANK() OVER (PARTITION BY is_video ORDER BY match_rank)) * 100 AS fts_relevance
                             FROM matches)
                         SELECT * FROM p
                         ORDER BY every_word DESC, {order_clause}

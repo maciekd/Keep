@@ -205,7 +205,7 @@ class TestAQuestion:
         # the search adds the match, 0 to 100, to the score
         assert names(PhotosView().page("kayak", order="pretty")) == ["strong", "weak"]
 
-    def test_best_is_the_order_of_the_match_whatever_the_date_and_the_scores(self, database):
+    def test_best_puts_a_strong_match_before_a_prettier_and_newer_weak_one(self, database):
         add(database, "weak", 1, pretty=99, family=99, text="a kayak far behind a long row of other boats and people")
         add(database, "strong", 30, pretty=10, family=10, text="kayak kayak kayak")
         assert names(PhotosView().page("kayak", order="best")) == ["strong", "weak"]

@@ -285,18 +285,21 @@ class TestPhotosDatabase:
         assert [r["asset_guid"] for r in floxy_db.search_photos("Frances")] == ["WHO/2", "WHO/1"]
 
     @pytest.mark.unit
-    def test_search_photos_mixes_the_videos_in_by_their_share(self, floxy_db):
-        """Two videos among eight stills, with the short texts bm25 puts before every still."""
-        for i in range(8):
-            self._store_sample(floxy_db, local_id=f"STILL/{i}", short_description="Harbour",
-                               detailed_description="A harbour with boats, ropes, nets and gulls over the water " * (3 + i))
-        for i in range(2):
-            self._store_sample(floxy_db, local_id=f"VIDEO/{i}", short_description="Harbour",
-                               detailed_description="Waves " * (1 + i), duration_seconds=4.0 + i)
-        found = [r["asset_guid"].split("/")[0] for r in floxy_db.search_photos("harbour", limit=5)]
-        assert found.count("VIDEO") == 1
-        assert [r["asset_guid"] for r in floxy_db.search_photos("harbour") if r["is_video"] == 0] == [
-            f"STILL/{i}" for i in range(8)], "the stills keep their own order"
+    def test_search_photos_of_those_that_match_alike_the_prettier_goes_first(self, floxy_db):
+        for name, pretty in (("plain", 20), ("pretty", 90), ("fair", 60)):
+            self._store_sample(floxy_db, local_id=name, persons="Frances", pretty_score=pretty)
+        self._store_sample(floxy_db, local_id="only mentioned", persons="", pretty_score=100,
+                           detailed_description="A long table with plates, glasses and candles, and a card for Frances")
+        found = [r["asset_guid"] for r in floxy_db.search_photos("Frances")]
+        assert found == ["pretty", "fair", "plain", "only mentioned"]
+
+    @pytest.mark.unit
+    def test_search_photos_a_videos_short_text_does_not_put_it_first(self, floxy_db):
+        self._store_sample(floxy_db, local_id="VIDEO", short_description="Harbour", detailed_description="Waves",
+                           duration_seconds=4.0, pretty_score=50)
+        self._store_sample(floxy_db, local_id="STILL", short_description="Harbour", pretty_score=60,
+                           detailed_description="Boats, ropes, nets and gulls over the water " * 8)
+        assert [r["asset_guid"] for r in floxy_db.search_photos("harbour")] == ["STILL", "VIDEO"]
 
     @pytest.mark.unit
     def test_search_photos_takes_the_words_and_signs_of_fts5_as_text(self, floxy_db):

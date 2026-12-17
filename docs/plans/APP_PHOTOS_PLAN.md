@@ -62,9 +62,14 @@ finds nothing. Photos with every word of the question come first, and the tab sh
 there are any; the assistant also asks with rows of synonyms, so any one word is still a match. Who is
 on a photo counts most, then the place and the short description (`FloxyDatabase.PHOTO_RANK`): over 68
 questions for a person and a place on the production library, the photos of somebody or somewhere else
-among the first 25 went from 15% to none. Videos and stills are ranked each among their own and mixed by
-their share of the matches: a video's short description otherwise put it first, 29% of the first 25 where
-10% of the matches are videos.
+among the first 25 went from 15% to none.
+
+**Best is the match and the looks.** The hundreds of photos of one person in one place all match alike, and the
+match alone then put them in the order of how short their descriptions are. So `pretty_score` is added to
+the match, which weighs three times as much. Chosen by eye over 13 questions on the production library:
+the family score as well was tried and left out, since it put people before the flowers, receipts and signs
+that were asked for. A video is measured against the best match among the videos: its short description
+otherwise put it first, 29% of the first 25 where 10% of the matches are videos.
 
 | Field | Order | Where the list comes from |
 |---|---|---|
