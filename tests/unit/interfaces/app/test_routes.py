@@ -3,7 +3,6 @@ import asyncio
 import base64
 import io
 import json
-import logging
 import threading
 from types import SimpleNamespace
 
@@ -456,11 +455,10 @@ class TestDevice:
         post(app, "/app/device", REGISTRATION)
         assert transport.devices.get(IPHONE).unseen == 0
 
-    def test_the_key_is_in_no_log_line(self, app, transport, caplog):
-        with caplog.at_level(logging.DEBUG):
-            post(app, "/app/device", REGISTRATION)
-            post(app, "/app/device", {**REGISTRATION, "environment": "staging"})
-        assert KEY not in caplog.text
+    def test_the_key_is_in_no_log_line(self, app, transport, log_lines):
+        post(app, "/app/device", REGISTRATION)
+        post(app, "/app/device", {**REGISTRATION, "environment": "staging"})
+        assert log_lines and not any(KEY in line for line in log_lines)
 
     def test_the_end_of_a_reply_rings_the_phone_its_message_named_a_contract_with_the_app(self, app, hub, transport):
         """`device` of /app/send is the id the phone registered under."""
@@ -505,7 +503,7 @@ class TestApproval:
 
 
 class TestSecret:
-    def test_the_value_is_in_no_item_and_no_log_line(self, app, hub, transport, caplog):
+    def test_the_value_is_in_no_item_and_no_log_line(self, app, hub, transport, log_lines):
         seen, result = [], {}
         thread = threading.Thread(target=lambda: result.update(
             d=hub.request_secret("Card number", "", lambda value: seen.append(value) or "Stored",
@@ -513,13 +511,12 @@ class TestSecret:
         thread.start()
         assert wait_until(lambda: transport.transcript.items())
         token = transport.transcript.items()[0]["token"]
-        with caplog.at_level(logging.DEBUG):
-            assert post(app, "/app/secret", {"token": token, "value": "4111 1111 1111 1111"})[0] == 200
-            thread.join(timeout=FAILURE_BOUND)
+        assert post(app, "/app/secret", {"token": token, "value": "4111 1111 1111 1111"})[0] == 200
+        thread.join(timeout=FAILURE_BOUND)
         assert result["d"] == "accepted" and seen == ["4111 1111 1111 1111"]
         # two groups of it: one alone is four hex digits, which a random token holds now and then
         assert "4111 1111" not in json.dumps(transport.transcript.items())
-        assert "4111 1111" not in caplog.text
+        assert log_lines and not any("4111 1111" in line for line in log_lines)
 
     def test_a_null_value_cancels(self, app, hub, transport):
         result = {}

@@ -11,6 +11,7 @@ from assistant import MemoryView as view_module
 from assistant.Memos import Memos
 from assistant.MemoryView import MemoryView
 from assistant.Procedures import Procedures
+from common import logging as keep_logging
 from common.vault.Redactor import Redactor
 from common.vault.Vault import Vault
 from interfaces.app import AppTransport as app_transport
@@ -49,6 +50,14 @@ def pass_timers(monkeypatch):
     monkeypatch.setattr(app_transport, "threading",
                         SimpleNamespace(Timer=timer, RLock=threading.RLock, Lock=threading.Lock))
     return timers
+
+
+@pytest.fixture
+def log_lines(monkeypatch):
+    """Every line the code under test logs. Keep's log is its own: `caplog` sees none of it."""
+    lines = []
+    monkeypatch.setattr(keep_logging, "log", lambda message, *args, **kwargs: lines.append(message))
+    return lines
 
 
 @pytest.fixture
