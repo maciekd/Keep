@@ -17,6 +17,8 @@ the menu (`APP_MENU_PLAN.md`) where the library is looked through and searched d
   as the chats' search does.
 - Under it **New / Pretty / Family** as a segmented control, and beside that a small menu with the
   range: **Latest week**, **Latest month**, **Latest year**, **All**. The tab opens on Pretty and Latest month.
+  A search starts on New and All; what is chosen during it is the search's own, and emptying the field brings
+  back the order and the range from before.
 - A grid of square thumbnails, five across, newest first. It loads further as it is scrolled.
 - A video has its length in the corner of its tile.
 - **The takes of one motif are one tile**, in every order and in a search, with their number in the
