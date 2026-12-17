@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | b
 ```
 📱 On your phone? [Send the install link to your computer](https://keep-ai.dev/go/remind/)
 
-The installer asks which AI you want to use.
+The installer asks which AI you want to use. On a Claude or ChatGPT plan it costs nothing extra.
 
 **Just curious?** Nothing is connected at the start: no mail, no messages, no smart home. Keep will offer to set them up. <b>Say "not now" and just chat</b>.
 
@@ -103,8 +103,8 @@ Keep stores everything on your machine; with a cloud model it thinks on that ven
 
 ### What it costs
 
-- **On Claude Pro or a ChatGPT plan: nothing extra.**<br>Keep uses your plan's limits and shows them clearly in the terminal and the Keep app. Background work pauses at 80% of a limit, so there's room left to chat. At 100%, Keep tells you which limit and when it resets, then waits. It never goes on to Claude's paid extra usage unless you type `allow` for it.
-- **On Claude Max, Ultra or Team: you get $100–500 of free API credits a month.**<br>Claim them at claude.ai → Settings → Billing → API credits. Keep stops when your credits run out, unless you have turned on auto-reload.
+- **On Claude Pro or a ChatGPT plan: nothing extra.**<br>Keep uses your plan's limits and shows them clearly in the terminal and the Keep app. Background work pauses at 80% of a limit, so there's room left to chat.
+- **On Claude Max, Ultra or Team: you get $100–500 of free API credits a month.**<br>That's enough for most users. Keep stops when your credits run out, unless you have turned on auto-reload.
 
 <br>
 
