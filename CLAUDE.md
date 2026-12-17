@@ -117,9 +117,10 @@ Plans named below are in `docs/plans/`.
   - `llm/` — one class per backend behind `AbstractLLM`; `local_backend` / `cloud_backend` choose (`SUBSCRIPTIONS_PLAN.md`)
   - `agents/` — the autonomous check, the nightly memory curation, `CodeQualityMaintainer` (Claude Code on this repository)
   - `integration/` — the integration framework, and the contracts several integrations implement (home, cars, cameras,
-    music, mail, calendar)
+    photos, music, mail, calendar)
   - `MemoryFile.py`, `Procedures.py`, `Memos.py`, `WatchList.py` — the long-term memory, in `memory/` (`MEMOS_PLAN.md`)
-  - `Dashboard.py`, `MemoryView.py`, `ActivityView.py` — what the console and the apps both show, worked out once
+  - `Dashboard.py`, `MemoryView.py`, `ActivityView.py` — what the console and the apps both show, worked out once;
+    `PhotosView.py` — the app's Photos tab (`APP_PHOTOS_PLAN.md`)
   - `FileShelf.py` — every file the assistant met, under a short id (`FILE_SHELF_PLAN.md`)
   - `Destinations.py` — where `post_message` can reach; `Reactivation.py` — messages to a quiet owner (`REACTIVATION_PLAN.md`)
 - `src/interfaces/` — one package per way in, each an `Interface`
@@ -136,7 +137,7 @@ Plans named below are in `docs/plans/`.
   holds the by-name imports that are left: shrink the lists, never grow them.
 - Mail and calendars are reached through `MailAccess.current()` / `CalendarAccess.current()`, rooms and speakers through
   `MusicSystem.speakers()`.
-- The fields of the `/app` routes and of the three shared views are a contract with the released apps. What a screen is
+- The fields of the `/app` routes and of the shared views are a contract with the released apps. What a screen is
   to show is added to the view, not to the screen.
 - A secret never reaches a log line, and the LLM sees only its placeholder. Its reply comes back with the real value in
   it, so whatever stores or shows text from a reply goes through `common/vault/Redactor.py` (`redact_for_storage`,

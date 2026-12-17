@@ -1490,20 +1490,20 @@ class PhotoProcessor:
             if placeholder:
                 record_name = cloud_master_guid or cloud_asset_guid
                 if record_name:
-                    info(f"Photos: Telegram send — photo is {placeholder}, attempting iCloud download")
+                    info(f"Photos: export — photo is {placeholder}, attempting iCloud download")
                     try:
                         from .ICloudPhotoDownloader import ICloudPhotoDownloader
                         jpeg_bytes = ICloudPhotoDownloader.get_instance().download_photo_bytes(
                             record_name, library_scope
                         )
                         if jpeg_bytes:
-                            info(f"Photos: Telegram send — iCloud download succeeded for {filename}")
+                            info(f"Photos: export — iCloud download succeeded for {filename}")
                             return jpeg_bytes
                     except Exception as e:
-                        trace(f"Photos: iCloud API download failed for Telegram send: {e}")
+                        trace(f"Photos: export — iCloud API download failed: {e}")
 
                 if placeholder in ("dataless", "evicted"):
-                    trace(f"Photos: Telegram send — trying brctl download for {placeholder} file")
+                    trace(f"Photos: export — trying brctl download for {placeholder} file")
                     try:
                         subprocess.run(["brctl", "download", original_path], capture_output=True, timeout=30)
                         for _ in range(10):
@@ -1514,7 +1514,7 @@ class PhotoProcessor:
                         trace(f"Photos: brctl download failed: {e}")
 
                 if PhotoProcessor._icloud_placeholder_type(original_path) is not None:
-                    trace(f"Photos: Telegram send — photo still not local after download attempts: {filename}")
+                    trace(f"Photos: export — photo still not local after download attempts: {filename}")
                     return None
 
             # Convert and resize all formats to JPEG via sips

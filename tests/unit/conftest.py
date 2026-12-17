@@ -400,6 +400,14 @@ def reactivation_clock_stays_out_of_the_tree(tmp_path):
         yield
 
 
+@pytest.fixture(autouse=True)
+def photo_exports_stay_out_of_the_tree(tmp_path):
+    """cache/photo_exports is the install's: a `//wipe` under test would delete the real one."""
+    from assistant.integration import PhotoLibrary
+    with patch.object(PhotoLibrary, "EXPORTS_DIR", tmp_path / "photo_exports"):
+        yield
+
+
 @pytest.fixture(autouse=True, scope="session")
 def isolated_vault_file(tmp_path_factory):
     """No unit test opens the developer's vault.bin (which the cheap key could not read anyway):

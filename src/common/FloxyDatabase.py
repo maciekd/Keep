@@ -1149,8 +1149,8 @@ class FloxyDatabase:
                 else:
                     order_clause = self.FTS_SEARCH_SORT_OPTIONS.get(sort_by, "rank")
                     fts_query = _build_fts_query(query)
-                    info(f"Searching photos: query='{query}', sort_by='{sort_by}', order='{order_clause}'")
-                    trace(f"Photos FTS query: '{fts_query}'")
+                    # Not the words: the app asks at every pause in the typing, for anybody in the household.
+                    info(f"Searching photos for {len(_tokenize_query(query))} word(s), sort_by='{sort_by}', order='{order_clause}'")
                     cursor.execute(f'''
                         SELECT p.*,
                                (1.0 - PERCENT_RANK() OVER (ORDER BY rank)) * 100 AS fts_relevance
@@ -1257,7 +1257,10 @@ class FloxyDatabase:
     PHOTO_SORT_COLUMNS = {"creation_date", "pretty_score", "family_importance_score", "indexed_at"}
 
     def get_photos_paginated(self, offset: int = 0, limit: int = 1,
-                             sort_by: str = "creation_date", sort_desc: bool = True) -> List[dict]:
+                             sort_by: str = "creation_date", sort_desc: bool = True,
+                             since: Optional[float] = None) -> List[dict]:
+        """A page of the index, the photos taken from *since* on when given. Photos with the same
+        score come newest first, so a page never repeats what the one before it had."""
         if sort_by not in self.PHOTO_SORT_COLUMNS:
             sort_by = "creation_date"
         direction = "DESC" if sort_desc else "ASC"
@@ -1267,8 +1270,9 @@ class FloxyDatabase:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
                 cursor.execute(
-                    f'SELECT * FROM photos ORDER BY {sort_by} {direction} LIMIT ? OFFSET ?',
-                    (limit, offset))
+                    f'SELECT * FROM photos {"" if since is None else "WHERE creation_date >= ?"} '
+                    f'ORDER BY {sort_by} {direction}, creation_date DESC, id DESC LIMIT ? OFFSET ?',
+                    (*(() if since is None else (since,)), limit, offset))
                 results = [dict(row) for row in cursor.fetchall()]
                 conn.close()
                 return results

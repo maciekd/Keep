@@ -38,6 +38,7 @@ from typing import Callable
 from assistant import FirstRun, Reactivation
 from assistant import Backups, FileShelf as Shelf
 from assistant.Backups import STATE as WIPE_TARGETS, integration_targets
+from assistant.integration import PhotoLibrary
 from assistant.prompt.PromptManager import CURRENT_PROMPT_FILE
 from common import Backup
 from common.logging import info, error
@@ -638,10 +639,12 @@ class DebugCommands:
         # Deleted with the state and in no backup: the sidecars' content is in the database's
         # copy, and the reactivation clock is a measurement of this install — put back by a
         # restore, it would have the assistant write to an owner who has just been there.
-        # The file shelf is files in transit: gone with the state, and nothing to restore.
+        # The file shelf is files in transit: gone with the state, and nothing to restore. The photo
+        # exports can be made again, and are far too much for every backup to hold.
         unsaved = [(p, "database sidecar") for p in DATABASE_SIDECARS] + [
             (Reactivation.STATE_FILE, "when the owner last spoke (the reactivation clock)"),
-            (Shelf.folder(), "the file shelf (files in transit)")]
+            (Shelf.folder(), "the file shelf (files in transit)"),
+            (PhotoLibrary.EXPORTS_DIR, "the photos and videos exported for the app's Photos tab")]
         for path, desc in present + unsaved:
             note = f" — {notes[path]}" if path in notes else ""
             if not path.exists():

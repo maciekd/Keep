@@ -426,6 +426,20 @@ def test_wipe_takes_the_file_shelf_and_leaves_it_out_of_the_backup(wipe_env, hel
         assert not any("invoice.pdf" in name for name in zf.namelist())
 
 
+def test_wipe_takes_the_exported_photos_and_leaves_them_out_of_the_backup(wipe_env, held):
+    # up to 500 MB that can be exported again
+    from assistant.integration import PhotoLibrary
+    root, stops = wipe_env
+    PhotoLibrary.EXPORTS_DIR.mkdir()
+    (PhotoLibrary.EXPORTS_DIR / "AAAA-1-clip.mp4").write_bytes(b"clip")
+
+    DebugCommands().handle("//wipe confirm")
+
+    assert not PhotoLibrary.EXPORTS_DIR.exists()
+    with zipfile.ZipFile(next((root / "cache" / "wipe-backups").glob("floxy-wipe-*.zip"))) as zf:
+        assert not any("clip.mp4" in name for name in zf.namelist())
+
+
 def test_files_lists_the_shelf_with_where_each_file_came_from(shelf):
     assert "empty" in DebugCommands().handle("//files")
     invoice = shelf.put(b"%PDF-1.7 invoice 4711", "invoice.pdf", origin="the mail PE-AB from alice@example.com")

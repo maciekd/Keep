@@ -10,15 +10,18 @@ import sqlite3
 import threading
 import time
 
+from pathlib import Path
 from typing import List, Optional
 
 from assistant.integration.Feed import Feed, FeedBatch, FeedEntry
 from assistant.integration.Integration import Integration, IntegrationState
+from assistant.integration.PhotoLibrary import PhotoLibrary
 from assistant.llm import tier_api_key_name
 from common.ConfigManager import config
 from common.DevelopmentConfig import LOCAL_DEVELOPMENT_MODE
 from common.FloxyDatabase import FloxyDatabase, PHOTO_HISTORY_SOURCE
 from common.logging import info, error, fine, trace, note
+from .PhotoFiles import PhotoFiles
 from .PhotoProcessor import (PhotoProcessor, PHOTOS_SQLITE_PATH, SYNDICATION_SAVED_ASSET_TYPE,
                              ASSET_COLUMNS, APPLE_EPOCH_OFFSET, asset_kind_filter, asset_row,
                              indexed_kinds)
@@ -48,7 +51,7 @@ LIMIT ?
 """
 
 
-class PhotosIntegration(Integration, Feed):
+class PhotosIntegration(Integration, Feed, PhotoLibrary):
     """The Photos library, indexed by a vision model and searchable by words.
 
     Indexes the macOS Photos library with a vision model, so Keep can search the family's photos
@@ -79,6 +82,7 @@ class PhotosIntegration(Integration, Feed):
         # the integration — the time its commands are offered.
         self._shelf_source = PhotoShelfSource()
         self._shelf_source.register()
+        self._files = PhotoFiles()
 
     def _on_reset(self):
         from assistant.integration.FeedRunner import Feeds
@@ -196,6 +200,17 @@ class PhotosIntegration(Integration, Feed):
                 error(f"Photos: iCloud download check FAILED — got no data for {uuid}")
         except Exception as e:
             error(f"Photos: iCloud download check FAILED — {e}")
+
+    # --- PhotoLibrary -------------------------------------------------------------------------
+
+    def thumbnail(self, photo_id: int) -> Optional[Path]:
+        return self._files.thumbnail(photo_id)
+
+    def picture(self, photo_id: int) -> Optional[Path]:
+        return self._files.picture(photo_id)
+
+    def video(self, photo_id: int) -> Optional[Path]:
+        return self._files.video(photo_id)
 
     # --- Feed ---------------------------------------------------------------------------------
 

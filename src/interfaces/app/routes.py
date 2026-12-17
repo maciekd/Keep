@@ -15,6 +15,9 @@ the history and what the autonomous checks did (`assistant/ActivityView.py`): th
 cube, or with `all` the whole timeline a page at a time (`before`, `limit`, `kind`); `GET
 /app/activity/<row>` is one row opened, as the items of a chat, and `GET /app/activity/file/…` a
 file a check's command left. The owner's alone, as the memory is and by the same word of the stream.
+`GET /app/photos` is a page of its Photos tab, or what a question finds in the indexed photos
+(`assistant/PhotosView.py`, `docs/plans/APP_PHOTOS_PLAN.md`), and `/app/photos/<id>/thumb` and
+`/app/photos/<id>/file` the bytes: everybody's, with no check of who asks.
 `POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
 screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
@@ -29,14 +32,17 @@ stream and is the owner's in everything. There is no password: whoever reaches t
 address can be anybody, as for `/stream`."""
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Callable, Optional
 
-from quart import Blueprint, Response, request
+from quart import Blueprint, Response, request, send_file
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from assistant.ActivityView import ActivityView
 from assistant.agents import CheckRecord
 from assistant.MemoryView import MemoryView
+from assistant.PhotosView import ALL, BROWSED_BY, NEW, RANGE_DAYS, PhotosView
 from common.logging import info, trace
 from interfaces.app.AppTransport import MAX_PICTURES, AppTransport, ChatRefused, PicturesRefused, ReactionRefused
 from interfaces.app.Devices import DeviceRefused
@@ -52,6 +58,10 @@ BATCH_SECONDS = 0.05
 # camera made it. Quart's own default (16 MB) is less than two such pictures.
 MAX_PICTURE_BYTES = 16 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_PICTURES * MAX_PICTURE_BYTES
+# A photo's file may first have to come from iCloud, for as long as that takes. The photos have
+# threads of their own, so they never hold up the chat's, and the tiles never wait for a clip.
+THUMB_THREADS, FILE_THREADS = 8, 4
+FILE_CHUNK_BYTES = 256 * 1024       # Quart reads a file 8 KB at a time, a thread hop for each
 
 
 def _encode(line: dict) -> bytes:
@@ -64,14 +74,18 @@ def _flag(value) -> bool:
 
 
 def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
-                    memory: Optional[MemoryView] = None, activity: Optional[ActivityView] = None) -> Blueprint:
+                    memory: Optional[MemoryView] = None, activity: Optional[ActivityView] = None,
+                    photos: Optional[PhotosView] = None) -> Blueprint:
     """`dashboard` hands back the Dashboard tab's boxes, JSON-ready (`assistant.Dashboard.snapshot`);
-    `memory` is what the Memory tab reads through and `activity` the Recent activity — the
-    process's own views when none is given."""
+    `memory` is what the Memory tab reads through, `activity` the Recent activity and `photos` the
+    Photos tab — the process's own views when none is given."""
     bp = Blueprint("app_chat", __name__, url_prefix="/app")
     dashboard_shape = []    # the rows each box had when last asked: logged when it changes
     memory_shape = []
     activity_shape = []
+    photos = photos or PhotosView()
+    thumb_threads = ThreadPoolExecutor(THUMB_THREADS, thread_name_prefix="AppPhotoThumb")
+    file_threads = ThreadPoolExecutor(FILE_THREADS, thread_name_prefix="AppPhotoFile")
 
     def reads_memory(device: str) -> bool:
         """Whether the memory is this device's to read. It is the owner's alone; a request that
@@ -347,13 +361,52 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         trace(f"App activity: serving {check}/{name} ({len(data)} bytes)")
         return Response(data, content_type=content_type, headers={"Cache-Control": "private, max-age=604800"})
 
+    @bp.route('/photos')
+    async def photo_page():
+        order, span = request.args.get('sort') or NEW, request.args.get('range') or ALL
+        if order not in BROWSED_BY or span not in RANGE_DAYS:
+            return {"error": f"sort is one of {', '.join(BROWSED_BY)}, range one of {', '.join(RANGE_DAYS)}"}, 400
+        try:
+            offset, limit = int(request.args.get('offset') or 0), int(request.args.get('limit') or 0)
+        except ValueError:
+            return {"error": "offset and limit must be numbers"}, 400
+        # A search reads the whole index: off the event loop.
+        page = await asyncio.to_thread(photos.page, request.args.get('q', ''), order, span, max(0, offset), limit,
+                                       reads_memory(request.args.get('device', '')))
+        for photo in page["photos"]:
+            photo["thumb"], photo["url"] = (f"/app/photos/{photo['id']}/{what}" for what in ("thumb", "file"))
+        return page, 200, {"Cache-Control": "no-store"}
+
+    async def photo_bytes(threads: ThreadPoolExecutor, find: Callable[[int], Optional[Path]], photo_id: int):
+        path = await asyncio.get_running_loop().run_in_executor(threads, find, photo_id)
+        if path is None:
+            trace(f"App photos: no {find.__name__} for {photo_id}")
+            return {"error": "no such photo"}, 404, {"Cache-Control": "no-store"}
+        try:
+            # Ranges, as for the chat's media; a clip is never read whole for one of them.
+            response = await send_file(path, conditional=True)
+        except FileNotFoundError:
+            info(f"App photos: the {find.__name__} of {photo_id} was dropped before it could be served")
+            return {"error": "no such photo"}, 404, {"Cache-Control": "no-store"}
+        response.response.buffer_size = FILE_CHUNK_BYTES
+        response.headers["Cache-Control"] = "private, max-age=604800"
+        return response
+
+    @bp.route('/photos/<int:photo_id>/thumb')
+    async def photo_thumb(photo_id: int):
+        return await photo_bytes(thumb_threads, photos.thumbnail, photo_id)
+
+    @bp.route('/photos/<int:photo_id>/file')
+    async def photo_file(photo_id: int):
+        return await photo_bytes(file_threads, photos.file, photo_id)
+
     return bp
 
 
 def register(app, transport: AppTransport, dashboard: Callable[[], dict], memory: Optional[MemoryView] = None,
-             activity: Optional[ActivityView] = None) -> None:
-    app.register_blueprint(build_blueprint(transport, dashboard, memory, activity))
+             activity: Optional[ActivityView] = None, photos: Optional[PhotosView] = None) -> None:
+    app.register_blueprint(build_blueprint(transport, dashboard, memory, activity, photos))
     # The limit is the app's, so every route's: never lowered under what another set.
     app.config["MAX_CONTENT_LENGTH"] = max(app.config.get("MAX_CONTENT_LENGTH") or 0, MAX_REQUEST_BYTES)
     on_shutdown(app, transport.end_listeners)
-    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/activity, /app/chat, /app/chats, /app/search).")
+    info("App chat routes registered (/app/events, /app/send, /app/reaction, /app/stop, /app/approval, /app/secret, /app/device, /app/media, /app/dashboard, /app/memory, /app/activity, /app/photos, /app/chat, /app/chats, /app/search).")
