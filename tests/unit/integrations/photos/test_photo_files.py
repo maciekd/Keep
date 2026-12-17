@@ -180,7 +180,7 @@ class TestWhatCannotBeHad:
         library.change(since)
         assert files.thumbnail(1) is None and files.picture(1) is None
 
-    def test_a_clip_icloud_does_not_give_is_the_original_when_it_is_on_the_mac(self, library, files, monkeypatch):
+    def test_a_clip_icloud_does_not_give_is_the_original_when_it_is_on_the_mac(self, library, files, monkeypatch, bsd_lstat):
         library.change("ZKIND = 1, ZFILENAME = 'waves.mov'")
         library.clip = downloader_module.PhotoNotInCloudError()
         assert files.video(1) is None
