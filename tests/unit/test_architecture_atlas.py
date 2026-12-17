@@ -22,7 +22,9 @@ MODULE_NODES_KEY = "floxy/atlas-modules"
 def unchanged_modules_from_the_cache(atlas, request, monkeypatch):
     """build_tree parses every source file, 0.2 s of compile() on each run. A module's node depends
     only on its file, build.py and descriptions.py, so the nodes are kept in the pytest cache
-    and only the files changed since the last run are parsed again."""
+    and only the files changed since the last run are parsed again. The header's test count reads
+    every file of tests/unit, 50 ms more, and has a test of its own on a tree it writes."""
+    monkeypatch.setattr(atlas, "_test_count", lambda: 0)
     cache = request.config.cache
     stamp = [(REPO_DIR / "docs" / "atlas" / name).stat().st_mtime_ns for name in ("build.py", "descriptions.py")]
     stored = cache.get(MODULE_NODES_KEY, None) or {}
