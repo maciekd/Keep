@@ -124,6 +124,49 @@ class TestBrowsing:
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("library")
+class TestTheTakesOfOneMotif:
+    """Three pictures of the harbour, the last the prettiest but one, and a fence taken between them."""
+
+    @pytest.fixture(autouse=True)
+    def photos(self, database):
+        self.first = add(database, "harbour 1", 3, pretty=90, family=10, text="boats")
+        self.second = add(database, "harbour 2", 2, pretty=60, family=80, text="boats boats boats")
+        self.fence = add(database, "fence", 1.5, pretty=70, family=20)
+        self.last = add(database, "harbour 3", 1, pretty=70, family=30, text="boats")
+        database.set_photo_motifs({photo: self.first for photo in (self.first, self.second, self.last)})
+
+    def test_are_one_entry_with_their_number(self):
+        for order, cover in (("pretty", "harbour 1"), ("family", "harbour 2")):
+            page = PhotosView().page(order=order)
+            assert [(photo["caption"], photo["alike"]) for photo in page["photos"]] == [(cover, 3), ("fence", 1)]
+
+    def test_new_shows_the_prettiest_where_the_latest_stands(self):
+        assert names(PhotosView().page(order="new")) == ["harbour 1", "fence"]
+
+    def test_a_page_counts_entries(self):
+        page = PhotosView().page(order="pretty", limit=1)
+        assert (names(page), page["next"]) == (["harbour 1"], 1)
+        assert names(PhotosView().page(order="pretty", limit=1, offset=1)) == ["fence"]
+
+    def test_a_motif_is_in_the_range_its_latest_take_is_in(self, database):
+        old = add(database, "old 1", 7.001, pretty=99)
+        database.set_photo_motifs({old: old, add(database, "old 2", 6.999): old})
+        assert names(PhotosView().page(order="pretty", span="week")) == ["old 1", "harbour 1", "fence"]
+
+    def test_a_question_finds_the_motif_once_by_its_best_match(self):
+        page = PhotosView().page("boats")
+        assert [(photo["caption"], photo["alike"]) for photo in page["photos"]] == [("harbour 2", 3)]
+
+    def test_all_of_them_best_first(self):
+        captions = lambda photo, order: [take["caption"] for take in PhotosView().alike(photo, order)]
+        assert captions(self.last, "pretty") == captions(self.last, "new") == ["harbour 1", "harbour 3", "harbour 2"]
+        assert captions(self.last, "family") == ["harbour 2", "harbour 3", "harbour 1"]
+        assert captions(self.fence, "pretty") == ["fence"]
+        assert captions(self.last + 100, "pretty") == []
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("library")
 class TestAQuestion:
     def test_each_order(self, database):
         add(database, "strong", 30, pretty=10, family=20, text="kayak kayak kayak")
@@ -198,6 +241,7 @@ class TestNothingToShow:
         page = PhotosView().page(owner=True)
         assert page["state"] == "off" and page["ask"] and page["photos"] == []
         assert PhotosView().thumbnail(photo) is None and PhotosView().file(photo) is None
+        assert PhotosView().alike(photo) == []
 
     def test_off_names_the_owner_to_everybody_else_and_has_no_question_for_them(self, monitor, monkeypatch):
         monkeypatch.setattr(Album, "is_on", False)

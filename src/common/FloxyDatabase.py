@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import closing
 import threading
@@ -199,6 +200,21 @@ class FloxyDatabase:
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_photos_creation_date ON photos(creation_date)')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_photos_pretty_score ON photos(pretty_score)')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_photos_family_score ON photos(family_importance_score)')
+
+            # Which photos are takes of one motif (PhotoMotifs): `motif` is the lowest photo id among
+            # them. A table beside the photos, whose update trigger would index every description again.
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS photo_motifs (
+                    photo_id INTEGER PRIMARY KEY,
+                    motif INTEGER NOT NULL
+                )
+            ''')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_photo_motifs_motif ON photo_motifs(motif)')
+            cursor.execute('''
+                CREATE TRIGGER IF NOT EXISTS photos_motif_ad AFTER DELETE ON photos BEGIN
+                    DELETE FROM photo_motifs WHERE photo_id = old.id;
+                END
+            ''')
 
             # Conversation history table (replaces history.json)
             cursor.execute('''
@@ -1257,10 +1273,9 @@ class FloxyDatabase:
     PHOTO_SORT_COLUMNS = {"creation_date", "pretty_score", "family_importance_score", "indexed_at"}
 
     def get_photos_paginated(self, offset: int = 0, limit: int = 1,
-                             sort_by: str = "creation_date", sort_desc: bool = True,
-                             since: Optional[float] = None) -> List[dict]:
-        """A page of the index, the photos taken from *since* on when given. Photos with the same
-        score come newest first, so a page never repeats what the one before it had."""
+                             sort_by: str = "creation_date", sort_desc: bool = True) -> List[dict]:
+        """A page of the index, every photo for itself. Photos with the same score come newest
+        first, so a page never repeats what the one before it had."""
         if sort_by not in self.PHOTO_SORT_COLUMNS:
             sort_by = "creation_date"
         direction = "DESC" if sort_desc else "ASC"
@@ -1270,15 +1285,101 @@ class FloxyDatabase:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
                 cursor.execute(
-                    f'SELECT * FROM photos {"" if since is None else "WHERE creation_date >= ?"} '
-                    f'ORDER BY {sort_by} {direction}, creation_date DESC, id DESC LIMIT ? OFFSET ?',
-                    (*(() if since is None else (since,)), limit, offset))
+                    f'SELECT * FROM photos ORDER BY {sort_by} {direction}, creation_date DESC, id DESC '
+                    f'LIMIT ? OFFSET ?', (limit, offset))
                 results = [dict(row) for row in cursor.fetchall()]
                 conn.close()
                 return results
             except sqlite3.Error as e:
                 error(f"Error getting paginated photos: {e}")
                 return []
+
+    # --- Motifs: the takes of one picture, folded into one (integrations/photos/PhotoMotifs.py) ---
+
+    def get_motifs_paginated(self, offset: int, limit: int, sort_by: str, cover_by: str,
+                             since: Optional[float] = None) -> List[dict]:
+        """A page of the index with one photo for each motif, highest first: its best by *cover_by*,
+        in the place of its best by *sort_by*. Each row has its `motif` and, as `alike`, how many
+        photos that has. With *since*, the motifs with a photo taken from then on."""
+        if not {sort_by, cover_by} <= self.PHOTO_SORT_COLUMNS:
+            raise ValueError(f"no such order: {sort_by}, {cover_by}")
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    return [dict(row) for row in conn.execute(f'''
+                        WITH takes AS (
+                            SELECT p.id, p.creation_date, p.{sort_by} AS place, p.{cover_by} AS cover,
+                                   coalesce(m.motif, p.id) AS motif
+                            FROM photos p LEFT JOIN photo_motifs m ON m.photo_id = p.id),
+                        ranked AS (
+                            SELECT id, motif, creation_date AS taken,
+                                   MAX(place) OVER whole AS place, MAX(creation_date) OVER whole AS latest,
+                                   COUNT(*) OVER whole AS alike,
+                                   ROW_NUMBER() OVER (PARTITION BY motif ORDER BY cover DESC, creation_date DESC, id DESC) AS nth
+                            FROM takes WINDOW whole AS (PARTITION BY motif))
+                        SELECT p.*, r.motif, r.alike FROM ranked r JOIN photos p ON p.id = r.id
+                        WHERE r.nth = 1 AND (?1 IS NULL OR r.latest >= ?1)
+                        ORDER BY r.place DESC, r.taken DESC, r.id DESC LIMIT ?2 OFFSET ?3
+                    ''', (since, limit, offset))]
+            except sqlite3.Error as e:
+                error(f"Error getting paginated motifs: {e}")
+                return []
+
+    def get_motif_sizes(self, photo_ids: List[int]) -> dict[int, tuple[int, int]]:
+        """photo id -> its motif and how many photos that has, for those that are in one."""
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    rows = conn.execute('''
+                        SELECT m.photo_id, m.motif, (SELECT COUNT(*) FROM photo_motifs o WHERE o.motif = m.motif)
+                        FROM photo_motifs m WHERE m.photo_id IN (SELECT value FROM json_each(?))
+                    ''', (json.dumps(photo_ids),)).fetchall()
+                    return {photo_id: (motif, size) for photo_id, motif, size in rows}
+            except sqlite3.Error as e:
+                error(f"Error reading motif sizes: {e}")
+                return {}
+
+    def get_motif_photos(self, photo_id: int, sort_by: str) -> List[dict]:
+        """Every photo of the motif *photo_id* is in, itself included, best first, each with the
+        `motif` and the `alike` of `get_motifs_paginated`."""
+        if sort_by not in self.PHOTO_SORT_COLUMNS:
+            raise ValueError(f"no such order: {sort_by}")
+        with self.lock:
+            try:
+                with closing(sqlite3.connect(self.db_path)) as conn:
+                    conn.row_factory = sqlite3.Row
+                    return [dict(row) for row in conn.execute(f'''
+                        SELECT p.*, coalesce(m.motif, p.id) AS motif, COUNT(*) OVER () AS alike
+                        FROM photos p LEFT JOIN photo_motifs m ON m.photo_id = p.id
+                        WHERE p.id = ?1 OR p.id IN (
+                            SELECT photo_id FROM photo_motifs
+                            WHERE motif = (SELECT motif FROM photo_motifs WHERE photo_id = ?1))
+                        ORDER BY p.{sort_by} DESC, p.creation_date DESC, p.id DESC
+                    ''', (photo_id,))]
+            except sqlite3.Error as e:
+                error(f"Error reading the photos of a motif: {e}")
+                return []
+
+    def count_photos_without_motif(self) -> int:
+        with self.lock, closing(sqlite3.connect(self.db_path)) as conn:
+            return conn.execute("SELECT COUNT(*) FROM (SELECT id FROM photos EXCEPT SELECT photo_id FROM photo_motifs)").fetchone()[0]
+
+    def get_photos_by_time(self) -> List[dict]:
+        """Every indexed photo in the order it was taken, with what grouping them takes."""
+        with self.lock, closing(sqlite3.connect(self.db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(row) for row in conn.execute('''
+                SELECT p.id, p.asset_guid, p.creation_date, m.motif,
+                       p.duration_seconds IS NOT NULL OR coalesce(p.photo_type, '') LIKE 'video%' AS is_video
+                FROM photos p LEFT JOIN photo_motifs m ON m.photo_id = p.id
+                ORDER BY p.creation_date, p.id''')]
+
+    def set_photo_motifs(self, motifs: dict[int, int]) -> None:
+        """photo id -> motif. A photo deleted since it was read is left out."""
+        with self.lock, closing(sqlite3.connect(self.db_path)) as conn, conn:
+            conn.executemany("INSERT OR REPLACE INTO photo_motifs (photo_id, motif) SELECT id, ? FROM photos WHERE id = ?",
+                             [(motif, photo_id) for photo_id, motif in motifs.items()])
 
     @staticmethod
     def command_result_body(content: str) -> str:

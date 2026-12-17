@@ -8,11 +8,13 @@ uuid and not by the photo's id, which another database gives to another photo.
 
 A photo that was hidden or deleted in Photos since it was indexed is not handed out, an export of
 it neither: the library is asked first, every time."""
+import json
 import os
 import sqlite3
 import threading
 import time
 import weakref
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -74,7 +76,7 @@ class PhotoFiles:
         asset = self._asset(photo_id)
         if asset is None:
             return None
-        small = self._derivative(THUMBNAIL_FILE, asset)
+        small = self._derivative(THUMBNAIL_FILE, asset.uuid)
         if small is not None:
             fine(f"Photos: the thumbnail of {photo_id} is the library's own")
             return small
@@ -92,6 +94,15 @@ class PhotoFiles:
             info(f"Photos: {photo_id} is no video")
             return None
         return self._exported(f"{asset.uuid}-clip", lambda: self._clip(asset)) or self._original_clip(asset)
+
+    @staticmethod
+    def library_thumbnails(asset_guids: list[str]) -> dict[str, Path]:
+        """asset guid -> the library's own thumbnail, for those that have one: nothing is exported."""
+        with closing(sqlite3.connect(f"file:{PHOTOS_SQLITE_PATH}?mode=ro", uri=True)) as conn:
+            rows = conn.execute("SELECT ZCLOUDASSETGUID, ZUUID FROM ZASSET WHERE ZCLOUDASSETGUID IN (SELECT value FROM json_each(?)) "
+                                "AND +ZHIDDEN = 0 AND +ZTRASHEDSTATE = 0", (json.dumps(asset_guids),)).fetchall()
+        paths = {guid: PhotoFiles._derivative(THUMBNAIL_FILE, uuid) for guid, uuid in rows}
+        return {guid: path for guid, path in paths.items() if path}
 
     # --- The library ---------------------------------------------------------------------------
 
@@ -116,8 +127,8 @@ class PhotoFiles:
         return Asset(uuid, filename, directory, kind == KIND_VIDEO, master_guid, asset_guid, scope or 0)
 
     @staticmethod
-    def _derivative(name: str, asset: Asset) -> Optional[Path]:
-        path = LIBRARY_DIR / "resources" / "derivatives" / name.format(folder=asset.uuid[0], uuid=asset.uuid)
+    def _derivative(name: str, uuid: str) -> Optional[Path]:
+        path = LIBRARY_DIR / "resources" / "derivatives" / name.format(folder=uuid[0], uuid=uuid)
         return path if path.is_file() else None
 
     @staticmethod
@@ -133,7 +144,7 @@ class PhotoFiles:
     # --- The exports ---------------------------------------------------------------------------
 
     def _picture_of(self, asset: Asset) -> Optional[Path]:
-        large = self._derivative(LARGE_FILE, asset)
+        large = self._derivative(LARGE_FILE, asset.uuid)
         if large is not None:
             trace(f"Photos: the picture of {asset.uuid} is the library's own")
             return large

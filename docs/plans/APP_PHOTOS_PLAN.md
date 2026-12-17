@@ -19,6 +19,9 @@ the menu (`APP_MENU_PLAN.md`) where the library is looked through and searched d
   range: **Latest week**, **Latest month**, **Latest year**, **All**. The tab opens on New and All.
 - A grid of square thumbnails, five across, newest first. It loads further as it is scrolled.
 - A video has its length in the corner of its tile.
+- **The takes of one motif are one tile**, in every order and in a search, with their number in the
+  corner (x3). Opened, they stand in a strip under the photo, best first; the one
+  tapped takes the photo's place, and a swipe goes on to the next motif. See "Motifs" below.
 - A tap opens the photo in the viewer the chat uses (`MediaViewer`): pinch, swipe to the next, drag
   away, save and share. The thumbnail is there at once and the sharp picture replaces it.
 - A video opens on its own and is skipped when swiping between photos.
@@ -56,7 +59,7 @@ whole words, so a half-typed word finds nothing, and any of several words is eno
 
 | Field | Order | Where the list comes from |
 |---|---|---|
-| empty | New | `get_photos_paginated`, `creation_date` |
+| empty | New | `get_motifs_paginated`, `creation_date` |
 | empty | Pretty, Family | the same, by the score |
 | a question | New | `search_photos` by `relevance`: the 200 best in the range, then newest first |
 | a question | Pretty, Family | `search_photos` by `pretty` or `family`: its first 200 in the range, in its order |
@@ -66,12 +69,34 @@ whole words, so a half-typed word finds nothing, and any of several words is eno
 - The 200 are there because any one word makes a match. All matches by date would put a weak match
   from yesterday over the photo that was meant.
 - A search is one page. Browsing is paged.
-- `get_photos_paginated` gains an optional `since` and breaks a tie on a score by the newest. The
-  console passes no `since`; its ties become stable.
+- `get_motifs_paginated` takes the range as `since` and breaks a tie on a score by the newest, as the
+  console's `get_photos_paginated` now does, which lists every photo.
 - `search_photos` gets no range: it is called with the number of indexed photos as its limit, and the
-  range and the 200 are applied to what it returns. On the production index a question of common
-  words takes 0.7 s that way, with the database's lock held; without a range the limit is the 200.
+  range and the 200 are applied to what it returns. Without a range it is asked for 1,000, which
+  fold into the 200. On the production index a question of common
+  words takes 0.7 s that way, with the database's lock held.
 - The ranges are the last 7, 30 and 365 days.
+
+## Motifs
+
+Several pictures are often taken of one thing, and in Pretty and Family they filled the screen: on a
+library of 12,000 photos the first 100 by score were about 30 motifs.
+
+- **The server folds, not the app.** The takes of a motif get slightly different scores, and the next
+  one is typically 2,000 places further down: the app, which has the pages scrolled so far, could
+  neither count them nor fill its pages.
+- **Time alone does not do it**: photos less than a minute apart chain up to 222 into one. A photo
+  belongs to a motif when it was taken within 10 minutes of its latest take **and** looks like it:
+  Apple's Vision makes a print of the library's thumbnail (2 ms, on the Mac, no LLM), and the
+  distance to the mean of the motif's prints is at most 0.5. 12,000 photos become 5,450 tiles, the
+  largest motif 196.
+- `src/integrations/photos/PhotoMotifs.py` does it on a thread of its own, 1,500 photos at a time, the
+  newest first: the feed's own fetch waits for the LLM while a library is indexed. The prints are not stored: a break of 10 minutes ends every motif, so a new photo
+  only has the photos around it grouped again.
+- The table `photo_motifs` holds the result. A photo not in it yet is a motif of its own.
+- The tile shows the motif's best photo by the order's score, by `pretty_score` in New, where its
+  place is that of its latest take. In a search it is the best match, and the 200 count motifs.
+- A video is never folded, nor a photo the library has no thumbnail of.
 
 ## Step 1 — the contract
 
@@ -120,10 +145,13 @@ In `interfaces/app/routes.py`, off the event loop. Their fields are a contract w
 | `state` | `ok`, `off`, `mac_only`, `empty` |
 | `text` | what the tab says in any state but `ok`, in the server's words |
 | `ask` | the question the set-up button puts in the composer. Sent when the state is `off`, and only to a device of the owner's |
-| `photos` | the page: `id`, `kind` (`photo`, `video`), `at`, `seconds` (a video's), `caption`, `thumb` and `url` (the two routes below) |
+| `photos` | the page: `id`, `kind` (`photo`, `video`), `at`, `seconds` (a video's), `caption`, `motif` (the same for all its takes), `alike` (how many it has, 1 for most), `thumb` and `url` (the two routes below) |
 | `next` | the offset of the next page, null at the end and for a search |
 
 A page is 100 photos. An unknown `sort` or `range`, or an offset that is no number, is a 400.
+
+**`GET /app/photos/<id>/alike?sort=`**: `photos`, every take of the photo's motif, itself among them,
+best first. A 404 for an id the index does not know.
 
 **`GET /app/photos/<id>/thumb`** and **`GET /app/photos/<id>/file`**: the bytes, kept by the app for
 a week as the chat's media are. `file` answers byte ranges. An id the index does not know, or bytes
@@ -183,6 +211,8 @@ Over the standing cast and an invented library in a temp folder; none reads the 
 - `tests/unit/integrations/photos/test_photo_files.py`: the thumbnail's path from an asset; the
   fallback without one; an asset the library no longer has; two requests at once make one export; the
   folder's limit.
+- `tests/unit/integrations/photos/test_photo_motifs.py`: what is one motif and what is not, over
+  invented prints; a photo that comes later; a large library in shares; a failure.
 - `tests/unit/interfaces/app/test_photo_routes.py`: the fields, named as a contract with the apps; `ask`
   only for the owner; byte ranges; the 400s and the 404s; the words searched for are in no log line.
 

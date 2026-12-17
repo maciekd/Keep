@@ -16,8 +16,9 @@ cube, or with `all` the whole timeline a page at a time (`before`, `limit`, `kin
 /app/activity/<row>` is one row opened, as the items of a chat, and `GET /app/activity/file/…` a
 file a check's command left. The owner's alone, as the memory is and by the same word of the stream.
 `GET /app/photos` is a page of its Photos tab, or what a question finds in the indexed photos
-(`assistant/PhotosView.py`, `docs/plans/APP_PHOTOS_PLAN.md`), and `/app/photos/<id>/thumb` and
-`/app/photos/<id>/file` the bytes: everybody's, with no check of who asks.
+(`assistant/PhotosView.py`, `docs/plans/APP_PHOTOS_PLAN.md`), `/app/photos/<id>/alike` every take of
+one's motif, and `/app/photos/<id>/thumb` and `/app/photos/<id>/file` the bytes: everybody's, with no
+check of who asks.
 `POST /app/chat` is the app's new-chat button — and, with `returning`, an app saying it came on
 screen, which is given a new chat only over one long quiet —, `GET /app/chats` the chats older than the ones the
 event stream names and `GET /app/chat/<id>` one chat with its items (`docs/plans/APP_CHATS_PLAN.md`).
@@ -361,6 +362,10 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         trace(f"App activity: serving {check}/{name} ({len(data)} bytes)")
         return Response(data, content_type=content_type, headers={"Cache-Control": "private, max-age=604800"})
 
+    def with_routes(listed: list[dict]) -> list[dict]:
+        return [photo | {"thumb": f"/app/photos/{photo['id']}/thumb", "url": f"/app/photos/{photo['id']}/file"}
+                for photo in listed]
+
     @bp.route('/photos')
     async def photo_page():
         order, span = request.args.get('sort') or NEW, request.args.get('range') or ALL
@@ -373,9 +378,17 @@ def build_blueprint(transport: AppTransport, dashboard: Callable[[], dict],
         # A search reads the whole index: off the event loop.
         page = await asyncio.to_thread(photos.page, request.args.get('q', ''), order, span, max(0, offset), limit,
                                        reads_memory(request.args.get('device', '')))
-        for photo in page["photos"]:
-            photo["thumb"], photo["url"] = (f"/app/photos/{photo['id']}/{what}" for what in ("thumb", "file"))
-        return page, 200, {"Cache-Control": "no-store"}
+        return page | {"photos": with_routes(page["photos"])}, 200, {"Cache-Control": "no-store"}
+
+    @bp.route('/photos/<int:photo_id>/alike')
+    async def photos_alike(photo_id: int):
+        order = request.args.get('sort') or NEW
+        if order not in BROWSED_BY:
+            return {"error": f"sort is one of {', '.join(BROWSED_BY)}"}, 400
+        takes = await asyncio.to_thread(photos.alike, photo_id, order)
+        if not takes:
+            return {"error": "no such photo"}, 404, {"Cache-Control": "no-store"}
+        return {"photos": with_routes(takes)}, 200, {"Cache-Control": "no-store"}
 
     async def photo_bytes(threads: ThreadPoolExecutor, find: Callable[[int], Optional[Path]], photo_id: int):
         path = await asyncio.get_running_loop().run_in_executor(threads, find, photo_id)

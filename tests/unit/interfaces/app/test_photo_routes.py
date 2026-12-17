@@ -75,7 +75,7 @@ class TestAPage:
         assert status == 200 and "no-store" in headers["Cache-Control"]
         assert set(page) == {"state", "text", "ask", "photos", "next"}
         [photo] = page["photos"]
-        assert set(photo) == {"id", "kind", "at", "seconds", "caption", "thumb", "url"}
+        assert set(photo) == {"id", "kind", "at", "seconds", "caption", "motif", "alike", "thumb", "url"}
         assert (photo["kind"], photo["thumb"], photo["url"]) == ("video", "/app/photos/1/thumb", "/app/photos/1/file")
 
     def test_the_order_the_question_and_the_page_are_the_requests(self, app, database):
@@ -90,6 +90,16 @@ class TestAPage:
     @pytest.mark.parametrize("query", ["sort=best", "range=decade", "offset=two", "limit=many"])
     def test_what_it_does_not_know_is_refused(self, app, query):
         assert get(app, f"/app/photos?{query}")[0] == 400
+
+    def test_the_takes_of_a_motif_are_a_contract_with_the_apps(self, app, database):
+        first, second = add(database, "harbour 1", 2, pretty=10), add(database, "harbour 2", 1, pretty=90)
+        database.set_photo_motifs({first: first, second: first})
+        status, _, headers, answer = get(app, f"/app/photos/{first}/alike?sort=pretty")
+        assert status == 200 and "no-store" in headers["Cache-Control"] and set(answer) == {"photos"}
+        assert [(take["id"], take["motif"], take["alike"], take["thumb"]) for take in answer["photos"]] == [
+            (second, first, 2, f"/app/photos/{second}/thumb"), (first, first, 2, f"/app/photos/{first}/thumb")]
+        assert get(app, "/app/photos/77/alike")[0] == 404
+        assert get(app, f"/app/photos/{first}/alike?sort=best")[0] == 400
 
     def test_the_words_searched_for_are_in_no_log_line(self, app, database, log_lines):
         add(database, "harbour", 1, text="boats")

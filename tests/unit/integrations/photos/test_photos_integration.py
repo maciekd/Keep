@@ -12,6 +12,16 @@ from common.FloxyDatabase import FloxyDatabase
 from tests.unit.waiting import FAILURE_BOUND
 
 
+@pytest.fixture(autouse=True)
+def motif_thread(monkeypatch):
+    """What an opened feed told the thread that groups the photos; none runs here."""
+    from integrations.photos.PhotoMotifs import PhotoMotifs
+    told = []
+    monkeypatch.setattr(PhotoMotifs, "start", lambda self: told.append("start"))
+    monkeypatch.setattr(PhotoMotifs, "stop", lambda self: told.append("stop"))
+    return told
+
+
 # ---------------------------------------------------------------------------
 # Database fixture
 # ---------------------------------------------------------------------------
@@ -1483,6 +1493,14 @@ class TestPhotosFeed:
         assert integration.open_error is None
         processor_cls.assert_called_once_with(entry_sink=integration._queue_entry)
         processor.remove_hidden_assets.assert_called_once()
+
+    @pytest.mark.unit
+    def test_the_photos_are_grouped_for_as_long_as_the_feed_is_open(self, motif_thread):
+        """A Feed's `Integration.start` is never called: opening the feed is what starts it."""
+        integration, _ = self._opened()
+        assert motif_thread == ["start"]
+        integration.close_feed()
+        assert motif_thread == ["start", "stop"]
 
     @pytest.mark.unit
     def test_fetch_indexes_only_guid_bearing_unindexed_rows_and_retries_icloud_first(self):

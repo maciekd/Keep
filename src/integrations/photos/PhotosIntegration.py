@@ -22,6 +22,7 @@ from common.DevelopmentConfig import LOCAL_DEVELOPMENT_MODE
 from common.FloxyDatabase import FloxyDatabase, PHOTO_HISTORY_SOURCE
 from common.logging import info, error, fine, trace, note
 from .PhotoFiles import PhotoFiles
+from .PhotoMotifs import PhotoMotifs
 from .PhotoProcessor import (PhotoProcessor, PHOTOS_SQLITE_PATH, SYNDICATION_SAVED_ASSET_TYPE,
                              ASSET_COLUMNS, APPLE_EPOCH_OFFSET, asset_kind_filter, asset_row,
                              indexed_kinds)
@@ -83,6 +84,7 @@ class PhotosIntegration(Integration, Feed, PhotoLibrary):
         self._shelf_source = PhotoShelfSource()
         self._shelf_source.register()
         self._files = PhotoFiles()
+        self._motifs = PhotoMotifs(self._files.library_thumbnails)
 
     def _on_reset(self):
         from assistant.integration.FeedRunner import Feeds
@@ -235,12 +237,14 @@ class PhotosIntegration(Integration, Feed, PhotoLibrary):
         self._processor = PhotoProcessor(entry_sink=self._queue_entry)
         self._held = set()
         self._processor.remove_hidden_assets()
+        self._motifs.start()
         info("Photos feed opened")
         return True
 
     def close_feed(self):
         """A batch that was cut short (stop while the workers ran) has its photos in the ledger
         but their history rows only here — write them now, or they are never written."""
+        self._motifs.stop()
         entries = self._drain_entries()
         if entries:
             info(f"Photos: writing {len(entries)} history row(s) left over from the last batch")

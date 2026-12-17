@@ -1,9 +1,12 @@
 """What a screen shows of the indexed photos: a page of them in an order and a range, or what a question finds.
 
 The app's Photos tab (`GET /app/photos`, `docs/plans/APP_PHOTOS_PLAN.md`) is the screen. Without a
-question the index is paged through (`FloxyDatabase.get_photos_paginated`). A question goes to the
+question the index is paged through (`FloxyDatabase.get_motifs_paginated`). A question goes to the
 assistant's own search, unchanged: its `SEARCH_LIMIT` best in the range are the whole answer, since
 any one word of a question makes a match and all of them by date would bury the photo that was meant.
+
+The takes of one motif are one entry in every list: the best of them, with how many there are as
+`alike`. `alike()` is all of them, for the strip under an opened photo.
 
 Where there is nothing to show, `state` says why and `text` says it in words. The fields are a
 contract with the apps. Everybody who uses the app sees the photos; only turning them on is the
@@ -24,11 +27,14 @@ NEW, PRETTY, FAMILY = "new", "pretty", "family"
 # Each order as the index is browsed by it, and as a question is asked by it.
 BROWSED_BY = {NEW: "creation_date", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
 SEARCHED_BY = {NEW: "relevance", PRETTY: "pretty", FAMILY: "family"}
+# Which of a motif's takes stands for it.
+COVERED_BY = {NEW: "pretty_score", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
 RANGE_DAYS = {"week": 7, "month": 30, "year": 365, "all": None}
 ALL = "all"
 
 PAGE, MAX_PAGE = 100, 500
 SEARCH_LIMIT = 200
+TAKES_SEARCHED = 5      # matches asked for per entry of an answer, which folds them
 
 OK, OFF, MAC_ONLY, EMPTY = "ok", "off", "mac_only", "empty"
 SETUP_REQUEST = "Set up the Photos integration, so I can look through and search our photos in the app."
@@ -62,7 +68,7 @@ class PhotosView:
         else:
             size = min(limit, MAX_PAGE) if limit > 0 else PAGE
             # One more than the page: whether there is a next one.
-            rows = FloxyDatabase.get_instance().get_photos_paginated(offset, size + 1, BROWSED_BY[order], since=since)
+            rows = FloxyDatabase.get_instance().get_motifs_paginated(offset, size + 1, BROWSED_BY[order], COVERED_BY[order], since)
             if len(rows) > size:
                 rows, page["next"] = rows[:size], offset + size
         page["photos"] = [self._photo(row) for row in rows]
@@ -70,6 +76,14 @@ class PhotosView:
         trace(f"Photos view: {len(rows)} photo(s) " + ("found" if question else f"from {offset}")
               + f", {order}, range {span}" + (", more left" if page["next"] is not None else ""))
         return page
+
+    def alike(self, photo_id: int, order: str = NEW) -> list[dict]:
+        """The takes of the photo's motif, itself among them, best first; none of one that is not indexed."""
+        if PhotoLibrary.current() is None:
+            return []
+        rows = FloxyDatabase.get_instance().get_motif_photos(photo_id, COVERED_BY[order])
+        trace(f"Photos view: {len(rows)} take(s) of the motif of {photo_id}, {order}")
+        return [self._photo(row) for row in rows]
 
     def thumbnail(self, photo_id: int) -> Optional[Path]:
         library = PhotoLibrary.current()
@@ -85,11 +99,18 @@ class PhotosView:
 
     @staticmethod
     def _found(question: str, order: str, since: Optional[float]) -> list[dict]:
-        """The search has no range, so with one it is asked for everything and cut afterwards."""
+        """The search has no range, so with one it is asked for everything and cut afterwards. A
+        motif is the first of its takes the search names."""
         database = FloxyDatabase.get_instance()
-        limit = SEARCH_LIMIT if since is None else database.get_photo_count()
+        limit = SEARCH_LIMIT * TAKES_SEARCHED if since is None else database.get_photo_count()
         rows = database.search_photos(question, limit=limit, sort_by=SEARCHED_BY[order])
-        rows = [row for row in rows if since is None or row["creation_date"] >= since][:SEARCH_LIMIT]
+        rows = [row for row in rows if since is None or row["creation_date"] >= since]
+        motifs = database.get_motif_sizes([row["id"] for row in rows])
+        entries = {}
+        for row in rows:
+            row["motif"], row["alike"] = motifs.get(row["id"], (row["id"], 1))
+            entries.setdefault(row["motif"], row)
+        rows = list(entries.values())[:SEARCH_LIMIT]
         if order == NEW:
             rows.sort(key=lambda row: row["creation_date"], reverse=True)
         return rows
@@ -118,5 +139,5 @@ class PhotosView:
         video = cls._is_video(row)
         passed_over = row["photo_type"] == "skipped"
         return {"id": row["id"], "kind": "video" if video else "photo", "at": row["creation_date"],
-                "seconds": row["duration_seconds"] if video else None,
+                "seconds": row["duration_seconds"] if video else None, "motif": row["motif"], "alike": row["alike"],
                 "caption": "" if passed_over else mask_for_display(row["short_description"])}
