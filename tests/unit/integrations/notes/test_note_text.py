@@ -51,15 +51,18 @@ def test_a_table_is_put_in_the_order_shown_whatever_order_it_is_stored_in():
     assert text.splitlines()[-4:] == ["| Room | Paint |", "| --- | --- |", "| Kitchen | White\\|matt |", "| Hall | Grey |"]
 
 
+# The ids are fixed because gzip stamps the time into its bytes: xdist's workers would collect different names.
 @pytest.mark.parametrize("data", [None, b"junk", gzip.compress(message((2, message((3, b""))))),
-                                  gzip.compress(message((2, message((3, message((3, message((13, b""))))))))) ])
+                                  gzip.compress(message((2, message((3, message((3, message((13, b"")))))))))],
+                         ids=["none", "junk", "empty document", "empty entry"])
 def test_a_table_of_another_format_costs_the_table_and_not_the_note(data):
     text = markdown(body(run("before "), run(OBJECT, attachment=("t", TABLE_UTI)), run(" after")),
                     {"t": Attachment(TABLE_UTI, table=data)})
     assert text.startswith("before [") and text.endswith("] after") and "table" in text
 
 
-@pytest.mark.parametrize("data", [b"", b"junk", gzip.compress(b"\xff\xff"), gzip.compress(message((1, 1)))])
+@pytest.mark.parametrize("data", [b"", b"junk", gzip.compress(b"\xff\xff"), gzip.compress(message((1, 1)))],
+                         ids=["empty", "junk", "gzipped junk", "no document"])
 def test_a_body_of_another_format_is_refused(data):
     with pytest.raises(ValueError):
         markdown(data, {})
