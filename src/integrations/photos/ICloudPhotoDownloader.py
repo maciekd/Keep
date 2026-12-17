@@ -14,14 +14,15 @@ DESIRED_KEYS = [
     "resOriginalRes", "resOriginalWidth", "resOriginalHeight",
 ]
 
+# An edit is stored beside the photo, not over it: the CPLMaster record keeps the picture or clip as
+# it was taken, and the renditions of what Photos shows sit on the CPLAsset record, which has none
+# while nothing is edited (probed 2026-12-17). Trims and slo-mo are edits too.
 DOWNLOAD_FIELD_PREFERENCE = ["resJPEGMedRes", "resJPEGFullRes", "resOriginalRes"]
 
 # Video records carry several renditions (probed against CloudKit 2026-09-02/03):
 # resVidMedRes is a 720p MP4 at ~0.45 MB/s, resVidSmallRes a 360p MP4 at ~0.13 MB/s, resVidLargeRes
 # a 1080p MOV that only sub-second clips keep under the cap — it is the last resort for masters that
-# carry nothing else. Originals are never requested. A slo-mo clip is stored as an adjustment, so its
-# renditions sit on the CPLAsset record while the CPLMaster has only the original and the posters;
-# the asset record is looked up when the master yields no rendition.
+# carry nothing else. Originals are never requested.
 VIDEO_RENDITION_PREFERENCE = ["resVidMed", "resVidSmall", "resVidLarge"]
 VIDEO_DESIRED_KEYS = [f"{prefix}{suffix}" for prefix in VIDEO_RENDITION_PREFERENCE
                       for suffix in ("Res", "FileType", "Width", "Height")]
@@ -75,6 +76,7 @@ _PASSTHROUGH_ERRORS = (CorruptImageError, PhotoNotInCloudError, VideoTooLargeErr
 
 
 _RECORD_NOT_FOUND = object()
+_NOTHING_PICKED = object()
 
 
 class ICloudPhotoDownloader(SingletonMixin):
@@ -205,6 +207,8 @@ class ICloudPhotoDownloader(SingletonMixin):
     def download_photo_bytes(self, cloud_master_guid: str, library_scope: int = 0) -> Optional[bytes]:
         """Download photo bytes from iCloud via CloudKit records/lookup.
         Tries SharedSync first (most photos live there), falls back to PrimarySync.
+        The master's guid gives the photo as taken; the asset's gives an edited one as edited,
+        and None for one that is not edited.
         Returns resized JPEG bytes, or None on failure."""
         return self._with_session_retry(cloud_master_guid, lambda: self._do_download(cloud_master_guid))
 
@@ -212,8 +216,8 @@ class ICloudPhotoDownloader(SingletonMixin):
                              max_bytes: int = 20 * 1024 * 1024,
                              cloud_asset_guid: Optional[str] = None) -> Optional[tuple[bytes, str]]:
         """Download the largest video rendition that fits *max_bytes* (720p, else 360p, else 1080p),
-        untouched. The master record is tried first, then the asset record named by
-        *cloud_asset_guid* (where slo-mo clips keep their renditions). Returns (raw bytes, mime
+        untouched. The asset record named by *cloud_asset_guid* is tried first (the clip as
+        edited, when it is), then the master. Returns (raw bytes, mime
         type), or None on a transient failure. Raises VideoTooLargeError when even the smallest
         rendition is above the cap, NoVideoRenditionError when the records exist but carry no
         video rendition, and PhotoNotInCloudError when the record is gone."""
@@ -221,12 +225,13 @@ class ICloudPhotoDownloader(SingletonMixin):
             cloud_master_guid,
             lambda: self._do_download_video(cloud_master_guid, max_bytes, cloud_asset_guid))
 
-    def download_video_poster(self, cloud_master_guid: str, library_scope: int = 0) -> Optional[bytes]:
+    def download_video_poster(self, cloud_master_guid: str, library_scope: int = 0,
+                              cloud_asset_guid: Optional[str] = None) -> Optional[bytes]:
         """The clip's poster frame as a JPEG no larger than POSTER_MAX_DIM per side (a chat
         thumbnail), or None when the record has no poster or the download failed. Raises
         PhotoNotInCloudError when the record is gone."""
         return self._with_session_retry(
-            cloud_master_guid, lambda: self._do_download_poster(cloud_master_guid))
+            cloud_master_guid, lambda: self._do_download_poster(cloud_master_guid, cloud_asset_guid))
 
     def _with_session_retry(self, record_name: str, download):
         """Run *download* against the CloudKit session; on a 401/403 refresh the iCloud session
@@ -293,47 +298,37 @@ class ICloudPhotoDownloader(SingletonMixin):
 
     def _do_download_video(self, cloud_master_guid: str, max_bytes: int,
                            cloud_asset_guid: Optional[str]) -> Optional[tuple[bytes, str]]:
-        record_names = [cloud_master_guid]
-        if cloud_asset_guid and cloud_asset_guid != cloud_master_guid:
-            record_names.append(cloud_asset_guid)
-
-        rendition = None
-        for record_name in record_names:
-            fields = self._lookup_in_zones(
-                record_name,
-                lambda name, zone: self._lookup_record_fields(name, zone, VIDEO_DESIRED_KEYS))
-            if fields is None:
-                return None
-            rendition = self._pick_video_rendition(fields, max_bytes)
-            if rendition is not None:
-                break
-            trace(f"ICloudPhotoDownloader: no video rendition on {record_name}"
-                  + (", trying the asset record" if record_name != record_names[-1] else ""))
+        record_names = self._edited_first(cloud_master_guid, cloud_asset_guid)
+        rendition = self._pick_from_records(record_names, VIDEO_DESIRED_KEYS,
+                                            lambda fields: self._pick_video_rendition(fields, max_bytes))
         if rendition is None:
+            return None
+        if rendition is _NOTHING_PICKED:
             raise NoVideoRenditionError(record_names)
 
         prefix, url, size, mime = rendition
         info(f"ICloudPhotoDownloader: using {prefix}Res ({size / 1024 / 1024:.1f} MB, {mime}) "
-             f"for {record_name}")
+             f"for {cloud_master_guid}")
 
         raw_bytes = self._download_raw(url, timeout=VIDEO_DOWNLOAD_TIMEOUT, stream=True)
         if not raw_bytes:
             return None
         return raw_bytes, mime
 
-    def _do_download_poster(self, cloud_master_guid: str) -> Optional[bytes]:
-        fields = self._lookup_in_zones(
-            cloud_master_guid,
-            lambda name, zone: self._lookup_record_fields(name, zone, POSTER_FIELD_PREFERENCE))
-        if not fields:
+    def _do_download_poster(self, cloud_master_guid: str, cloud_asset_guid: Optional[str]) -> Optional[bytes]:
+        def pick(fields: dict) -> Optional[tuple[str, str]]:
+            for name in POSTER_FIELD_PREFERENCE:
+                url = ((fields.get(name) or {}).get("value") or {}).get("downloadURL")
+                if url:
+                    return name, url
             return None
-        for field_name in POSTER_FIELD_PREFERENCE:
-            url = ((fields.get(field_name) or {}).get("value") or {}).get("downloadURL")
-            if url:
-                break
-        else:
+
+        poster = self._pick_from_records(self._edited_first(cloud_master_guid, cloud_asset_guid),
+                                         POSTER_FIELD_PREFERENCE, pick)
+        if poster is None or poster is _NOTHING_PICKED:
             trace(f"ICloudPhotoDownloader: no poster frame on {cloud_master_guid}")
             return None
+        field_name, url = poster
         raw_bytes = self._download_raw(url)
         if not raw_bytes:
             return None
@@ -342,6 +337,33 @@ class ICloudPhotoDownloader(SingletonMixin):
             fine(f"ICloudPhotoDownloader: poster from {field_name} ({len(poster) / 1024:.0f} kB) "
                  f"for {cloud_master_guid}")
         return poster
+
+    @staticmethod
+    def _edited_first(cloud_master_guid: str, cloud_asset_guid: Optional[str]) -> list[str]:
+        return list(dict.fromkeys(guid for guid in (cloud_asset_guid, cloud_master_guid) if guid))
+
+    def _pick_from_records(self, record_names: list[str], desired_keys: list[str], pick):
+        """What *pick* finds in the first record that has it: `_NOTHING_PICKED` when none does, None
+        when a lookup failed. A verdict on one record (not found, too large) is raised only when
+        no later one serves."""
+        verdict = None
+        for record_name in record_names:
+            try:
+                fields = self._lookup_in_zones(
+                    record_name, lambda name, zone: self._lookup_record_fields(name, zone, desired_keys))
+                if fields is None:
+                    return None
+                picked = pick(fields)
+            except (PhotoNotInCloudError, VideoTooLargeError) as e:
+                trace(f"ICloudPhotoDownloader: {e}")
+                verdict = e
+                continue
+            if picked is not None:
+                return picked
+            trace(f"ICloudPhotoDownloader: {record_name} has none of the renditions asked for")
+        if verdict is not None:
+            raise verdict
+        return _NOTHING_PICKED
 
     @staticmethod
     def _pick_video_rendition(fields: dict, max_bytes: int) -> Optional[tuple[str, str, int, str]]:

@@ -4,7 +4,8 @@ Photos keeps a small JPEG of nearly every asset and a larger one of about half o
 included; those are handed out where they lie. Anything else is exported — a still through
 `PhotoProcessor`, a clip and its poster frame from iCloud — into a folder of its own, where the
 ones used longest ago are dropped above `EXPORTS_MAX_BYTES`. An export is named by the asset's
-uuid and not by the photo's id, which another database gives to another photo.
+uuid and not by the photo's id, which another database gives to another photo, and by when the
+asset was last edited: after an edit it is exported anew.
 
 A photo that was hidden or deleted in Photos since it was indexed is not handed out, an export of
 it neither: the library is asked first, every time."""
@@ -38,7 +39,8 @@ SUFFIX_OF = {"image/jpeg": ".jpg", "video/mp4": ".mp4", "video/quicktime": ".mov
 RETRY_SECONDS = 120
 
 # The `+` keeps SQLite on the id's index: on some libraries it took one of the flags' and read for 27 ms.
-ASSET_SQL = """SELECT a.ZUUID, a.ZFILENAME, a.ZDIRECTORY, a.ZKIND, m.ZCLOUDMASTERGUID, a.ZCLOUDASSETGUID, a.ZLIBRARYSCOPE
+ASSET_SQL = """SELECT a.ZUUID, a.ZFILENAME, a.ZDIRECTORY, a.ZKIND, m.ZCLOUDMASTERGUID, a.ZCLOUDASSETGUID, a.ZLIBRARYSCOPE,
+                      a.ZADJUSTMENTTIMESTAMP
                FROM ZASSET a
                LEFT JOIN ZCLOUDMASTER m ON m.Z_PK = a.ZMASTER
                WHERE a.ZCLOUDASSETGUID = ? AND +a.ZHIDDEN = 0 AND +a.ZTRASHEDSTATE = 0"""
@@ -53,10 +55,15 @@ class Asset:
     cloud_master_guid: Optional[str]
     cloud_asset_guid: str
     library_scope: int
+    edited_at: Optional[float]      # None for one as it was taken
 
     @property
     def record_name(self) -> str:
         return self.cloud_master_guid or self.cloud_asset_guid
+
+    @property
+    def export_name(self) -> str:
+        return self.uuid if self.edited_at is None else f"{self.uuid}-{self.edited_at:.0f}"
 
 
 Export = Callable[[], Optional[tuple[bytes, str]]]      # the bytes and their type
@@ -80,7 +87,7 @@ class PhotoFiles:
         if small is not None:
             fine(f"Photos: the thumbnail of {photo_id} is the library's own")
             return small
-        return self._exported(f"{asset.uuid}-thumb", lambda: self._shrunk(asset))
+        return self._exported(f"{asset.export_name}-thumb", lambda: self._shrunk(asset))
 
     def picture(self, photo_id: int) -> Optional[Path]:
         asset = self._asset(photo_id)
@@ -93,7 +100,7 @@ class PhotoFiles:
         if not asset.is_video:
             info(f"Photos: {photo_id} is no video")
             return None
-        return self._exported(f"{asset.uuid}-clip", lambda: self._clip(asset)) or self._original_clip(asset)
+        return self._exported(f"{asset.export_name}-clip", lambda: self._clip(asset)) or self._original_clip(asset)
 
     @staticmethod
     def library_thumbnails(asset_guids: list[str]) -> dict[str, Path]:
@@ -123,8 +130,8 @@ class PhotoFiles:
         if row is None:
             trace(f"Photos: photo {photo_id} is hidden or no longer in the library")
             return None
-        uuid, filename, directory, kind, master_guid, asset_guid, scope = row
-        return Asset(uuid, filename, directory, kind == KIND_VIDEO, master_guid, asset_guid, scope or 0)
+        uuid, filename, directory, kind, master_guid, asset_guid, scope, edited_at = row
+        return Asset(uuid, filename, directory, kind == KIND_VIDEO, master_guid, asset_guid, scope or 0, edited_at)
 
     @staticmethod
     def _derivative(name: str, uuid: str) -> Optional[Path]:
@@ -148,7 +155,7 @@ class PhotoFiles:
         if large is not None:
             trace(f"Photos: the picture of {asset.uuid} is the library's own")
             return large
-        return self._exported(asset.uuid, lambda: self._still(asset))
+        return self._exported(asset.export_name, lambda: self._still(asset))
 
     def _shrunk(self, asset: Asset) -> Optional[tuple[bytes, str]]:
         picture = self._picture_of(asset)
@@ -159,7 +166,8 @@ class PhotoFiles:
     def _still(asset: Asset) -> Optional[tuple[bytes, str]]:
         if asset.is_video:
             from .ICloudPhotoDownloader import ICloudPhotoDownloader
-            jpeg = ICloudPhotoDownloader.get_instance().download_video_poster(asset.record_name, asset.library_scope)
+            jpeg = ICloudPhotoDownloader.get_instance().download_video_poster(
+                asset.record_name, asset.library_scope, cloud_asset_guid=asset.cloud_asset_guid)
         else:
             jpeg = PhotoProcessor._get_image_bytes(
                 asset.directory, asset.filename, cloud_master_guid=asset.cloud_master_guid,

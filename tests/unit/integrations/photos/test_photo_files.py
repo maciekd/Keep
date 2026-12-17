@@ -35,10 +35,10 @@ class Library:
         self.database.parent.mkdir(parents=True)
         with sqlite3.connect(self.database) as conn:
             conn.execute("CREATE TABLE ZASSET (ZUUID, ZFILENAME, ZDIRECTORY, ZKIND, ZCLOUDASSETGUID, ZLIBRARYSCOPE, "
-                         "ZHIDDEN, ZTRASHEDSTATE, ZMASTER)")
+                         "ZHIDDEN, ZTRASHEDSTATE, ZMASTER, ZADJUSTMENTTIMESTAMP)")
             conn.execute("CREATE TABLE ZCLOUDMASTER (Z_PK, ZCLOUDMASTERGUID)")
             conn.execute("INSERT INTO ZCLOUDMASTER VALUES (7, 'MASTER/1')")
-            conn.execute("INSERT INTO ZASSET VALUES (?, 'harbour.heic', 'B', 0, 'GUID/1', 0, 0, 0, 7)", (UUID,))
+            conn.execute("INSERT INTO ZASSET VALUES (?, 'harbour.heic', 'B', 0, 'GUID/1', 0, 0, 0, 7, NULL)", (UUID,))
         self.still, self.clip, self.poster = jpeg(1024, 768), (MP4, "video/mp4"), jpeg(320, 240)
         self.exports = []
 
@@ -63,7 +63,7 @@ class Library:
             raise self.clip
         return self.clip
 
-    def download_video_poster(self, record_name, library_scope):
+    def download_video_poster(self, record_name, library_scope, cloud_asset_guid):
         self.exports.append("poster")
         return self.poster
 
@@ -118,6 +118,15 @@ class TestExports:
         first = files.video(1)
         assert files.video(1) == first and first.read_bytes() == MP4 and first.suffix == ".mp4"
         assert library.exports == ["clip of MASTER/1"]
+
+    def test_one_edited_since_is_exported_anew(self, library, files):
+        as_taken = files.picture(1)
+        library.still = jpeg(600, 600)
+        library.change("ZADJUSTMENTTIMESTAMP = 814123970.03")
+        edited = files.picture(1)
+        assert edited != as_taken and edited.read_bytes() == library.still
+        library.change("ZADJUSTMENTTIMESTAMP = NULL")
+        assert files.picture(1) == as_taken, "the edit was taken back"
 
     def test_requests_that_come_together_make_one_export(self, library, files, monkeypatch):
         asked, go = [], threading.Event()

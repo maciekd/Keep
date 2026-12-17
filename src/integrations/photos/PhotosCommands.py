@@ -188,7 +188,7 @@ class PhotosCommands(CommandSet):
                 if not downloaded:
                     return None, "video_extract_failed"
                 return MediaPayload(downloaded[0], caption, uuid, "video",
-                                    thumbnail=cls._video_poster(record_name, library_scope or 0) if poster else None), None
+                                    thumbnail=cls._video_poster(record_name, library_scope or 0, cloud_asset_guid) if poster else None), None
 
             jpeg_bytes = PhotoProcessor._get_image_bytes(
                 directory,
@@ -208,11 +208,12 @@ class PhotosCommands(CommandSet):
                 own_connection.close()
 
     @staticmethod
-    def _video_poster(record_name: str, library_scope: int) -> Optional[bytes]:
+    def _video_poster(record_name: str, library_scope: int, cloud_asset_guid: Optional[str]) -> Optional[bytes]:
         """The clip's poster frame for the chat thumbnail; a missing one only costs the preview."""
         from integrations.photos.ICloudPhotoDownloader import ICloudPhotoDownloader
         try:
-            poster = ICloudPhotoDownloader.get_instance().download_video_poster(record_name, library_scope)
+            poster = ICloudPhotoDownloader.get_instance().download_video_poster(
+                record_name, library_scope, cloud_asset_guid=cloud_asset_guid)
         except Exception as e:
             trace(f"show_photo: poster frame for {record_name} failed: {e}")
             return None

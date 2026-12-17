@@ -1091,9 +1091,11 @@ class PhotoProcessor:
         original_path = os.path.join(PHOTOS_ORIGINALS_DIR, row["directory"], row["filename"])
         placeholder = self._icloud_placeholder_type(original_path)
 
-        jpeg_bytes = None
-        if placeholder:
-
+        edited = self._is_edited(row["filename"])
+        jpeg_bytes = self._edited_bytes(row["filename"], asset_guid, row.get("library_scope") or 0) if edited else None
+        if jpeg_bytes is None and placeholder:
+            if edited:
+                trace(f"Photos: describing {uuid} as it was taken")
             try:
                 jpeg_bytes = self._try_icloud_download(row)
             except CorruptImageError as e:
@@ -1252,7 +1254,9 @@ class PhotoProcessor:
         download of the original into the library — those are hundreds of MB."""
         uuid = row["uuid"]
         original_path = os.path.join(PHOTOS_ORIGINALS_DIR, row["directory"], row["filename"])
-        if PhotoProcessor._icloud_placeholder_type(original_path) is None:
+        if PhotoProcessor._is_edited(row["filename"]):
+            trace(f"Photos: video {uuid} is edited, using an iCloud rendition")
+        elif PhotoProcessor._icloud_placeholder_type(original_path) is None:
             size = os.path.getsize(original_path)
             if size <= max_bytes:
                 fine(f"Photos: video {uuid} original is local and fits ({size / 1024 / 1024:.1f} MB)")
@@ -1480,9 +1484,67 @@ class PhotoProcessor:
                                                cloud_asset_guid=cloud_asset_guid, library_scope=library_scope or 0)
 
     @staticmethod
+    def _resource(kind: str, name: str) -> str:
+        return os.path.join(os.path.dirname(PHOTOS_ORIGINALS_DIR), "resources", kind, name[0], name)
+
+    @staticmethod
+    def _is_edited(filename: str) -> bool:
+        """The library keeps the recipe of an edit for every edited asset, and for no other, also
+        when neither the original nor the result is on this Mac."""
+        return os.path.exists(PhotoProcessor._resource("renders", f"{os.path.splitext(filename)[0]}.plist"))
+
+    @staticmethod
+    def _edited_bytes(filename: str, cloud_asset_guid: Optional[str], library_scope: int = 0) -> Optional[bytes]:
+        """An edited photo as edited: the library's own render, iCloud's, or the library's 768 px JPEG."""
+        uuid = os.path.splitext(filename)[0]
+        try:
+            for suffix in ("heic", "jpeg"):
+                render = PhotoProcessor._resource("renders", f"{uuid}_1_201_a.{suffix}")
+                if PhotoProcessor._icloud_placeholder_type(render) is None:
+                    fine(f"Photos: {uuid} is edited, taking the library's render")
+                    return PhotoProcessor._as_jpeg(render)
+            if cloud_asset_guid:
+                from .ICloudPhotoDownloader import ICloudPhotoDownloader
+                try:
+                    jpeg_bytes = ICloudPhotoDownloader.get_instance().download_photo_bytes(cloud_asset_guid, library_scope)
+                except Exception as e:
+                    trace(f"Photos: no edited version of {uuid} from iCloud: {e}")
+                    jpeg_bytes = None
+                if jpeg_bytes:
+                    fine(f"Photos: {uuid} is edited, taking iCloud's render")
+                    return jpeg_bytes
+            large = PhotoProcessor._resource("derivatives", f"{uuid}_1_105_c.jpeg")
+            if PhotoProcessor._icloud_placeholder_type(large) is None:
+                fine(f"Photos: {uuid} is edited, taking the library's own JPEG")
+                return PhotoProcessor._as_jpeg(large)
+        except Exception as e:
+            error(f"Photos: reading the edited version of {uuid} failed: {e}")
+            return None
+        info(f"Photos: the edited version of {uuid} cannot be had")
+        return None
+
+    @staticmethod
+    def _as_jpeg(path: str) -> bytes:
+        """Any format Photos keeps as a JPEG of at most 1024 px, through sips."""
+        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            subprocess.run(["sips", "-s", "format", "jpeg", path, "--out", tmp_path, "-Z", "1024"],
+                           capture_output=True, timeout=30, check=True)
+            with open(tmp_path, "rb") as f:
+                return f.read()
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+    @staticmethod
     def _get_image_bytes(directory: str, filename: str,
                          cloud_master_guid: str = None, cloud_asset_guid: str = None,
                          library_scope: int = 0) -> Optional[bytes]:
+        """The photo as Photos shows it, a JPEG of 1024 px. An edited one is never handed out as it
+        was taken: what was cropped away may have been cropped for a reason."""
+        if PhotoProcessor._is_edited(filename):
+            return PhotoProcessor._edited_bytes(filename, cloud_asset_guid, library_scope)
         try:
             original_path = os.path.join(PHOTOS_ORIGINALS_DIR, directory, filename)
             placeholder = PhotoProcessor._icloud_placeholder_type(original_path)
@@ -1517,19 +1579,7 @@ class PhotoProcessor:
                     trace(f"Photos: export — photo still not local after download attempts: {filename}")
                     return None
 
-            # Convert and resize all formats to JPEG via sips
-            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
-                tmp_path = tmp.name
-            try:
-                subprocess.run(
-                    ["sips", "-s", "format", "jpeg", original_path, "--out", tmp_path, "-Z", "1024"],
-                    capture_output=True, timeout=30, check=True,
-                )
-                with open(tmp_path, "rb") as f:
-                    return f.read()
-            finally:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
+            return PhotoProcessor._as_jpeg(original_path)
 
         except Exception as e:
             error(f"Photos: image extraction failed: {e}")

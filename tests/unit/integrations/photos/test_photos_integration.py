@@ -1,9 +1,11 @@
 import json
+import os
 import sqlite3
 import sys
 import threading
 import time
 import types
+from types import SimpleNamespace
 from unittest.mock import Mock, patch, MagicMock
 
 import pytest
@@ -1255,6 +1257,59 @@ class TestGetImageBytesICloudFallback:
 
         MockDL.get_instance.return_value.download_photo_bytes.assert_not_called()
         assert result is None
+
+
+@pytest.mark.unit
+class TestAnEditedPhoto:
+    """Handed out as Photos shows it. The paths are a contract with the Photos app's library."""
+
+    @pytest.fixture
+    def library(self, tmp_path, monkeypatch, bsd_lstat):
+        from integrations.photos.PhotoProcessor import PhotoProcessor
+
+        def put(path, data=b"x" * 5000):
+            path = tmp_path / path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        monkeypatch.setattr("integrations.photos.PhotoProcessor.PHOTOS_ORIGINALS_DIR", str(tmp_path / "originals"))
+        monkeypatch.setattr(PhotoProcessor, "_as_jpeg", staticmethod(lambda path: os.path.relpath(path, tmp_path).encode()))
+        put("originals/B/B1.heic")
+        put("resources/renders/B/B1.plist", b"recipe")
+        with patch('integrations.photos.ICloudPhotoDownloader.ICloudPhotoDownloader.get_instance') as cloud:
+            cloud.return_value.download_photo_bytes.side_effect = {"ASSET": b"as edited", "MASTER": b"as taken"}.get
+            yield SimpleNamespace(put=put, download=cloud.return_value.download_photo_bytes,
+                                  clip=cloud.return_value.download_video_bytes)
+
+    @staticmethod
+    def picture(filename="B1.heic"):
+        from integrations.photos.PhotoProcessor import PhotoProcessor
+        return PhotoProcessor._get_image_bytes("B", filename, cloud_master_guid="MASTER", cloud_asset_guid="ASSET")
+
+    def test_comes_from_icloud_though_the_original_is_on_the_mac(self, library):
+        assert self.picture() == b"as edited"
+
+    def test_is_the_librarys_render_where_there_is_one(self, library):
+        library.put("resources/renders/B/B1_1_201_a.heic")
+        assert self.picture() == b"resources/renders/B/B1_1_201_a.heic"
+        library.download.assert_not_called()
+
+    def test_is_never_the_original_without_icloud(self, library):
+        library.download.side_effect = lambda guid, scope: None
+        assert self.picture() is None
+        library.put("resources/derivatives/B/B1_1_105_c.jpeg")
+        assert self.picture() == b"resources/derivatives/B/B1_1_105_c.jpeg"
+
+    def test_one_that_is_not_edited_is_the_original(self, library):
+        library.put("originals/B/B2.heic")
+        assert self.picture("B2.heic") == b"originals/B/B2.heic"
+        library.download.assert_not_called()
+
+    def test_a_clip_is_not_read_from_its_original(self, library):
+        from integrations.photos.PhotoProcessor import PhotoProcessor
+        library.put("originals/B/B1.mov")
+        row = {"uuid": "B1", "directory": "B", "filename": "B1.mov", "cloud_master_guid": "MASTER", "cloud_asset_guid": "ASSET"}
+        library.clip.return_value = (b"trimmed", "video/mp4")
+        assert PhotoProcessor._get_video_bytes(row, 10_000) == (b"trimmed", "video/mp4")
 
 
 # ---------------------------------------------------------------------------

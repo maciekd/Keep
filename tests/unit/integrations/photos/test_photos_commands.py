@@ -504,7 +504,7 @@ class TestPreparePhotoSendPayload:
         assert payload == MediaPayload(b"mp4", "Frances sings", "LOCAL-UUID", "video", thumbnail=b"jpg")
         downloader.download_video_bytes.assert_called_once_with("master-guid", 15, max_bytes=PhotosCommands.TELEGRAM_VIDEO_MAX_BYTES,
                                                                 cloud_asset_guid="asset-guid")
-        downloader.download_video_poster.assert_called_once_with("master-guid", 15)
+        downloader.download_video_poster.assert_called_once_with("master-guid", 15, cloud_asset_guid="asset-guid")
 
     def test_video_sent_without_thumbnail_when_poster_fails(self, commands_instance):
         payload, err, _ = self._video_payload(commands_instance, downloader_result=(b"mp4", "video/mp4"),

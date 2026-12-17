@@ -117,6 +117,9 @@ as the cameras have one.
     has is None, and its tile stays a grey square — and so is one hidden or deleted in Photos
     since it was indexed, though its files may still be there.
   - `picture` takes the larger JPEG when there is one and exports only when there is not.
+  - An edited photo or clip is exported as edited. iCloud keeps the edit on the `CPLAsset` record and
+    the photo as taken on the `CPLMaster`; that one is never handed out for an edited photo. An
+    export is named by the edit's time too, so a new edit makes a new one.
   - Exports are kept in a folder under `CACHE_DIR`, the oldest dropped above 500 MB. A video player
     asks for one clip in many byte ranges, and each would otherwise be a download from iCloud. A lock
     per photo makes requests that arrive together wait for one export. One that failed is not

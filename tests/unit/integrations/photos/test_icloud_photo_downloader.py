@@ -637,11 +637,11 @@ class TestDownloadVideoBytes:
         with pytest.raises(NoVideoRenditionError) as exc:
             downloader.download_video_bytes("GUID-NOVID", cloud_asset_guid="ASSET-NOVID")
 
-        assert exc.value.record_names == ["GUID-NOVID", "ASSET-NOVID"]
+        assert exc.value.record_names == ["ASSET-NOVID", "GUID-NOVID"]
         looked_up = [json.loads(c.kwargs["data"])["records"][0]["recordName"]
                      for c in downloader._session.post.call_args_list]
         # Each record is tried in both zones (an empty hit does not end the search) before the next.
-        assert looked_up == ["GUID-NOVID", "GUID-NOVID", "ASSET-NOVID", "ASSET-NOVID"]
+        assert looked_up == ["ASSET-NOVID", "ASSET-NOVID", "GUID-NOVID", "GUID-NOVID"]
         downloader._session.get.assert_not_called()
         assert downloader._ready is True
 
@@ -656,25 +656,36 @@ class TestDownloadVideoBytes:
                      for c in downloader._session.post.call_args_list}
         assert looked_up == {"GUID-NOVID"}
 
+    def _serve(self, downloader, records: dict):
+        """CloudKit holding *records* (name -> fields) in every zone; the names looked up, in order."""
+        looked_up = []
+
+        def lookup(url, data, headers):
+            name = json.loads(data)["records"][0]["recordName"]
+            looked_up.append(name)
+            if name in records:
+                return self._lookup_response(records[name])
+            return Mock(status_code=200, json=lambda: {"records": [{"serverErrorCode": "NOT_FOUND"}]})
+        downloader._session.post.side_effect = lookup
+        downloader._session.get.side_effect = lambda url, **kwargs: Mock(
+            status_code=200, iter_content=lambda chunk_size: [url.encode() * 10])
+        return looked_up
+
     @pytest.mark.unit
-    def test_slomo_renditions_come_from_the_asset_record(self, downloader):
-        """A slo-mo master carries only the original and the posters; the renditions are on the asset."""
-        master_only_original = self._lookup_response({"resOriginalRes": {"value": {"downloadURL": "https://cdn/orig", "size": 800_000_000}}})
-        downloader._session.post.side_effect = [
-            master_only_original,
-            self._lookup_response({**_rendition("resVidMed", 4_000_000), **_rendition("resVidSmall", 1_000_000)}),
-        ]
-        get_resp = Mock()
-        get_resp.status_code = 200
-        get_resp.iter_content.return_value = [b"s" * 200]
-        downloader._session.get.return_value = get_resp
+    def test_a_trimmed_or_slowed_clip_comes_from_the_asset_record(self, downloader):
+        """The master keeps the clip as it was taken, renditions and all."""
+        looked_up = self._serve(downloader, {"MASTER": _rendition("resVidMed", 9_000_000),
+                                             "ASSET": _rendition("resVidSmall", 1_000_000)})
+        data, _ = downloader.download_video_bytes("MASTER", cloud_asset_guid="ASSET")
+        assert b"resVidSmall" in data and looked_up == ["ASSET"]
 
-        assert downloader.download_video_bytes("MASTER-SLOMO", cloud_asset_guid="ASSET-SLOMO") == (b"s" * 200, "video/mp4")
-
-        looked_up = [json.loads(c.kwargs["data"])["records"][0]["recordName"]
-                     for c in downloader._session.post.call_args_list]
-        assert looked_up == ["MASTER-SLOMO", "ASSET-SLOMO"]
-        downloader._session.get.assert_called_once_with("https://cdn/resVidMed.bin", timeout=120, stream=True)
+    @pytest.mark.unit
+    @pytest.mark.parametrize("asset", [{"ASSET": {}}, {}, {"ASSET": _rendition("resVidMed", 90_000_000)}],
+                             ids=["not edited", "no such record", "its edit is too large"])
+    def test_the_master_serves_where_the_asset_record_does_not(self, downloader, asset):
+        self._serve(downloader, {"MASTER": _rendition("resVidSmall", 1_000_000)} | asset)
+        data, _ = downloader.download_video_bytes("MASTER", max_bytes=20_000_000, cloud_asset_guid="ASSET")
+        assert b"resVidSmall" in data
 
     @pytest.mark.unit
     def test_asset_guid_equal_to_master_is_not_looked_up_twice(self, downloader):
