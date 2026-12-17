@@ -34,7 +34,7 @@ You own it. Keep runs on your Mac or Linux machine, on a [local model](docs/loca
 </table>
 
 ## Try it out!
-You can have Keep running in minutes:
+You can have Keep running in minutes on your Mac or Linux machine:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/maciekd/Keep/release/install.sh | bash
 ```
