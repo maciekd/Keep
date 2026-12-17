@@ -6,7 +6,8 @@ assistant's own search, unchanged: its `SEARCH_LIMIT` best in the range are the 
 any one word of a question makes a match and all of them by date would bury the photo that was meant.
 
 The takes of one motif are one entry in every list: the best of them, with how many there are as
-`alike`. `alike()` is all of them, for the strip under an opened photo.
+`alike`. `alike()` is all of them, for the strip under an opened photo. A take the user marked as a
+favorite goes before any other, whatever the scores say.
 
 Where there is nothing to show, `state` says why and `text` says it in words. The fields are a
 contract with the apps. Everybody who uses the app sees the photos; only turning them on is the
@@ -62,28 +63,31 @@ class PhotosView:
             return page
         days = RANGE_DAYS[span]
         since = None if days is None else time.time() - days * 86400
-        question = question.strip()
+        question, favorites = question.strip(), self._favorites()
         if question and question != "*":
-            rows = self._found(question, order, since)
+            rows = self._found(question, order, since, favorites)
         else:
             size = min(limit, MAX_PAGE) if limit > 0 else PAGE
             # One more than the page: whether there is a next one.
-            rows = FloxyDatabase.get_instance().get_motifs_paginated(offset, size + 1, BROWSED_BY[order], COVERED_BY[order], since)
+            rows = FloxyDatabase.get_instance().get_motifs_paginated(
+                offset, size + 1, BROWSED_BY[order], COVERED_BY[order], since, favorites)
             if len(rows) > size:
                 rows, page["next"] = rows[:size], offset + size
-        page["photos"] = [self._photo(row) for row in rows]
+        page["photos"] = [self._photo(row, favorites) for row in rows]
         # What was asked for is the user's own and stays out of the log.
         trace(f"Photos view: {len(rows)} photo(s) " + ("found" if question else f"from {offset}")
               + f", {order}, range {span}" + (", more left" if page["next"] is not None else ""))
         return page
 
     def alike(self, photo_id: int, order: str = NEW) -> list[dict]:
-        """The takes of the photo's motif, itself among them, best first; none of one that is not indexed."""
+        """The takes of the photo's motif, itself among them, the favorites first and then best first;
+        none of one that is not indexed."""
         if PhotoLibrary.current() is None:
             return []
-        rows = FloxyDatabase.get_instance().get_motif_photos(photo_id, COVERED_BY[order])
+        favorites = self._favorites()
+        rows = FloxyDatabase.get_instance().get_motif_photos(photo_id, COVERED_BY[order], favorites)
         trace(f"Photos view: {len(rows)} take(s) of the motif of {photo_id}, {order}")
-        return [self._photo(row) for row in rows]
+        return [self._photo(row, favorites) for row in rows]
 
     def thumbnail(self, photo_id: int) -> Optional[Path]:
         library = PhotoLibrary.current()
@@ -98,9 +102,15 @@ class PhotosView:
         return library.video(photo_id) if self._is_video(row) else library.picture(photo_id)
 
     @staticmethod
-    def _found(question: str, order: str, since: Optional[float]) -> list[dict]:
+    def _favorites() -> set[str]:
+        library = PhotoLibrary.current()
+        return library.favorites() if library else set()
+
+    @staticmethod
+    def _found(question: str, order: str, since: Optional[float], favorites: set[str]) -> list[dict]:
         """The search has no range, so with one it is asked for everything and cut afterwards. A
-        motif is the first of its takes the search names."""
+        motif stands where the first of its takes the search names does, and is that take or the
+        first favorite among those it names."""
         database = FloxyDatabase.get_instance()
         limit = SEARCH_LIMIT * TAKES_SEARCHED if since is None else database.get_photo_count()
         rows = database.search_photos(question, limit=limit, sort_by=SEARCHED_BY[order])
@@ -109,7 +119,9 @@ class PhotosView:
         entries = {}
         for row in rows:
             row["motif"], row["alike"] = motifs.get(row["id"], (row["id"], 1))
-            entries.setdefault(row["motif"], row)
+            first = entries.setdefault(row["motif"], row)
+            if row["asset_guid"] in favorites and first["asset_guid"] not in favorites:
+                entries[row["motif"]] = row
         rows = list(entries.values())[:SEARCH_LIMIT]
         if order == NEW:
             rows.sort(key=lambda row: row["creation_date"], reverse=True)
@@ -135,9 +147,10 @@ class PhotosView:
         return (row["photo_type"] or "").startswith("video") or bool(row["duration_seconds"])
 
     @classmethod
-    def _photo(cls, row: dict) -> dict:
+    def _photo(cls, row: dict, favorites: set[str]) -> dict:
         video = cls._is_video(row)
         passed_over = row["photo_type"] == "skipped"
         return {"id": row["id"], "kind": "video" if video else "photo", "at": row["creation_date"],
                 "seconds": row["duration_seconds"] if video else None, "motif": row["motif"], "alike": row["alike"],
+                "favorite": row["asset_guid"] in favorites,
                 "caption": "" if passed_over else mask_for_display(row["short_description"])}

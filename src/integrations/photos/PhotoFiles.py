@@ -111,6 +111,18 @@ class PhotoFiles:
         paths = {guid: PhotoFiles._derivative(THUMBNAIL_FILE, uuid) for guid, uuid in rows}
         return {guid: path for guid, path in paths.items() if path}
 
+    @staticmethod
+    def favorites() -> set[str]:
+        """Read from the library each time (3 ms for 88,000 assets), so a heart set or taken back is
+        seen at once; none when the library cannot be read."""
+        try:
+            with closing(sqlite3.connect(f"file:{PHOTOS_SQLITE_PATH}?mode=ro", uri=True)) as conn:
+                return {guid for (guid,) in conn.execute(
+                    "SELECT ZCLOUDASSETGUID FROM ZASSET WHERE ZFAVORITE = 1 AND ZCLOUDASSETGUID IS NOT NULL")}
+        except sqlite3.Error as e:
+            error(f"Photos: could not read the favorites: {e}")
+            return set()
+
     # --- The library ---------------------------------------------------------------------------
 
     @staticmethod

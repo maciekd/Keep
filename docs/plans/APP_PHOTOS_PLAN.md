@@ -20,7 +20,7 @@ the menu (`APP_MENU_PLAN.md`) where the library is looked through and searched d
 - A grid of square thumbnails, five across, newest first. It loads further as it is scrolled.
 - A video has its length in the corner of its tile.
 - **The takes of one motif are one tile**, in every order and in a search, with their number in the
-  corner (x3). Opened, they stand in a strip under the photo, best first; the one
+  corner (x3). A favorite has a heart in the other corner. Opened, they stand in a strip under the photo, best first; the one
   tapped takes the photo's place, and a swipe goes on to the next motif. See "Motifs" below.
 - A tap opens the photo in the viewer the chat uses (`MediaViewer`): pinch, swipe to the next, drag
   away, save and share. The thumbnail is there at once and the sharp picture replaces it.
@@ -99,6 +99,9 @@ library of 12,000 photos the first 100 by score were about 30 motifs.
 - The table `photo_motifs` holds the result. A photo not in it yet is a motif of its own.
 - The tile shows the motif's best photo by the order's score, by `pretty_score` in New, where its
   place is that of its latest take. In a search it is the best match, and the 200 count motifs.
+- **A favorite goes before any score**: marked with the heart in Photos, it stands for its motif and
+  is first in the strip; of several, the best. The motif keeps its place in the list. In a search
+  only a take the search found can stand for it.
 - A video is never folded, nor a photo the library has no thumbnail of.
 
 ## Step 1 — the contract
@@ -109,6 +112,8 @@ as the cameras have one.
 - **`src/assistant/integration/PhotoLibrary.py`** (new): what a photo library implements, and
   `current()`, the one that is on, found through `IntegrationMonitor.of_type`.
   Each answers with a file's path, so a player's byte range never reads a whole clip.
+  - `favorites()` — the asset guids marked as a favorite. Nothing of it is stored: `Photos.sqlite`
+    answers in 3 ms, so each list asks, and a heart set or taken back is seen at once
   - `thumbnail(photo_id)` — the small JPEG, or None
   - `picture(photo_id)` — the large one, or None
   - `video(photo_id)` — the clip's MP4, or None
@@ -151,7 +156,7 @@ In `interfaces/app/routes.py`, off the event loop. Their fields are a contract w
 | `state` | `ok`, `off`, `mac_only`, `empty` |
 | `text` | what the tab says in any state but `ok`, in the server's words |
 | `ask` | the question the set-up button puts in the composer. Sent when the state is `off`, and only to a device of the owner's |
-| `photos` | the page: `id`, `kind` (`photo`, `video`), `at`, `seconds` (a video's), `caption`, `motif` (the same for all its takes), `alike` (how many it has, 1 for most), `thumb` and `url` (the two routes below) |
+| `photos` | the page: `id`, `kind` (`photo`, `video`), `at`, `seconds` (a video's), `caption`, `motif` (the same for all its takes), `alike` (how many it has, 1 for most), `favorite`, `thumb` and `url` (the two routes below) |
 | `next` | the offset of the next page, null at the end and for a search |
 
 A page is 100 photos. An unknown `sort` or `range`, or an offset that is no number, is a 400.

@@ -75,7 +75,7 @@ class TestAPage:
         assert status == 200 and "no-store" in headers["Cache-Control"]
         assert set(page) == {"state", "text", "ask", "photos", "next"}
         [photo] = page["photos"]
-        assert set(photo) == {"id", "kind", "at", "seconds", "caption", "motif", "alike", "thumb", "url"}
+        assert set(photo) == {"id", "kind", "at", "seconds", "caption", "motif", "alike", "favorite", "thumb", "url"}
         assert (photo["kind"], photo["thumb"], photo["url"]) == ("video", "/app/photos/1/thumb", "/app/photos/1/file")
 
     def test_the_order_the_question_and_the_page_are_the_requests(self, app, database):

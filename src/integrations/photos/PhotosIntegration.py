@@ -205,6 +205,9 @@ class PhotosIntegration(Integration, Feed, PhotoLibrary):
 
     # --- PhotoLibrary -------------------------------------------------------------------------
 
+    def favorites(self) -> set[str]:
+        return self._files.favorites()
+
     def thumbnail(self, photo_id: int) -> Optional[Path]:
         return self._files.thumbnail(photo_id)
 

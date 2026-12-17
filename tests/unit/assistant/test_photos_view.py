@@ -18,8 +18,9 @@ DAY = 86400
 
 
 class Album(Integration, PhotoLibrary):
-    """A photo library that says which of its three answers it was asked for."""
+    """A photo library that says which of its files it was asked for."""
     is_on = True
+    hearts = ()
     mac_only = True
     name = "Album"
     config_keys = []
@@ -30,6 +31,9 @@ class Album(Integration, PhotoLibrary):
 
     def check_health(self):
         return True
+
+    def favorites(self):
+        return {f"GUID/{name}" for name in self.hearts}
 
     def thumbnail(self, photo_id):
         return f"thumbnail {photo_id}"
@@ -163,6 +167,31 @@ class TestTheTakesOfOneMotif:
         assert captions(self.last, "family") == ["harbour 2", "harbour 3", "harbour 1"]
         assert captions(self.fence, "pretty") == ["fence"]
         assert captions(self.last + 100, "pretty") == []
+
+    def test_a_favorite_stands_for_them_whatever_the_scores_say(self, monkeypatch):
+        monkeypatch.setattr(Album, "hearts", ("harbour 3",))
+        for order in ("new", "pretty", "family"):
+            page = PhotosView().page(order=order)
+            assert [(photo["caption"], photo["favorite"]) for photo in page["photos"]] == [
+                ("harbour 3", True), ("fence", False)], order
+        takes = PhotosView().alike(self.first, "pretty")
+        assert [(take["caption"], take["favorite"]) for take in takes] == [
+            ("harbour 3", True), ("harbour 1", False), ("harbour 2", False)]
+
+    def test_of_several_favorites_it_is_the_best(self, monkeypatch):
+        monkeypatch.setattr(Album, "hearts", ("harbour 2", "harbour 3"))
+        assert names(PhotosView().page(order="pretty")) == ["harbour 3", "fence"]
+        assert names(PhotosView().page(order="family")) == ["harbour 2", "fence"]
+
+    def test_a_favorite_keeps_the_motifs_place(self, monkeypatch):
+        """The motif is first by its prettiest take, though the favorite is less pretty than the fence."""
+        monkeypatch.setattr(Album, "hearts", ("harbour 2",))
+        assert names(PhotosView().page(order="pretty")) == ["harbour 2", "fence"]
+
+    def test_a_question_shows_a_favorite_only_if_it_is_found(self, database, monkeypatch):
+        monkeypatch.setattr(Album, "hearts", ("harbour 1", "harbour 4"))
+        database.set_photo_motifs({add(database, "harbour 4", 0.5): self.first})     # no boats on it
+        assert names(PhotosView().page("boats")) == ["harbour 1"]
 
 
 @pytest.mark.unit

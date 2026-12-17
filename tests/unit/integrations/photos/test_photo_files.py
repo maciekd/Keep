@@ -35,10 +35,10 @@ class Library:
         self.database.parent.mkdir(parents=True)
         with sqlite3.connect(self.database) as conn:
             conn.execute("CREATE TABLE ZASSET (ZUUID, ZFILENAME, ZDIRECTORY, ZKIND, ZCLOUDASSETGUID, ZLIBRARYSCOPE, "
-                         "ZHIDDEN, ZTRASHEDSTATE, ZMASTER, ZADJUSTMENTTIMESTAMP)")
+                         "ZHIDDEN, ZTRASHEDSTATE, ZMASTER, ZADJUSTMENTTIMESTAMP, ZFAVORITE)")
             conn.execute("CREATE TABLE ZCLOUDMASTER (Z_PK, ZCLOUDMASTERGUID)")
             conn.execute("INSERT INTO ZCLOUDMASTER VALUES (7, 'MASTER/1')")
-            conn.execute("INSERT INTO ZASSET VALUES (?, 'harbour.heic', 'B', 0, 'GUID/1', 0, 0, 0, 7, NULL)", (UUID,))
+            conn.execute("INSERT INTO ZASSET VALUES (?, 'harbour.heic', 'B', 0, 'GUID/1', 0, 0, 0, 7, NULL, 0)", (UUID,))
         self.still, self.clip, self.poster = jpeg(1024, 768), (MP4, "video/mp4"), jpeg(320, 240)
         self.exports = []
 
@@ -97,6 +97,15 @@ class TestTheLibrarysOwnFiles:
     def test_the_larger_picture(self, library, files):
         own = library.put(f"resources/derivatives/B/{UUID}_1_105_c.jpeg")
         assert files.picture(1) == own and library.exports == []
+
+
+@pytest.mark.unit
+def test_the_favorites_are_the_librarys_of_this_moment(library, files):
+    assert files.favorites() == set()
+    library.change("ZFAVORITE = 1")
+    assert files.favorites() == {"GUID/1"}
+    library.database.unlink()
+    assert files.favorites() == set()
 
 
 @pytest.mark.unit

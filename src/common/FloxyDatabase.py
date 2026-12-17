@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 import threading
 import time
-from typing import Optional, List, Tuple, Callable
+from typing import Optional, List, Tuple, Callable, Iterable
 
 import re
 
@@ -1305,10 +1305,11 @@ class FloxyDatabase:
     # --- Motifs: the takes of one picture, folded into one (integrations/photos/PhotoMotifs.py) ---
 
     def get_motifs_paginated(self, offset: int, limit: int, sort_by: str, cover_by: str,
-                             since: Optional[float] = None) -> List[dict]:
+                             since: Optional[float] = None, favorites: Iterable[str] = ()) -> List[dict]:
         """A page of the index with one photo for each motif, highest first: its best by *cover_by*,
-        in the place of its best by *sort_by*. Each row has its `motif` and, as `alike`, how many
-        photos that has. With *since*, the motifs with a photo taken from then on."""
+        one of the *favorites* (asset guids) before any other, in the place of its best by *sort_by*.
+        Each row has its `motif` and, as `alike`, how many photos that has. With *since*, the motifs
+        with a photo taken from then on."""
         if not {sort_by, cover_by} <= self.PHOTO_SORT_COLUMNS:
             raise ValueError(f"no such order: {sort_by}, {cover_by}")
         with self.lock:
@@ -1318,18 +1319,19 @@ class FloxyDatabase:
                     return [dict(row) for row in conn.execute(f'''
                         WITH takes AS (
                             SELECT p.id, p.creation_date, p.{sort_by} AS place, p.{cover_by} AS cover,
+                                   p.asset_guid IN (SELECT value FROM json_each(?4)) AS favorite,
                                    coalesce(m.motif, p.id) AS motif
                             FROM photos p LEFT JOIN photo_motifs m ON m.photo_id = p.id),
                         ranked AS (
                             SELECT id, motif, creation_date AS taken,
                                    MAX(place) OVER whole AS place, MAX(creation_date) OVER whole AS latest,
                                    COUNT(*) OVER whole AS alike,
-                                   ROW_NUMBER() OVER (PARTITION BY motif ORDER BY cover DESC, creation_date DESC, id DESC) AS nth
+                                   ROW_NUMBER() OVER (PARTITION BY motif ORDER BY favorite DESC, cover DESC, creation_date DESC, id DESC) AS nth
                             FROM takes WINDOW whole AS (PARTITION BY motif))
                         SELECT p.*, r.motif, r.alike FROM ranked r JOIN photos p ON p.id = r.id
                         WHERE r.nth = 1 AND (?1 IS NULL OR r.latest >= ?1)
                         ORDER BY r.place DESC, r.taken DESC, r.id DESC LIMIT ?2 OFFSET ?3
-                    ''', (since, limit, offset))]
+                    ''', (since, limit, offset, json.dumps(list(favorites))))]
             except sqlite3.Error as e:
                 error(f"Error getting paginated motifs: {e}")
                 return []
@@ -1348,9 +1350,9 @@ class FloxyDatabase:
                 error(f"Error reading motif sizes: {e}")
                 return {}
 
-    def get_motif_photos(self, photo_id: int, sort_by: str) -> List[dict]:
-        """Every photo of the motif *photo_id* is in, itself included, best first, each with the
-        `motif` and the `alike` of `get_motifs_paginated`."""
+    def get_motif_photos(self, photo_id: int, sort_by: str, favorites: Iterable[str] = ()) -> List[dict]:
+        """Every photo of the motif *photo_id* is in, itself included, the *favorites* first and then
+        best first, each with the `motif` and the `alike` of `get_motifs_paginated`."""
         if sort_by not in self.PHOTO_SORT_COLUMNS:
             raise ValueError(f"no such order: {sort_by}")
         with self.lock:
@@ -1363,8 +1365,9 @@ class FloxyDatabase:
                         WHERE p.id = ?1 OR p.id IN (
                             SELECT photo_id FROM photo_motifs
                             WHERE motif = (SELECT motif FROM photo_motifs WHERE photo_id = ?1))
-                        ORDER BY p.{sort_by} DESC, p.creation_date DESC, p.id DESC
-                    ''', (photo_id,))]
+                        ORDER BY p.asset_guid IN (SELECT value FROM json_each(?2)) DESC,
+                                 p.{sort_by} DESC, p.creation_date DESC, p.id DESC
+                    ''', (photo_id, json.dumps(list(favorites))))]
             except sqlite3.Error as e:
                 error(f"Error reading the photos of a motif: {e}")
                 return []

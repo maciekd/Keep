@@ -1,8 +1,8 @@
 """The photo library contract: the files behind the photos Keep has indexed, for the app's Photos tab.
 
 The index itself (what is on a photo, its scores, the search) is the database's; what a library
-adds is the bytes, by the index's photo id. The library is always an Integration too, and the one
-that is on is found through `current()`, never by its folder's name. Every answer is a file on
+adds is the bytes, by the index's photo id, and which photos are favorites as it stands now. The library is always an Integration too, and the one
+that is on is found through `current()`, never by its folder's name. Every file is one on
 disk: a player asks for a clip in many byte ranges, and none of them may read the whole of it."""
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -17,8 +17,13 @@ EXPORTS_DIR = CACHE_DIR / "photo_exports"
 
 
 class PhotoLibrary(ABC):
-    """What the integration that owns the photos implements. Each may take as long as a download
+    """What the integration that owns the photos implements. A file may take as long as a download
     does, and is None for a photo the library does not have (any more) or cannot get at."""
+
+    @abstractmethod
+    def favorites(self) -> set[str]:
+        """The asset guids of what the user marked as a favorite. Asked for every list, so it is quick."""
+        ...
 
     @abstractmethod
     def thumbnail(self, photo_id: int) -> Optional[Path]:
