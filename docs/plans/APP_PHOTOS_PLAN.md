@@ -20,8 +20,9 @@ the menu (`APP_MENU_PLAN.md`) where the library is looked through and searched d
 - A grid of square thumbnails, five across, newest first. It loads further as it is scrolled.
 - A video has its length in the corner of its tile.
 - **The takes of one motif are one tile**, in every order and in a search, with their number in the
-  corner (x3). A favorite has a heart in the other corner. Opened, they stand in a strip under the photo, best first; the one
-  tapped takes the photo's place, and a swipe goes on to the next motif. See "Motifs" below.
+  corner (x3). A favorite has a heart in the other corner. Opened, a swipe goes
+  through them, the tile's photo first and then the best, and past the last to the next motif. They
+  also stand in a strip under the photo, to be tapped. See "Motifs" below.
 - A tap opens the photo in the viewer the chat uses (`MediaViewer`): pinch, swipe to the next, drag
   away, save and share. The thumbnail is there at once and the sharp picture replaces it.
 - A video opens on its own and is skipped when swiping between photos.
