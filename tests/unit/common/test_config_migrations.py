@@ -396,3 +396,20 @@ def test_the_launchers_import_chain_survives_a_config_that_needs_migrating(tmp_p
     # No monkeypatch reaches that interpreter: until 2026-12-03 its copy of the fixture went into
     # the install's cache/config-backups, one more with every run of the suite.
     assert len(list((tmp_path / "backups").iterdir())) == 1
+
+
+@pytest.mark.unit
+class TestBrowserApprovalKeyPlaces:
+    def test_the_key_at_the_end_of_the_file_with_nothing_hanging_on_it_moves_too(self, config_file):
+        config_file.write_text("role: server\napprove_guarded_commands: true\n")
+        ConfigMigrations.run(str(config_file))
+        assert _load(config_file) == {"role": "server", "ask_before_browser_actions": True}
+
+    @pytest.mark.xfail(strict=True, reason="migrate_browser_approval drops the comment hanging on the old key when the "
+                                           "new key is set already: the comment over the next section is lost")
+    def test_the_comment_over_the_next_section_stays_when_the_old_key_is_only_removed(self, config_file):
+        config_file.write_text("ask_before_browser_actions: true\napprove_guarded_commands: false\n\n"
+                               "# the vault\nvault:\n  key: real-passphrase\n")
+        ConfigMigrations.run(str(config_file))
+        assert "approve_guarded_commands" not in config_file.read_text()
+        assert "# the vault\nvault:" in config_file.read_text()

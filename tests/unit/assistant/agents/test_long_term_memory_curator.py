@@ -326,6 +326,15 @@ class TestCondensingPass:
         assert metadata['old_memory'] == loaded  # the append carry-over compares with the bank as loaded
         assert metadata['new_memory_size'] == len(memory)
 
+    def test_the_row_of_a_condensed_run_says_both_lengths_of_the_pass(self):
+        curated, condensed = _bank(int(MEMORY_WORD_LIMIT * 1.3)), _bank(MEMORY_WORD_LIMIT - 90)
+        curator = self._curator([f"<memory>{curated}</memory>", f"<section>{condensed}</section>"])
+        _, metadata = curator.curate_memory_with_data("the period's history", "", _bank(MEMORY_WORD_LIMIT - 100))
+        plain = LongTermMemoryCurator.completion_note({**metadata, 'condense': None})
+        told = set(LongTermMemoryCurator.completion_note(metadata).split("\n")) - set(plain.split("\n"))
+        line, = told
+        assert str(curator.word_count(curated)) in line and str(curator.word_count(condensed)) in line
+
     def test_a_loaded_bank_over_the_trigger_is_curated_as_it_is(self):
         # The curation sees the whole bank and is asked for no cut; the cut comes after
         oversize = _bank(int(MEMORY_WORD_LIMIT * 1.3))

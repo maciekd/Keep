@@ -217,3 +217,35 @@ class TestDroppedBlockGuard:
         shown = feed(processor, raw)
         assert shown == "" and processor.reply_cut
         assert processor.calls == [("load_toolkit", ["calendar"])]
+
+    def test_what_stood_before_the_run_of_blocks_is_shown_ran_and_kept_without_them(self, processor):
+        raw = "Let me look.\nturn_on(lamp)\n" + self.NAMELESS * (CommandProcessor.MAX_DROPPED_BLOCKS + 3) + "Booked."
+        shown = feed(processor, raw)
+        assert processor.reply_cut and processor.calls == [("turn_on", ["lamp"])]
+        assert "Let me look." in shown and "Booked." not in shown
+        kept = processor.kept_of(raw)
+        assert "turn_on(lamp)" in kept and "<invoke>" not in kept and "Booked." not in kept
+        assert "1 command" in processor.command_reply     # the model is told its real call ran
+
+    def test_real_calls_between_the_blocks_do_not_reset_the_count(self, processor):
+        allowance = CommandProcessor.MAX_DROPPED_BLOCKS
+        feed(processor, "".join(f"{self.NAMELESS}turn_on(lamp {i})\n" for i in range(allowance + 4)) + "Booked.")
+        assert processor.reply_cut
+        assert processor.calls == [("turn_on", [f"lamp {i}"]) for i in range(allowance)]
+
+    @pytest.mark.parametrize("name, junk", [
+        ("invoke", '<function_calls>\n<invoke>\n<parameter name="name">calendar</parameter>\n</invoke>\n</function_calls>\n'),
+        ("qwen", '<tool_call>\n<function>\n<parameter=name>\ncalendar\n</parameter>\n</function>\n</tool_call>\n')],
+        ids=["invoke", "qwen"])
+    def test_the_syntaxes_with_a_block_of_their_own_are_cut_at_the_same_block(self, name, junk):
+        from assistant.commands.formats.CommandFormats import CommandFormats
+        allowance = CommandProcessor.MAX_DROPPED_BLOCKS
+        for blocks, cut in ((allowance, False), (allowance + 5, True)):
+            processor = CommandProcessor(test_suite_mode=True)
+            processor.format = CommandFormats.BY_NAME[name](processor.possible_commands)
+            try:
+                shown = feed(processor, junk * blocks + "Booked.")
+                assert processor.reply_cut is cut and ("Booked." in shown) is not cut
+                assert (f"{allowance + 1} call blocks" in (processor.command_reply or "")) is cut
+            finally:
+                processor.kill()
