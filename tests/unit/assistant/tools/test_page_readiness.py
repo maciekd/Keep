@@ -540,6 +540,40 @@ class TestSearchFieldHint:
 
 
 @pytest.mark.unit
+class TestSnapshotKeepsCardAndCredentialValuesOut:
+    """Prod 2026-12-16: the snapshot after a checkout's fills printed the security code and the
+    expiry, into the LLM's context, the log and the history."""
+
+    FIELDS = {
+        "security code by label": {'tag': 'input', 'type': 'text', 'label': 'Security code', 'value': '737'},
+        "expiry by label": {'tag': 'input', 'type': 'text', 'label': 'Expiration date (MM / YY)', 'value': '12 / 29'},
+        "card field by hint": {'tag': 'input', 'type': 'tel', 'label': '', 'hint': 'f1 f1 cc-csc  ', 'value': '737'},
+        "password": {'tag': 'input', 'type': 'password', 'label': 'Lösenord', 'value': 'hunter2secret'},
+        "editable": {'tag': 'div', 'role': 'textbox', 'label': 'Card number', 'value': '4000 0000 0000 0002'},
+    }
+
+    def _line(self, rec):
+        return WebAccess.__new__(WebAccess)._format_snapshot_line(5, rec)
+
+    @pytest.mark.parametrize("rec", FIELDS.values(), ids=FIELDS)
+    def test_the_value_is_shown_as_its_length_alone(self, rec):
+        line = self._line(rec)
+        assert rec['value'] not in line
+        assert f"{len(rec['value'])} chars" in line and line.startswith('[5]')
+
+    @pytest.mark.parametrize("rec", [
+        {'tag': 'input', 'type': 'text', 'label': 'Förnamn', 'hint': 'given-name', 'value': 'Marcus'},
+        {'tag': 'div', 'role': 'textbox', 'label': 'Message', 'value': 'Hello Alice'},
+    ], ids=["input", "editable"])
+    def test_any_other_field_shows_its_value(self, rec):
+        assert repr(rec['value']) in self._line(rec)
+
+    def test_an_empty_card_field_reads_as_empty(self):
+        line = self._line({'tag': 'input', 'type': 'text', 'label': 'Security code', 'value': ''})
+        assert 'chars' not in line and 'value' not in line
+
+
+@pytest.mark.unit
 class TestUrlMismatchWarning:
 
     def test_urls_differ_on_path_change(self):

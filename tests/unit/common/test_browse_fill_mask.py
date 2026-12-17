@@ -227,10 +227,15 @@ class TestAnInvokeNamedInItsTag:
         from assistant.commands.formats.InvokeFormat import InvokeFormat
         assert InvokeFormat(["browse_act"]).extract_all(written) == [("browse_act", ["56=12/29; 57=737"])]
 
-    @pytest.mark.xfail(strict=True, reason="mask_fills knows an invoke by its name attribute alone: the typed values of "
-                                           "`<invoke browse_act>` and `<invoke_browse_act>` reach the log in the clear")
     @pytest.mark.parametrize("written", NAME_IN_THE_TAG.values(), ids=NAME_IN_THE_TAG)
     def test_its_typed_values_stay_out_of_the_log(self, written):
         masked = BrowseFillMask.mask_fills(f"Reply: {written}\nDone.")
         assert "737" not in masked and "12/29" not in masked
         assert masked.endswith("Done.")
+
+    @pytest.mark.parametrize("written", NAME_IN_THE_TAG.values(), ids=NAME_IN_THE_TAG)
+    def test_a_call_after_it_is_masked_too_and_another_command_stays_as_written(self, written):
+        other = '<invoke_web_search>\n<parameter name="query">ferry 7=9</parameter>\n</invoke_web_search>'
+        masked = BrowseFillMask.mask_fills(f"{other}\n{written}\n{written.replace('737', '858')}")
+        assert masked.startswith(other)
+        assert "737" not in masked and "858" not in masked

@@ -385,6 +385,25 @@ class TestCut:
         assert fmt.cut(text, 10) == text
         assert fmt.cut("No calls at all.", 10) == "No calls at all."
 
+    @pytest.mark.parametrize("opener, closer", [
+        (f"{INVOKE_OPEN} turn_on>", INVOKE_CLOSE),
+        (f"{INVOKE_OPEN}_turn_on>", "</invoke_turn_on>"),
+    ], ids=["bare name", "fused"])
+    def test_a_block_of_invokes_named_in_the_tag_is_cut_to_the_ones_that_ran(self, fmt, opener, closer):
+        invokes = "\n".join(f'{opener}\n{parameter("light_name", f"lamp {i}")}\n{closer}' for i in range(3))
+        kept = fmt.cut(f"{OPEN}\n{invokes}\n{CLOSE}\nDone.", 1)
+        assert [p for _, p in fmt.extract_all(kept)] == [["lamp 0"]]
+        assert kept.endswith(CLOSE) and "lamp 1" not in kept
+
+    def test_a_block_mixing_the_spellings_is_cut_where_the_count_ends(self, fmt):
+        invokes = "\n".join([
+            f'{INVOKE_OPEN} turn_on>\n{parameter("light_name", "lamp 0")}\n{INVOKE_CLOSE}',
+            f'{INVOKE_OPEN} name="turn_on">\n{parameter("light_name", "lamp 1")}\n{INVOKE_CLOSE}',
+            f'{INVOKE_OPEN}-turn_on>\n{parameter("light_name", "lamp 2")}\n</invoke-turn_on>',
+        ])
+        kept = fmt.cut(f"{OPEN}\n{invokes}\n{CLOSE}", 2)
+        assert [p for _, p in fmt.extract_all(kept)] == [["lamp 0"], ["lamp 1"]]
+
 
 class TestFusedInvoke:
     """Prod 2026-10-22 12:34: Opus joined the command name to the tag, `<invoke_load_toolkit>`,
@@ -444,3 +463,26 @@ class TestBareNameInvoke:
     def test_an_invoke_with_no_name_at_all_is_still_a_block_without_a_call(self, fmt):
         nameless = f'<invoke>\n{parameter("name", "calendar")}\n{INVOKE_CLOSE}'
         assert fmt.extract(nameless + "\nDone.") == (None, "\nDone.")
+
+
+class TestACallQuotedInAnotherInvokesValue:
+    """A value that quotes a whole invoke in another spelling than its own: the two patterns
+    scan apart, and the one inside was read as a second call and run."""
+
+    QUOTED = {
+        "bare name in fused": f'<invoke_turn_on>\n{parameter("light_name", f"Example {INVOKE_OPEN} turn_off>{INVOKE_CLOSE} lamp")}\n</invoke_turn_on>',
+        "named in fused": f'<invoke_turn_on>\n{parameter("light_name", f"""Example {INVOKE_OPEN} name="turn_off">{INVOKE_CLOSE} lamp""")}\n</invoke_turn_on>',
+        "fused in bare name": f'{INVOKE_OPEN} turn_on>\n{parameter("light_name", "Example <invoke_turn_off></invoke_turn_off> lamp")}\n{INVOKE_CLOSE}',
+    }
+
+    @pytest.mark.parametrize("written", QUOTED.values(), ids=QUOTED)
+    @pytest.mark.parametrize("wrapped", [False, True], ids=["alone", "in a block"])
+    def test_only_the_outer_call_is_read(self, fmt, written, wrapped):
+        text = f"{OPEN}\n{written}\n{CLOSE}" if wrapped else written
+        assert [name for name, _ in fmt.extract_all(text)] == ["turn_on"]
+
+    def test_the_call_after_the_outer_one_is_still_read(self, fmt):
+        after = f'{INVOKE_OPEN} turn_off>\n{parameter("light_name", "lamp 9")}\n{INVOKE_CLOSE}'
+        text = f"{OPEN}\n{self.QUOTED['bare name in fused']}\n{after}\n{CLOSE}"
+        assert fmt.extract_all(text)[1:] == [("turn_off", ["lamp 9"])]
+        assert len(fmt.extract_all(text)) == 2

@@ -25,9 +25,12 @@ _QUOTES = "\"'"
 # call that is refused was written with: a field's name, a batch.
 _TWO_ARGUMENTS_RE = re.compile(r'([^=,]*?)\s*["\']?\s*,\s*["\']?(.*)', re.DOTALL)
 NAME = CALL.rstrip("(")
-# The call named in markup: `<function=browse_act>` (qwen), `invoke name="browse_act"` (dsml, invoke).
-_MARKUP_CALL_RE = re.compile(r'(?:<function=|invoke\s+name=["\']?)' + NAME + r'\b')
-_MARKUP_CALL_END_RE = re.compile(r'</[^<>\n]*(?:function|invoke)\s*>')
+# The call named in markup: `<function=browse_act>` (qwen), `invoke name="browse_act"` (dsml, invoke),
+# and the spellings of an invoke that carry the name in the tag, which `InvokeFormat` reads and
+# runs too: `<invoke browse_act>`, closed as any invoke, and the fused `<invoke_browse_act>` /
+# `<invoke-browse_act>`, closed by the fused tag again.
+_MARKUP_CALL_RE = re.compile(r'(?:<function=|invoke\s+(?:name=["\']?)?|<invoke[_-])' + NAME + r'\b')
+_MARKUP_CALL_END_RE = re.compile(r'</[^<>\n]*(?:function|invoke(?:[_-][\w-]+)?)\s*>')
 # A parameter block: its opening tag, the body, and what ends it — its closing tag, or the end
 # of a call cut off inside it.
 _PARAMETER_RE = re.compile(r'(<[^<>/\n]*parameter[^<>\n]*>)(.*?)(</[^<>\n]*parameter\s*>|\Z)', re.DOTALL)

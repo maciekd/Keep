@@ -4009,7 +4009,7 @@ class WebAccess(Integration):
             else:
                 v = rec.get('value', '')
                 if v:
-                    extra = f' value={v!r}'
+                    extra = f' value={self._snapshot_value(rec, v)}'
                 if type_ == 'search' or rec.get('isSearch'):
                     extra += self._SEARCH_FIELD_HINT
             return f'[{idx}] {kind} "{label_}"{extra}'
@@ -4026,8 +4026,7 @@ class WebAccess(Integration):
             return f'[{idx}] link "{label_}" -> {self._snapshot_href(idx, rec.get("href", ""), shown_hrefs)}'
 
         if rec.get('contenteditable') or role == 'textbox':
-            v = rec.get('value', '')
-            return f'[{idx}] editable "{label_}" value={v!r}'
+            return f'[{idx}] editable "{label_}" value={self._snapshot_value(rec, rec.get("value", ""))}'
 
         if rec.get('clickable'):
             hints = [h for h in (rec.get('data'), rec.get('cls') and f'class="{rec["cls"]}"') if h]
@@ -4400,6 +4399,14 @@ class WebAccess(Integration):
         """What the log shows of a value typed into a field: the value, or its length alone
         for a password field and for one that names itself as a card or credential field."""
         if cls._is_secret_field(meta.get('type'), meta.get('hint')):
+            return f"{cls._NETWORK_SECRET_MASK} ({len(value)} chars, a card or credential field)"
+        return repr(value)
+
+    @classmethod
+    def _snapshot_value(cls, rec: dict, value: str) -> str:
+        """What the snapshot shows of a field's value: the value, or its length alone for a card
+        or credential field — the snapshot goes to the LLM, the log, the history and saved results."""
+        if value and cls._is_secret_field(rec.get('type'), f"{rec.get('label') or ''} {rec.get('hint') or ''}"):
             return f"{cls._NETWORK_SECRET_MASK} ({len(value)} chars, a card or credential field)"
         return repr(value)
 

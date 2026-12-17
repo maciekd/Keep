@@ -449,18 +449,24 @@ class ArloCameraIntegration(Integration, CameraProvider):
                 last_error = getattr(self._arlo, '_last_error', None)
                 self._arlo = None
 
-                if self._clear_stale_session(storage_dir):
+                last_error_str = str(last_error) if last_error else ""
+                rate_limited = self._is_rate_limit_error(last_error_str)
+                # A throttled login says nothing about the saved session, and without it every
+                # retry starts 2FA again — the call Arlo throttles (down 22.5 h on 2026-12-16).
+                if rate_limited:
+                    trace("Arlo: Rate limited — the saved session is kept for the next attempt")
+                elif self._clear_stale_session(storage_dir):
                     note("Arlo: Cleared stale session — will start fresh on next attempt.")
 
                 self._consecutive_auth_failures += 1
                 self._save_persisted_state()
 
-                last_error_str = str(last_error) if last_error else ""
-                if self._is_rate_limit_error(last_error_str):
+                if rate_limited:
                     self.state = IntegrationState.RATE_LIMITED
                     next_cooldown = self._current_cooldown
                     mins, _ = divmod(int(next_cooldown), 60)
-                    error(f"Arlo: Rate limited (HTTP 400/429). Next retry in {mins}m. (failure #{self._consecutive_auth_failures})")
+                    error(f"Arlo: Rate limited (HTTP 400/429). Next retry in {mins}m. "
+                          f"(failure #{self._consecutive_auth_failures}, last_error={last_error_str})")
                 elif self._is_credential_error(last_error_str):
                     # Never reached the 2FA step: reporting NEEDS_2FA would send the user
                     # to wait for a code that is not coming.

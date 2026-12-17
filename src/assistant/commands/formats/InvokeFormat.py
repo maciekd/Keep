@@ -57,7 +57,6 @@ INVOKE_OPEN = "<invoke"
 INVOKE_CLOSE = "</invoke>"
 PARAMETER_OPEN = "<parameter"
 PARAMETER_CLOSE = "</parameter>"
-_INVOKE_RE = re.compile(rf'{INVOKE_OPEN}\s+name="([^"]*)"\s*>(.*?){INVOKE_CLOSE}', re.S)
 _PARAMETER_RE = re.compile(rf'{PARAMETER_OPEN}\s+name="([^"]*)"\s*>\n?(.*?)\n?{PARAMETER_CLOSE}', re.S)
 _INVOKE_NAME_RE = re.compile(rf'{INVOKE_OPEN}\s+name="([^"]*)"')
 _FUSED_RE = re.compile(rf'{INVOKE_OPEN}([_-])([A-Za-z][\w-]*)\s*>(.*?)</invoke\1\2\s*>', re.S)
@@ -115,7 +114,6 @@ class InvokeFormat(NamedParameterFormat):
     name = "invoke"
     OPEN = OPEN
     CLOSE = CLOSE
-    INVOKE_RE = _INVOKE_RE
 
     # --- rendering -------------------------------------------------------------------------
 
@@ -242,11 +240,35 @@ class InvokeFormat(NamedParameterFormat):
         return found
 
     @staticmethod
-    def _invokes(block: str) -> list[tuple[str, list[tuple[str, str]]]]:
-        """The `(name, [(parameter, value)])` of every invoke in a block, in order — the named
-        ones, the fused ones (`<invoke_name>`) and the bare-name ones (`<invoke name>`) in the
-        order they stand."""
-        found = [(m.start(), m.group(1) or m.group(2) or "", m.group(3)) for m in _NAMED_OR_BARE_RE.finditer(block)]
-        found += [(m.start(), m.group(2), m.group(3)) for m in _FUSED_RE.finditer(block)]
+    def _invoke_matches(block: str, at: int = 0) -> list[tuple[int, int, str, str]]:
+        """`(start, end, name, body)` of every invoke of a block from `at`, in order — the named
+        ones, the fused ones (`<invoke_name>`) and the bare-name ones (`<invoke name>`). The two
+        patterns scan apart, so one that opens inside an invoke the other read is that invoke's
+        value — a call quoted in a parameter — and no call of its own."""
+        found = [(m.start(), m.end(), m.group(1) or m.group(2) or "", m.group(3))
+                 for m in _NAMED_OR_BARE_RE.finditer(block, at)]
+        found += [(m.start(), m.end(), m.group(2), m.group(3)) for m in _FUSED_RE.finditer(block, at)]
+        kept = []
+        for match in sorted(found):
+            if kept and match[0] < kept[-1][1]:
+                trace(f"invoke format: <invoke …{match[2]}> stands inside the {kept[-1][2]} invoke, read as its value")
+                continue
+            kept.append(match)
+        return kept
+
+    @classmethod
+    def _invokes(cls, block: str) -> list[tuple[str, list[tuple[str, str]]]]:
+        """The `(name, [(parameter, value)])` of every invoke in a block, in the order they stand."""
         return [(name.lower(), [(p.group(1), p.group(2)) for p in _PARAMETER_RE.finditer(body)])
-                for _, name, body in sorted(found)]
+                for _, _, name, body in cls._invoke_matches(block)]
+
+    def _cut_block(self, block: str, keep: int) -> str:
+        """The block's first `keep` invokes, as written, under the closer again: counted as
+        `_invokes` reads them, so every spelling that ran is one that is kept."""
+        start = block.find(OPEN)
+        if start < 0:
+            return block
+        matches = self._invoke_matches(block, start + len(OPEN))
+        if len(matches) <= keep:
+            return block
+        return block[:matches[keep - 1][1]] + "\n" + CLOSE

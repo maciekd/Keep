@@ -194,6 +194,28 @@ class TestConnectionFailureStates:
 
         assert arlo.state == IntegrationState.NEEDS_2FA
 
+    @pytest.mark.parametrize("last_error, session_kept", [
+        ("login failed: start failed: 400 - Too many requests", True),
+        ("login failed: 429 - Too Many Requests", True),
+        ("login failed: 2fa: code retrieval failed", False),
+    ], ids=["throttled 2FA start", "throttled login", "a failed 2FA"])
+    @patch('integrations.arlo.ArloCameraIntegration.pyaarlo.PyArlo')
+    @patch('integrations.arlo.ArloCameraIntegration.pyaarlo.constant')
+    def test_a_rate_limited_login_keeps_the_saved_session(self, mock_constant, mock_pyarlo, arlo, tmp_path,
+                                                          last_error, session_kept):
+        """Prod 2026-12-16: the session went with the first throttled login, so every retry had
+        to start 2FA again — the throttled call — and Arlo stayed down for 22.5 hours."""
+        mock_constant.ECDH_CURVES = ['secp384r1', 'prime256v1']
+        mock_pyarlo.return_value = Mock(_last_error=last_error, **{'_be.is_connected': False})
+        files = [tmp_path / "session.pickle", tmp_path / "cookies.txt"]
+        for file in files:
+            file.write_bytes(b"trusted")
+
+        with pytest.raises(ArloAuthenticationError):
+            arlo._do_connect()
+
+        assert [file.exists() for file in files] == [session_kept] * 2
+
     @patch('integrations.arlo.ArloCameraIntegration.pyaarlo.PyArlo')
     @patch('integrations.arlo.ArloCameraIntegration.pyaarlo.constant')
     def test_successful_connection_resets_failures(self, mock_constant, mock_pyarlo, arlo):
