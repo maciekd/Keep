@@ -205,6 +205,20 @@ class TestAQuestion:
         # the search adds the match, 0 to 100, to the score
         assert names(PhotosView().page("kayak", order="pretty")) == ["strong", "weak"]
 
+    def test_best_is_the_order_of_the_match_whatever_the_date_and_the_scores(self, database):
+        add(database, "weak", 1, pretty=99, family=99, text="a kayak far behind a long row of other boats and people")
+        add(database, "strong", 30, pretty=10, family=10, text="kayak kayak kayak")
+        assert names(PhotosView().page("kayak", order="best")) == ["strong", "weak"]
+
+    def test_photos_with_only_some_of_the_words_are_left_out_where_one_has_them_all(self, database):
+        add(database, "both", 30, text="a red kayak")
+        add(database, "kayak", 1, pretty=99, family=99, text="kayak kayak")
+        add(database, "red", 2, pretty=99, family=99, text="red red")
+        for order in ("best", "new", "pretty", "family"):
+            assert names(PhotosView().page("red kayak", order=order)) == ["both"], order
+        assert names(PhotosView().page("red kayak", span="week")) == [], "it is not from this week"
+        assert names(PhotosView().page("green kayak")) == ["kayak", "both"], "no photo has both words"
+
     def test_new_is_the_best_matches_by_date_and_not_the_latest_matches(self, database, monkeypatch):
         monkeypatch.setattr(view_module, "SEARCH_LIMIT", 2)
         add(database, "the kayak", 300, text="kayak kayak kayak")

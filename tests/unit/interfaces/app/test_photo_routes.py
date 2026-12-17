@@ -85,9 +85,9 @@ class TestAPage:
         assert captions("sort=pretty") == ["harbour", "fence"]
         assert captions("sort=new&limit=1") == ["fence"]
         assert captions("offset=1") == ["harbour"]
-        assert captions("q=boats") == ["harbour"]
+        assert captions("q=boats") == captions("q=boats&sort=best") == ["harbour"]
 
-    @pytest.mark.parametrize("query", ["sort=best", "range=decade", "offset=two", "limit=many"])
+    @pytest.mark.parametrize("query", ["sort=oldest", "range=decade", "offset=two", "limit=many"])
     def test_what_it_does_not_know_is_refused(self, app, query):
         assert get(app, f"/app/photos?{query}")[0] == 400
 
@@ -99,7 +99,8 @@ class TestAPage:
         assert [(take["id"], take["motif"], take["alike"], take["thumb"]) for take in answer["photos"]] == [
             (second, first, 2, f"/app/photos/{second}/thumb"), (first, first, 2, f"/app/photos/{first}/thumb")]
         assert get(app, "/app/photos/77/alike")[0] == 404
-        assert get(app, f"/app/photos/{first}/alike?sort=best")[0] == 400
+        assert get(app, f"/app/photos/{first}/alike?sort=oldest")[0] == 400
+        assert get(app, f"/app/photos/{first}/alike?sort=best")[3] == answer
 
     def test_the_words_searched_for_are_in_no_log_line(self, app, database, log_lines):
         add(database, "harbour", 1, text="boats")

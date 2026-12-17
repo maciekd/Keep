@@ -2,8 +2,9 @@
 
 The app's Photos tab (`GET /app/photos`, `docs/plans/APP_PHOTOS_PLAN.md`) is the screen. Without a
 question the index is paged through (`FloxyDatabase.get_motifs_paginated`). A question goes to the
-assistant's own search, unchanged: its `SEARCH_LIMIT` best in the range are the whole answer, since
-any one word of a question makes a match and all of them by date would bury the photo that was meant.
+assistant's own search: the photos with every word of it, or where no photo has them all, those with
+any. Its `SEARCH_LIMIT` best in the range are the whole answer: all by date would bury the photo that
+was meant. `BEST` is the search's own order, the one the assistant sees.
 
 The takes of one motif are one entry in every list: the best of them, with how many there are as
 `alike`. `alike()` is all of them, for the strip under an opened photo. A take the user marked as a
@@ -24,12 +25,13 @@ from common.FloxyDatabase import FloxyDatabase
 from common.logging import info, trace
 from common.vault.Redactor import mask_for_display
 
-NEW, PRETTY, FAMILY = "new", "pretty", "family"
-# Each order as the index is browsed by it, and as a question is asked by it.
-BROWSED_BY = {NEW: "creation_date", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
-SEARCHED_BY = {NEW: "relevance", PRETTY: "pretty", FAMILY: "family"}
+BEST, NEW, PRETTY, FAMILY = "best", "new", "pretty", "family"
+# Each order as the index is browsed by it, and as a question is asked by it. Without a question
+# nothing is the best match, and the newest come first.
+BROWSED_BY = {BEST: "creation_date", NEW: "creation_date", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
+SEARCHED_BY = {BEST: "relevance", NEW: "relevance", PRETTY: "pretty", FAMILY: "family"}
 # Which of a motif's takes stands for it.
-COVERED_BY = {NEW: "pretty_score", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
+COVERED_BY = {BEST: "pretty_score", NEW: "pretty_score", PRETTY: "pretty_score", FAMILY: "family_importance_score"}
 RANGE_DAYS = {"week": 7, "month": 30, "year": 365, "all": None}
 ALL = "all"
 
@@ -114,6 +116,9 @@ class PhotosView:
         database = FloxyDatabase.get_instance()
         limit = SEARCH_LIMIT * TAKES_SEARCHED if since is None else database.get_photo_count()
         rows = database.search_photos(question, limit=limit, sort_by=SEARCHED_BY[order])
+        # The search puts them first. Decided before the range, which may hold none of them.
+        if rows and rows[0]["every_word"]:
+            rows = [row for row in rows if row["every_word"]]
         rows = [row for row in rows if since is None or row["creation_date"] >= since]
         motifs = database.get_motif_sizes([row["id"] for row in rows])
         entries = {}

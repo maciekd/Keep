@@ -808,13 +808,13 @@ from common.FloxyDatabase import _build_fts_query, _count_token_coverage
 
 @pytest.mark.unit
 def test_build_fts_query_plain_words():
-    assert _build_fts_query("hello world") == "hello OR world"
+    assert _build_fts_query("hello world") == '"hello" OR "world"'
 
 
 @pytest.mark.unit
 def test_build_fts_query_quotes_hyphenated_tokens():
     result = _build_fts_query("wi-fi router")
-    assert result == '"wi-fi" OR router'
+    assert result == '"wi-fi" OR "router"'
 
 
 @pytest.mark.unit

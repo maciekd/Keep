@@ -15,9 +15,9 @@ the menu (`APP_MENU_PLAN.md`) where the library is looked through and searched d
   new-chat button beside them.
 - On top a search field. There is no search button: the question is asked 250 ms after the last key,
   as the chats' search does.
-- Under it **New / Pretty / Family** as a segmented control, and beside that a small menu with the
+- Under it **New / Pretty / Family** as a segmented control, with **Best** before them during a search, and beside that a small menu with the
   range: **Latest week**, **Latest month**, **Latest year**, **All**. The tab opens on Pretty and Latest month.
-  A search starts on New and All; what is chosen during it is the search's own, and emptying the field brings
+  A search starts on Best and All; what is chosen during it is the search's own, and emptying the field brings
   back the order and the range from before.
 - A grid of square thumbnails, five across, newest first. It loads further as it is scrolled.
 - A video has its length in the corner of its tile.
@@ -57,20 +57,27 @@ Only what Keep has indexed is shown, so a photo just taken appears once it has b
 
 ## How a list is made
 
-**The search is used exactly as it is.** That is settled, with what follows from it: it matches
-whole words, so a half-typed word finds nothing, and any of several words is enough.
+**The search is the assistant's own**, so both find the same. It matches whole words: a half-typed word
+finds nothing. Photos with every word of the question come first, and the tab shows only those where
+there are any; the assistant also asks with rows of synonyms, so any one word is still a match. Who is
+on a photo counts most, then the place and the short description (`FloxyDatabase.PHOTO_RANK`): over 68
+questions for a person and a place on the production library, the photos of somebody or somewhere else
+among the first 25 went from 15% to none.
 
 | Field | Order | Where the list comes from |
 |---|---|---|
 | empty | New | `get_motifs_paginated`, `creation_date` |
 | empty | Pretty, Family | the same, by the score |
+| a question | Best | `search_photos` by `relevance`: the 200 best in the range, best first, as the assistant gets them |
 | a question | New | `search_photos` by `relevance`: the 200 best in the range, then newest first |
 | a question | Pretty, Family | `search_photos` by `pretty` or `family`: its first 200 in the range, in its order |
 
 - New goes by the date a photo was taken, not when it was indexed: while the old library is being
   worked through, the last indexed ones are years old.
-- The 200 are there because any one word makes a match. All matches by date would put a weak match
-  from yesterday over the photo that was meant.
+- The 200 are there because one word can match a third of the library. All matches by date would put a
+  weak match from yesterday over the photo that was meant.
+- An app that asks for `best` without a question gets the newest. A server from before `best` refuses it
+  with a 400, and the app then asks for `new`.
 - A search is one page. Browsing is paged.
 - `get_motifs_paginated` takes the range as `since` and breaks a tie on a score by the newest, as the
   console's `get_photos_paginated` now does, which lists every photo.
@@ -151,7 +158,7 @@ The console's tab shows one photo at a time with its details and stays as it is.
 
 In `interfaces/app/routes.py`, off the event loop. Their fields are a contract with the apps.
 
-**`GET /app/photos?q=&sort=new|pretty|family&range=week|month|year|all&offset=&limit=`**,
+**`GET /app/photos?q=&sort=best|new|pretty|family&range=week|month|year|all&offset=&limit=`**,
 `Cache-Control: no-store`:
 
 | Field | What |
@@ -241,7 +248,7 @@ The server is released before the app.
 
 ## Later, not planned here
 
-- A better search for typing: half-typed words, every word required.
+- Half-typed words in the search, and dates: "harbour 2023" does not find the year.
 - Swiping between photos and videos.
 - Asking Keep about a photo from the viewer, or sending it to a chat.
 - The description, the people and the place in the viewer.

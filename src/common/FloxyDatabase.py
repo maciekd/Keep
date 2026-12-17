@@ -5,7 +5,6 @@ import threading
 import time
 from typing import Optional, List, Tuple, Callable, Iterable
 
-import re
 
 from common.logging import info, error, trace, note
 
@@ -32,17 +31,11 @@ def _tokenize_query(query: str) -> List[str]:
     return [t for t in query.strip().split() if t]
 
 
-def _build_fts_query(query: str) -> str:
-    tokens = _tokenize_query(query)
-    parts = []
-    for t in tokens:
-        if re.search(r'[^a-zA-Z0-9]', t):
-            # FTS5 escapes embedded double quotes by doubling them inside a quoted phrase.
-            escaped = t.replace('"', '""')
-            parts.append(f'"{escaped}"')
-        else:
-            parts.append(t)
-    return " OR ".join(parts)
+def _build_fts_query(query: str, every_word: bool = False) -> str:
+    """Any of the words, or with *every_word* all of them. Each is quoted: FTS5 reads a bare AND, OR
+    or NOT as its own, and a "word" of signs alone matches nothing."""
+    words = ['"' + t.replace('"', '""') + '"' for t in _tokenize_query(query) if any(c.isalnum() for c in t)]
+    return (" AND " if every_word else " OR ").join(words)
 
 
 def _count_token_coverage(content: str, tokens: List[str]) -> int:
@@ -1154,7 +1147,14 @@ class FloxyDatabase:
         "best": "(fts_relevance + p.pretty_score + p.family_importance_score) DESC",
     }
 
+    # What a word counts for in each column of photos_fts: short and detailed description, place,
+    # persons, albums, kind. Unweighted, a place of two rare words outweighed who is on the photo,
+    # and the short texts of the videos everything else.
+    PHOTO_RANK = "bm25(3.0, 1.0, 5.0, 10.0, 2.0, 1.0)"
+
     def search_photos(self, query: str, limit: int = 20, sort_by: str = "relevance") -> List[dict]:
+        """The photos any word of *query* is found on. Those with every word come first in each
+        order, and say so as `every_word`."""
         with self.lock:
             try:
                 conn = sqlite3.connect(self.db_path)
@@ -1177,13 +1177,14 @@ class FloxyDatabase:
                     info(f"Searching photos for {len(_tokenize_query(query))} word(s), sort_by='{sort_by}', order='{order_clause}'")
                     cursor.execute(f'''
                         SELECT p.*,
+                               p.id IN (SELECT rowid FROM photos_fts WHERE photos_fts MATCH ?) AS every_word,
                                (1.0 - PERCENT_RANK() OVER (ORDER BY rank)) * 100 AS fts_relevance
                         FROM photos p
                         JOIN photos_fts ON photos_fts.rowid = p.id
-                        WHERE photos_fts MATCH ?
-                        ORDER BY {order_clause}
+                        WHERE photos_fts MATCH ? AND rank MATCH '{self.PHOTO_RANK}'
+                        ORDER BY every_word DESC, {order_clause}
                         LIMIT ?
-                    ''', (fts_query, limit))
+                    ''', (_build_fts_query(query, every_word=True), fts_query, limit))
                 results = [dict(row) for row in cursor.fetchall()]
                 conn.close()
                 return results

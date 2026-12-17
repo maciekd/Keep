@@ -265,6 +265,35 @@ class TestPhotosDatabase:
         assert "OR/3" not in ids
 
     @pytest.mark.unit
+    @pytest.mark.parametrize("sort_by", ["relevance", "pretty", "family", "best"])
+    def test_search_photos_every_word_goes_before_some(self, floxy_db, sort_by):
+        self._store_sample(floxy_db, local_id="ALL/1", short_description="Dinner", persons="Frances",
+                           location_text="Nusa Dua/Indonesia", pretty_score=5, family_importance_score=5,
+                           detailed_description="A long evening at a table with many plates, glasses and candles")
+        self._store_sample(floxy_db, local_id="ALL/2", short_description="Nusa Dua, Nusa Dua", persons="",
+                           location_text="Nusa Dua/Indonesia", pretty_score=99, family_importance_score=99,
+                           detailed_description="Nusa Dua")
+        results = floxy_db.search_photos("Frances Nusa Dua", sort_by=sort_by)
+        assert [(r["asset_guid"], r["every_word"]) for r in results] == [("ALL/1", 1), ("ALL/2", 0)]
+
+    @pytest.mark.unit
+    def test_search_photos_who_is_on_it_counts_more_than_who_is_written_about(self, floxy_db):
+        self._store_sample(floxy_db, local_id="WHO/1", short_description="A room", persons="",
+                           detailed_description="Frances Frances")
+        self._store_sample(floxy_db, local_id="WHO/2", short_description="A dinner", persons="Frances",
+                           detailed_description="A long evening at a table with many plates, glasses and candles")
+        assert [r["asset_guid"] for r in floxy_db.search_photos("Frances")] == ["WHO/2", "WHO/1"]
+
+    @pytest.mark.unit
+    def test_search_photos_takes_the_words_and_signs_of_fts5_as_text(self, floxy_db):
+        self._store_sample(floxy_db, local_id="FTS/1", short_description="Cats and dogs", persons="",
+                           detailed_description="Cats and dogs")
+        for question in ("cats AND dogs", "cats - dogs", 'cats, "dogs"'):
+            [found] = floxy_db.search_photos(question)
+            assert found["every_word"], question
+        assert floxy_db.search_photos("- &") == []
+
+    @pytest.mark.unit
     def test_search_photos_fts_relevance_blended_into_sort(self, floxy_db):
         """Photos matching more search terms should rank higher even with lower scores."""
         self._store_sample(floxy_db, local_id="REL/1", short_description="Beach sunset Italy",
