@@ -1140,16 +1140,17 @@ class FloxyDatabase:
     # FTS sort options blend relevance (via PERCENT_RANK over bm25) into scoring
     # so photos matching more search terms rank significantly higher.
     # fts_relevance is 0-100 where 100 = best match in the result set.
+    # bm25 prefers a short text, and a video's is less than half as long as a still's: each is ranked
+    # among its own kind, and the two are mixed by how many there are of each.
     FTS_SEARCH_SORT_OPTIONS = {
-        "relevance": "rank",
+        "relevance": "PERCENT_RANK() OVER (PARTITION BY every_word, is_video ORDER BY match_rank), match_rank",
         "pretty": "(fts_relevance + p.pretty_score) DESC",
         "family": "(fts_relevance + p.family_importance_score) DESC",
         "best": "(fts_relevance + p.pretty_score + p.family_importance_score) DESC",
     }
 
     # What a word counts for in each column of photos_fts: short and detailed description, place,
-    # persons, albums, kind. Unweighted, a place of two rare words outweighed who is on the photo,
-    # and the short texts of the videos everything else.
+    # persons, albums, kind. Unweighted, a place of two rare words outweighed who is on the photo.
     PHOTO_RANK = "bm25(3.0, 1.0, 5.0, 10.0, 2.0, 1.0)"
 
     def search_photos(self, query: str, limit: int = 20, sort_by: str = "relevance") -> List[dict]:
@@ -1171,17 +1172,21 @@ class FloxyDatabase:
                         LIMIT ?
                     ''', (limit,))
                 else:
-                    order_clause = self.FTS_SEARCH_SORT_OPTIONS.get(sort_by, "rank")
+                    order_clause = self.FTS_SEARCH_SORT_OPTIONS.get(sort_by, self.FTS_SEARCH_SORT_OPTIONS["relevance"])
                     fts_query = _build_fts_query(query)
                     # Not the words: the app asks at every pause in the typing, for anybody in the household.
-                    info(f"Searching photos for {len(_tokenize_query(query))} word(s), sort_by='{sort_by}', order='{order_clause}'")
+                    info(f"Searching photos for {len(_tokenize_query(query))} word(s), sort_by='{sort_by}'")
                     cursor.execute(f'''
-                        SELECT p.*,
-                               p.id IN (SELECT rowid FROM photos_fts WHERE photos_fts MATCH ?) AS every_word,
-                               (1.0 - PERCENT_RANK() OVER (ORDER BY rank)) * 100 AS fts_relevance
-                        FROM photos p
-                        JOIN photos_fts ON photos_fts.rowid = p.id
-                        WHERE photos_fts MATCH ? AND rank MATCH '{self.PHOTO_RANK}'
+                        WITH matches AS (
+                            SELECT p.*, rank AS match_rank, p.duration_seconds IS NOT NULL AS is_video,
+                                   p.id IN (SELECT rowid FROM photos_fts WHERE photos_fts MATCH ?) AS every_word
+                            FROM photos p
+                            JOIN photos_fts ON photos_fts.rowid = p.id
+                            WHERE photos_fts MATCH ? AND rank MATCH '{self.PHOTO_RANK}'),
+                        p AS (
+                            SELECT *, (1.0 - PERCENT_RANK() OVER (PARTITION BY is_video ORDER BY match_rank)) * 100 AS fts_relevance
+                            FROM matches)
+                        SELECT * FROM p
                         ORDER BY every_word DESC, {order_clause}
                         LIMIT ?
                     ''', (_build_fts_query(query, every_word=True), fts_query, limit))

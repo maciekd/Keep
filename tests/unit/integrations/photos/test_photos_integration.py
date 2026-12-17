@@ -285,6 +285,20 @@ class TestPhotosDatabase:
         assert [r["asset_guid"] for r in floxy_db.search_photos("Frances")] == ["WHO/2", "WHO/1"]
 
     @pytest.mark.unit
+    def test_search_photos_mixes_the_videos_in_by_their_share(self, floxy_db):
+        """Two videos among eight stills, with the short texts bm25 puts before every still."""
+        for i in range(8):
+            self._store_sample(floxy_db, local_id=f"STILL/{i}", short_description="Harbour",
+                               detailed_description="A harbour with boats, ropes, nets and gulls over the water " * (3 + i))
+        for i in range(2):
+            self._store_sample(floxy_db, local_id=f"VIDEO/{i}", short_description="Harbour",
+                               detailed_description="Waves " * (1 + i), duration_seconds=4.0 + i)
+        found = [r["asset_guid"].split("/")[0] for r in floxy_db.search_photos("harbour", limit=5)]
+        assert found.count("VIDEO") == 1
+        assert [r["asset_guid"] for r in floxy_db.search_photos("harbour") if r["is_video"] == 0] == [
+            f"STILL/{i}" for i in range(8)], "the stills keep their own order"
+
+    @pytest.mark.unit
     def test_search_photos_takes_the_words_and_signs_of_fts5_as_text(self, floxy_db):
         self._store_sample(floxy_db, local_id="FTS/1", short_description="Cats and dogs", persons="",
                            detailed_description="Cats and dogs")
