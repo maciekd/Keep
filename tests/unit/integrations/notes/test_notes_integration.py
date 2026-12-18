@@ -65,12 +65,16 @@ class TestSearch:
         database.row(ZNOTE=note, ZTYPEUTI="public.jpeg", ZIDENTIFIER="p", ZOCRSUMMARY="Serial 4711")
         assert titles(integration.search("4711")) == ["Photo"]
 
-    @pytest.mark.xfail(strict=True, reason="NoteText.fields raises TypeError for a number where a message is "
-                                           "expected, which NoteStore._note does not catch: one such note fails every read")
     def test_a_note_with_a_number_where_its_document_is_costs_that_note_alone(self, database, integration):
         folder = database.folder("House")
         database.note("Boiler", body(run("pressure")), folder)
         database.note("Odd", gzip.compress(message((2, 5))), folder)
+        assert titles(integration.search("boiler")) == ["Boiler"]
+
+    def test_a_note_with_a_number_where_its_text_is_costs_that_note_alone(self, database, integration):
+        folder = database.folder("House")
+        database.note("Boiler", body(run("pressure")), folder)
+        database.note("Odd", gzip.compress(message((2, message((3, message((2, 5))))))), folder)
         assert titles(integration.search("boiler")) == ["Boiler"]
 
     def test_a_letter_stored_as_two_characters_is_found(self, database, commands):

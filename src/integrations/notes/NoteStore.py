@@ -89,7 +89,7 @@ def _note(row: sqlite3.Row, folders: dict[int, str], attachments: dict[str, Atta
     if not locked and row["data"]:
         try:
             text = _nfc(markdown(row["data"], attachments))
-        except ValueError as e:
+        except (ValueError, TypeError, AttributeError) as e:   # a field of another type than the format has there
             trace(f"Notes: note {row['id']} could not be decoded: {e}")
     modified = row["modified"]
     return Note(row["id"], _nfc(row["title"]), folders.get(row["folder"], ""),
