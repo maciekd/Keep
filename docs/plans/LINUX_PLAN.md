@@ -235,7 +235,10 @@ The same one-line install. Every Linux step stands beside the Mac's behind `linu
 `OS`, `KEEP_OS` for the tests); `check_mac`, `ensure_clt` and the Mac's summary and launch are
 untouched.
 
-- **Refused before a folder or a log is made**: root, `KEEP_ROLE=imessage_satellite` (a satellite is a
+- **Root is asked, not refused** (`confirm_root`, since 2026-12-18: a new VM leaves its owner as root, and
+  the refusal sent them to `su`, which has no user session): told that Keep and its assistant get full control
+  of the machine, default yes, and yes with no terminal to ask on. Root then runs apt itself, without sudo.
+- **Refused before a folder or a log is made**: `KEEP_ROLE=imessage_satellite` (a satellite is a
   Mac — and an existing config.yaml that names the role, after it is read), and a `KEEP_DIR` whose
   path `start.sh` would refuse for the unit (a space, a quote, a backslash, `$`, `%`, a control
   character).

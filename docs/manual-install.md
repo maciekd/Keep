@@ -94,7 +94,7 @@ loginctl enable-linger
 - Adds a `keep` command in `~/.local/bin` that opens the chat.
 - Reports whether the install worked, or the step it failed in. To turn this and Keep's own telemetry off, end the install command with `| KEEP_NO_TELEMETRY=1 bash`.
 
-It never runs as root. On Linux it uses `sudo` for the system packages and the browser, and shows you each command first. On a Mac it uses no `sudo`; if you choose local AI and don't have Homebrew, Homebrew's own installer asks for your password.
+On Linux it uses `sudo` for the system packages and the browser, and shows you each command first. Run as root — where a new VM often leaves you — it first says that Keep and its assistant then have full control of the machine and asks whether to continue; it then runs those commands itself. On a Mac it never runs as root. On a Mac it uses no `sudo`; if you choose local AI and don't have Homebrew, Homebrew's own installer asks for your password.
 
 Everything it did is in `~/Keep/log/install.log`.
 

@@ -1348,6 +1348,20 @@ class TestTheAptStep:
         still = result.stdout.rsplit('still not installed', 1)[1]
         assert 'ffmpeg' in still and 'libsndfile1' in still and 'git' not in still
 
+    @pytest.mark.parametrize('machine, said', [
+        ('', 'dpkg was interrupted'),
+        ('sudo() { [ "$2" != -v ] || return 0; echo "Reading package lists..."; echo "marcus is not in the sudoers file."; return 1; }\n',
+         'sudoers'),
+    ], ids=["apt's own error", 'a sudo that refused'])
+    def test_the_install_report_says_what_apt_failed_of(self, harness, machine, said):
+        """Seen from Kali: the report said the packages could not be installed, and nothing of why."""
+        harness.flag('apt_broken')
+        result = on_linux(harness, f'TELEMETRY_ID={INSTALL_ID}\n' + A_PYTHON + machine + 'ensure_packages')
+        assert result.returncode == 1
+        sent = json.loads(re.search(r'-d (\{.*\}) https://', harness.curl_calls.read_text().splitlines()[-1]).group(1))
+        assert sent['event'] == 'install_failed'
+        assert said in sent['properties']['apt_error'] and 'Reading package lists' not in sent['properties']['apt_error']
+
     def test_the_packages_are_the_ones_ci_and_the_plan_name(self):
         """Contract with the system: what start.sh needs (ss, pgrep), what the Python packages
         load (libsndfile, libmagic) and what the install itself runs."""
@@ -1456,19 +1470,67 @@ class TestPythonOnLinux:
         assert 'index-url' not in mac
 
 
+AS_ROOT = 'id() { if [ "$1" = -u ]; then echo 0; else command id "$@"; fi; }; '
+
+
+class TestAnInstallAsRoot:
+    """Where a new VM leaves its owner: told what it means and asked once, then installed without sudo."""
+
+    ASKED = AS_ROOT + 'TTY=/dev/tty; confirm_root; echo went-on'
+
+    def test_with_no_terminal_to_ask_on_the_install_goes_on_and_says_it_is_root(self, harness):
+        result = on_linux(harness, AS_ROOT + LINUX_MAIN, KEEP_NO_TELEMETRY='1')
+        assert result.returncode == 0, result.stdout
+        assert 'check_linux' in ran(result) and 'launch' in ran(result)
+        assert 'root' in result.stdout and harness.prompts == []
+
+    def test_enter_is_a_yes(self, harness):
+        harness.set_answers('')
+        result = on_linux(harness, self.ASKED)
+        assert result.returncode == 0 and 'went-on' in result.stdout
+        assert len(harness.prompts) == 1
+
+    @pytest.mark.parametrize('answers', [['n'], ['what', 'hm', '?']], ids=['no', 'no answer that is one'])
+    def test_a_no_stops_before_a_folder_is_made_in_roots_home(self, harness, answers):
+        """Seen on Ubuntu, of the refusal this question replaced: it left /root/Keep/log behind."""
+        harness.set_answers(*answers)
+        result = on_linux(harness, AS_ROOT + 'TTY=/dev/tty; refuse_before_anything; open_log; echo went-on')
+        assert result.returncode == 1 and 'went-on' not in result.stdout
+        assert not harness.keep_dir.exists()
+
+    def test_anyone_else_is_asked_nothing(self, harness):
+        result = on_linux(harness, 'TTY=/dev/tty; confirm_root; echo "sudo:[$SUDO]"')
+        assert result.returncode == 0 and 'sudo:[sudo ]' in result.stdout
+        assert harness.prompts == [] and 'root' not in result.stdout
+
+    def test_root_installs_the_packages_itself_on_a_machine_with_no_sudo(self, harness):
+        """A Debian installed with a root password has no sudo at all."""
+        harness.installed('git', 'curl', 'ca-certificates', 'procps', 'libmagic1', 'openssh-client')
+        harness.absent('sudo')
+        apt = (f'env() {{ shift; "$@"; }}\n'
+               f'apt-get() {{ echo "$*" >> "{harness.dir}/apt_get_calls"; local a on=""\n'
+               f'  for a in "$@"; do\n'
+               f'    if [ -n "$on" ]; then case "$a" in -*) ;; *) echo "$a" >> "{harness.dir}/installed" ;; esac; fi\n'
+               f'    [ "$a" != install ] || on=1\n'
+               f'  done; }}\n')
+        result = on_linux(harness, AS_ROOT + A_PYTHON + apt + 'confirm_root; ensure_packages')
+        assert result.returncode == 0, result.stdout
+        assert harness.calls('sudo') == []
+        assert [call.split('--no-install-recommends ', 1)[1].split() for call in harness.calls('apt_get')] \
+            == [['ffmpeg', 'iproute2', 'libsndfile1']]
+        assert 'sudo' not in result.stdout, "root was shown a command with sudo in it"
+
+    def test_the_mac_still_refuses_root(self, harness):
+        result = harness.run(AS_ROOT + 'check_mac; echo went-on')
+        assert result.returncode == 1 and 'went-on' not in result.stdout
+
+
 class TestWhereALinuxInstallIsRefused:
     def test_a_satellite_is_a_mac(self, harness):
         result = on_linux(harness, LINUX_MAIN, KEEP_ROLE=SATELLITE, KEEP_NO_TELEMETRY='1')
         assert result.returncode == 1
         assert ran(result) == [] and 'Mac' in result.stdout
         assert not harness.keep_dir.exists(), "a folder was made for an install that is refused"
-
-    def test_root_is_refused_before_a_folder_is_made_in_its_home(self, harness):
-        """Seen on Ubuntu: the refusal came after the log was opened, and left /root/Keep/log behind."""
-        as_root = 'id() { if [ "$1" = -u ]; then echo 0; else command id "$@"; fi; }; '
-        result = on_linux(harness, as_root + LINUX_MAIN, KEEP_NO_TELEMETRY='1')
-        assert result.returncode == 1
-        assert ran(result) == [] and not harness.keep_dir.exists()
 
     def test_an_existing_satellite_config_is_refused_and_left_as_it_is(self, harness):
         """A folder copied over from a Mac."""

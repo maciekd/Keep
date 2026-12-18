@@ -16,7 +16,8 @@
 # On Linux (Ubuntu, Debian; docs/plans/LINUX_PLAN.md) the same steps run with that system's
 # means: the missing system packages come from apt — run with sudo, as is the install of a browser
 # the user said yes to, and nothing else; each command is printed before sudo asks (with an
-# `apt-get update` before it where apt's lists are empty) — and start.sh runs the server as a systemd user unit. Each such branch stands
+# `apt-get update` before it where apt's lists are empty). Root is told what it means and asked
+# once (confirm_root), and then runs those commands itself, with no sudo — and start.sh runs the server as a systemd user unit. Each such branch stands
 # beside the Mac's (`linux`); a Mac runs what it always ran.
 #
 # Environment overrides (all optional):
@@ -92,6 +93,7 @@ main() {
   trap on_interrupt INT TERM
   refuse_before_anything
   open_log
+  [ -n "$SUDO" ] || log "installing as root"
   resolve_role
   if linux && satellite; then
     fail "$KEEP_DIR/config.yaml names role: imessage_satellite, and a satellite is a Mac." \
@@ -173,9 +175,7 @@ linux() { [ "$OS" = Linux ]; }
 # What a Linux install cannot be, said before a folder or a log is made for it.
 refuse_before_anything() {
   linux || return 0
-  [ "$(id -u)" -ne 0 ] || fail "Please run the installer as your normal user, not as root." \
-    "Keep runs as a systemd service of your own account, under your home directory. The installer asks" \
-    "for sudo for the system packages alone (and for a browser, if you say yes to one), and shows each command first."
+  confirm_root
   if [ "${KEEP_ROLE:-}" = imessage_satellite ]; then
     fail "An iMessage satellite is a Mac: it serves the Messages app of a macOS user." \
       "Run this command on the Mac that holds the Messages account. On this machine, leave KEEP_ROLE out" \
@@ -188,6 +188,38 @@ refuse_before_anything() {
       "The server runs as a systemd unit, and a space, a quote, a backslash, \$ or % in the folder's path" \
       "means something else there. Choose a path without them: curl ... | KEEP_DIR=/srv/keep bash"
   fi
+}
+
+# Root is where a new VM leaves its owner, and Keep runs as root's systemd user unit as it does as
+# anyone's. What it costs is said and asked once, before a folder is made; with no terminal to ask
+# on the answer is the default, since whoever scripted an install as root chose it.
+SUDO="sudo "          # what stands before a command run as root; empty for root itself
+confirm_root() {
+  [ "$(id -u)" -eq 0 ] || return 0
+  SUDO=""
+  warn "You are root: Keep and its assistant will have FULL control of this machine. That might be ok on a VM made for Keep."
+  if [ -z "$TTY" ]; then dim "No terminal to ask on: continuing as root."; return 0; fi
+  local answer="" attempt=0
+  while :; do
+    attempt=$((attempt + 1))
+    ask "Continue? [Y/n]" answer
+    case "$(printf '%s' "$answer" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+      ""|y|yes) return 0 ;;
+      n|no)     break ;;
+    esac
+    [ "$attempt" -lt 3 ] || break
+    warn "Please answer y or n."
+  done
+  note "Nothing was installed. To install as another user, log in as that user and run the same command."
+  exit 1
+}
+
+# admin <command...>: as root — through sudo, or as it is for root, which a bare Debian gives no sudo.
+admin() { if [ -n "$SUDO" ]; then sudo "$@"; else "$@"; fi; }
+
+apt_notice() {
+  if [ -n "$SUDO" ]; then printf '  … %s\n' "apt-get install (sudo may ask for your password; apt's output goes to the log)"
+  else printf '  … %s\n' "apt-get install (apt's output goes to the log)"; fi
 }
 
 # unit_unsafe <path>: start.sh would refuse to write the systemd unit for a checkout there
@@ -700,18 +732,20 @@ ensure_packages() {
   if [ -z "$missing" ]; then
     ok "Already installed: $APT_PACKAGES"
   else
-    apt_line="sudo apt-get install -y --no-install-recommends $missing"
+    apt_line="${SUDO}apt-get install -y --no-install-recommends $missing"
     note "Keep needs these system packages, which are not installed: ${C_BOLD}$missing${C_RESET}"
     note "This is what the installer runs as root (after an apt-get update, only where apt has no lists to find them in):"
     note "  ${C_BOLD}$apt_line${C_RESET}"
-    command -v sudo >/dev/null 2>&1 || fail "sudo is not installed, so the installer cannot install the system packages." \
-      "As root, run:  apt-get install -y --no-install-recommends $missing" \
-      "Then run the installer again, as $(id -un)."
-    if [ -z "$TTY" ] && ! sudo -n -v >/dev/null 2>&1; then
-      fail "sudo needs a password and there is no terminal to ask for it on." \
-        "Run this yourself, then the installer again:" "  $apt_line"
+    if [ -n "$SUDO" ]; then
+      command -v sudo >/dev/null 2>&1 || fail "sudo is not installed, so the installer cannot install the system packages." \
+        "As root, run:  apt-get install -y --no-install-recommends $missing" \
+        "Then run the installer again, as $(id -un)."
+      if [ -z "$TTY" ] && ! sudo -n -v >/dev/null 2>&1; then
+        fail "sudo needs a password and there is no terminal to ask for it on." \
+          "Run this yourself, then the installer again:" "  $apt_line"
+      fi
     fi
-    printf '  … %s\n' "apt-get install (sudo may ask for your password; apt's output goes to the log)"
+    apt_notice
     log ""
     log "--- $apt_line"
     local offset
@@ -720,21 +754,21 @@ ensure_packages() {
       # A new cloud image comes with no package lists at all, and apt then knows no package by name.
       if apt_lists_stale "$offset"; then
         note "apt does not know them: its package lists are empty or old, as on a new machine. Refreshing them first:"
-        note "  ${C_BOLD}sudo apt-get update${C_RESET}"
+        note "  ${C_BOLD}${SUDO}apt-get update${C_RESET}"
         log ""
-        log "--- sudo apt-get update"
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get update </dev/null >>"$LOG" 2>&1 || log "apt-get update failed"
+        log "--- ${SUDO}apt-get update"
+        admin env DEBIAN_FRONTEND=noninteractive apt-get update </dev/null >>"$LOG" 2>&1 || log "apt-get update failed"
         # With its lists apt may have a python3.12 to offer, which it could not say before.
         missing=$(missing_packages)
-        apt_line="sudo apt-get install -y --no-install-recommends $missing"
+        apt_line="${SUDO}apt-get install -y --no-install-recommends $missing"
         note "  ${C_BOLD}$apt_line${C_RESET}"
         log ""
         log "--- $apt_line"
         apt_install "$missing" || apt_failed "$apt_line" \
-          "apt-get update ran and apt still does not have them: see what it said above and in the log."
+          "apt-get update ran and apt still does not have them: see what it said above and in the log." "$offset"
       else
         apt_failed "$apt_line" \
-          "If apt could not find a package, its lists may be old: sudo apt-get update, then run the installer again."
+          "If apt could not find a package, its lists may be old: ${SUDO}apt-get update, then run the installer again." "$offset"
       fi
     fi
     ok "Installed: $missing"
@@ -749,7 +783,7 @@ ensure_packages() {
 # `curl ... | bash` it is the script itself, and nothing run as root is to read from it or wait on it.
 apt_install() {
   # shellcheck disable=SC2086
-  sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $1 </dev/null >>"$LOG" 2>&1
+  admin env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $1 </dev/null >>"$LOG" 2>&1
 }
 
 # apt_lists_stale <log offset>: the apt-get whose output starts there knew a package by no name.
@@ -757,10 +791,25 @@ apt_lists_stale() {
   tail -c +"$1" "$LOG" 2>/dev/null | grep -q 'Unable to locate package'
 }
 
-# apt_failed <apt line> <hint>
+# apt_error <log offset>: what went wrong in the apt-get whose output starts there, as one line for
+# the install report — which otherwise learns that apt failed and not of what. apt's and dpkg's
+# own error lines; where there is none (a sudo that refused), the last thing said.
+apt_error() {
+  local said
+  said=$(tail -c +"$1" "$LOG" 2>/dev/null | grep -E '^(E: |dpkg: error)' | tail -n 3 || true)
+  [ -n "$said" ] || said=$(tail -c +"$1" "$LOG" 2>/dev/null | grep -v -e '^---' -e '^$' | tail -n 1 || true)
+  printf '%s' "$said" | tr '\n\t' '| ' | cut -c 1-300
+}
+
+# apt_failed <apt line> <hint> <log offset>
 apt_failed() {
+  local error
+  error=$(apt_error "$3")
+  log "apt error: ${error:-nothing said}"
+  [ -z "$error" ] || REPORT+=("apt_error=$error")
   printf '\n  %s✖ apt-get install failed. Last lines of the log:%s\n\n' "$C_RED" "$C_RESET"
   tail -n 15 "$LOG" | sed 's/^/    │ /'
+  [ -n "$SUDO" ] || fail "The system packages could not be installed." "$2"
   fail "The system packages could not be installed." "$2" \
     "Without sudo rights, ask an administrator to run:  $1"
 }
@@ -834,9 +883,9 @@ browser_advice() {
   browser_plan
   case "$BROWSER_VIA" in
     dmg)  note "  Google Chrome:  https://www.google.com/chrome/" ;;
-    deb)  note "  Google Chrome:  curl -fsSLo /tmp/chrome.deb $CHROME_DEB && sudo apt-get install -y /tmp/chrome.deb" ;;
-    snap) note "  Chromium:  sudo snap install chromium   (Google has no Chrome for ARM)" ;;
-    apt)  note "  Chromium:  sudo apt-get install -y chromium" ;;
+    deb)  note "  Google Chrome:  curl -fsSLo /tmp/chrome.deb $CHROME_DEB && ${SUDO}apt-get install -y /tmp/chrome.deb" ;;
+    snap) note "  Chromium:  ${SUDO}snap install chromium   (Google has no Chrome for ARM)" ;;
+    apt)  note "  Chromium:  ${SUDO}apt-get install -y chromium" ;;
   esac
 }
 
@@ -931,13 +980,13 @@ install_browser_mac() {
 }
 
 # With sudo, like the system packages, and under the same conditions: a sudo that is there, and a
-# terminal for its password or no password needed.
+# terminal for its password or no password needed — or root, which needs neither.
 install_browser_linux() {
-  if ! command -v sudo >/dev/null 2>&1; then
+  if [ -n "$SUDO" ] && ! command -v sudo >/dev/null 2>&1; then
     warn "sudo is not installed, so the installer cannot install $BROWSER_NAME."
     return 1
   fi
-  if [ -z "$TTY" ] && ! sudo -n -v >/dev/null 2>&1; then
+  if [ -n "$SUDO" ] && [ -z "$TTY" ] && ! sudo -n -v >/dev/null 2>&1; then
     warn "sudo needs a password and there is no terminal to ask for it on."
     return 1
   fi
@@ -954,7 +1003,7 @@ install_browser_linux() {
       fi
       rm -rf "${work:?}" ;;
     apt)  apt_browser chromium || status=$? ;;
-    snap) printf '  … %s\n' "snap install chromium (sudo may ask for your password)"
+    snap) printf '  … %s\n' "snap install chromium${SUDO:+ (sudo may ask for your password)}"
           as_root snap install chromium || status=$? ;;
   esac
   if [ "$status" -ne 0 ]; then
@@ -964,22 +1013,22 @@ install_browser_linux() {
   return "$status"
 }
 
-# as_root <command...>: through sudo, its output in the log and stdin taken away (see apt_install).
+# as_root <command...>: its output in the log and stdin taken away (see apt_install).
 as_root() {
   log ""
-  log "--- sudo $*"
-  sudo env DEBIAN_FRONTEND=noninteractive "$@" </dev/null >>"$LOG" 2>&1
+  log "--- ${SUDO}$*"
+  admin env DEBIAN_FRONTEND=noninteractive "$@" </dev/null >>"$LOG" 2>&1
 }
 
 # apt_browser <package or .deb>: with its recommended packages (the fonts a page is drawn with), and
 # once more after an apt-get update where apt's lists knew a package by no name.
 apt_browser() {
   local offset
-  printf '  … %s\n' "apt-get install (sudo may ask for your password; apt's output goes to the log)"
+  apt_notice
   offset=$(($(wc -c <"$LOG") + 1))
   as_root apt-get install -y "$1" && return 0
   apt_lists_stale "$offset" || return 1
-  note "apt's package lists are empty or old. Refreshing them first: ${C_BOLD}sudo apt-get update${C_RESET}"
+  note "apt's package lists are empty or old. Refreshing them first: ${C_BOLD}${SUDO}apt-get update${C_RESET}"
   as_root apt-get update || log "apt-get update failed"
   as_root apt-get install -y "$1"
 }
@@ -1473,7 +1522,7 @@ telemetry_started() {
   [ ! -f "$KEEP_DIR/config.yaml" ] || fresh=false
   if linux; then
     telemetry_event install_started fresh=$fresh branch="$BRANCH" terminal="${TERM_PROGRAM:-unknown}" \
-      os=Linux distribution="$(os_release PRETTY_NAME)" chip="$(linux_chip)" \
+      os=Linux distribution="$(os_release PRETTY_NAME)" chip="$(linux_chip)" root=$([ -z "$SUDO" ] && echo true || echo false) \
       default_dir=$([ "$KEEP_DIR" = "$HOME/Keep" ] && echo true || echo false)
     return
   fi
@@ -1644,7 +1693,7 @@ linux_summary() {
     printf '\n'
     warn "Could not let your services run while you are logged out (loginctl enable-linger was refused)."
     note "Until that is on, Keep stops when your last session ends and does not start at boot. Turn it on with:"
-    note "  sudo loginctl enable-linger $me"
+    note "  ${SUDO}loginctl enable-linger $me"
   fi
   printf '\n'
   note "${C_BOLD}The setup is a conversation in the console${C_RESET}: Keep introduces itself there and walks you"
