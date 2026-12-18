@@ -1,7 +1,9 @@
 """What the motif tuner's page is told (`tools/photo_motifs_tuner`), over invented photos and prints."""
 import importlib.util
+import io
 import json
 from dataclasses import asdict
+from email.message import Message
 
 import numpy as np
 import pytest
@@ -74,3 +76,50 @@ def test_the_page_gets_the_score_of_both_rules(library, tmp_path):
     answer = page.group({"rule": asdict(LOOSE), "baseline": asdict(STRICT), "order": "pretty"})
     assert (answer["right"], answer["right_before"], answer["total"], answer["changed"]) == (1, 0, 2, 1)
     json.dumps(answer)
+
+
+PORT = 8123
+
+
+def ask(library, tmp_path, method, path, body=b"", host=f"127.0.0.1:{PORT}", kind="application/json"):
+    """The handler's answer to one request, with no socket: its status and its body."""
+    page = tuner.Tuner(library, tuner.Marks(tmp_path / "marks.json", library))
+    made = tuner.handler(page, PORT)
+    handler = made.__new__(made)
+    handler.headers = Message()
+    for name, value in (("Host", host), ("Content-Type", kind), ("Content-Length", str(len(body)))):
+        handler.headers[name] = value
+    handler.command, handler.path, handler.request_version = method, path, "HTTP/1.1"
+    handler.requestline, handler.rfile, handler.wfile = f"{method} {path} HTTP/1.1", io.BytesIO(body), io.BytesIO()
+    getattr(handler, f"do_{method}")()
+    head, _, answer = handler.wfile.getvalue().partition(b"\r\n\r\n")
+    return int(head.split()[1]), answer, page
+
+
+@pytest.mark.unit
+class TestThePagesServer:
+    MARK = json.dumps({"together": [[2, 3]]}).encode()
+
+    def test_the_page_itself_may_mark(self, library, tmp_path):
+        status, _, page = ask(library, tmp_path, "POST", "/mark", self.MARK)
+        assert status == 200 and len(page.marks.judged(LOOSE)) == 1
+
+    @pytest.mark.parametrize("foreign", [{"host": "tuner.example:8123"}, {"host": "127.0.0.1:9999"},
+                                         {"kind": "text/plain"}, {"kind": "application/x-www-form-urlencoded"}],
+                             ids=["another name", "another port", "a plain post", "a form"])
+    def test_another_sites_page_in_the_same_browser_marks_nothing(self, library, tmp_path, foreign):
+        status, _, page = ask(library, tmp_path, "POST", "/mark", self.MARK, **foreign)
+        assert status == 403 and page.marks.judged(LOOSE) == []
+
+    def test_another_sites_page_reads_nothing(self, library, tmp_path):
+        status, answer, _ = ask(library, tmp_path, "GET", "/start", host="tuner.example:8123")
+        assert status == 403 and json.loads(answer) == {}
+
+    @pytest.mark.parametrize("body", [b"not json", b"{}", b'{"ids": [1]}'], ids=["no json", "nothing asked", "one photo"])
+    def test_a_request_it_cannot_read_is_refused_and_does_not_end_it(self, library, tmp_path, body):
+        status, answer, _ = ask(library, tmp_path, "POST", "/pair", body)
+        assert status == 400 and "error" in json.loads(answer)
+
+    @pytest.mark.parametrize("path", ["/thumb/77", "/thumb/../marks.json", "/thumb/", "/marks.json"])
+    def test_only_a_photos_thumbnail_is_handed_out(self, library, tmp_path, path):
+        assert ask(library, tmp_path, "GET", path)[0] == 404

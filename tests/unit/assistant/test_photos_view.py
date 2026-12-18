@@ -249,6 +249,35 @@ class TestAQuestion:
         add(database, "harbour", 1)
         assert names(PhotosView().page("   ")) == ["harbour"]
 
+    @pytest.mark.parametrize("question", ["NOT", "kayak OR", "red AND kayak", 'a "kayak"', "kayak*", "kayak:"])
+    def test_a_word_the_index_reads_as_its_own_is_a_word_like_any_other(self, database, question):
+        add(database, "kayak", 1, text="a red kayak, and not a canoe")
+        assert names(PhotosView().page(question)) == ["kayak"]
+
+    def test_signs_beside_a_word_do_not_count_as_a_word_that_is_missing(self, database):
+        add(database, "both", 2, text="a kayak and a paddle")
+        add(database, "one", 1, text="a kayak")
+        assert names(PhotosView().page("kayak & paddle !")) == ["both"]
+
+    @pytest.mark.xfail(strict=True, reason="a question of signs alone becomes an empty FTS5 query: a syntax error, "
+                                           "logged as an error at every such question")
+    @pytest.mark.parametrize("question", ["-", "!!!", "🐶"])
+    def test_a_question_of_signs_alone_finds_nothing_and_is_no_error(self, database, monkeypatch, question):
+        errors = []
+        monkeypatch.setattr("common.FloxyDatabase.error", errors.append)
+        add(database, "harbour", 1)
+        assert names(PhotosView().page(question)) == [] and errors == []
+
+    @pytest.mark.xfail(strict=True, reason="a skipped photo's note (\"Skipped (too large)\") is in the search index, "
+                                           "so its words find every photo the index passed over")
+    def test_a_photo_the_index_passed_over_is_not_found_by_the_note_left_on_it(self, database):
+        add(database, "a large dog", 1)
+        database.store_photo(
+            asset_guid="GUID/passed over", creation_date=NOW, latitude=None, longitude=None, location_text="",
+            albums="", persons="", photo_type="skipped", short_description="Skipped (too large)",
+            detailed_description="", pretty_score=0, family_importance_score=0, indexed_at=NOW)
+        assert [photo["id"] for photo in PhotosView().page("large")["photos"]] == [1]
+
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("library")

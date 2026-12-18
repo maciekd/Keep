@@ -1018,3 +1018,12 @@ def test_a_feeds_table_from_before_the_generation_column_reads_its_rows_as_gener
     assert db.get_feed("iMessage")["generation"] == 0
     db.save_feed("iMessage", cursor="0", generation=1)
     assert db.get_feed("iMessage")["generation"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.xfail(strict=True, reason="_build_fts_query drops a word of signs, so a query of signs alone is an empty "
+                                       "FTS5 query: a syntax error, logged as an error")
+def test_a_history_search_for_signs_alone_finds_nothing_and_is_no_error(floxy_db, monkeypatch):
+    errors = []
+    monkeypatch.setattr("common.FloxyDatabase.error", errors.append)
+    assert floxy_db.search_history("???") == [] and errors == []
