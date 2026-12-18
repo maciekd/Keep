@@ -126,6 +126,15 @@ class TestCatchingUp:
         assert sorted(roll.made) == ["day 1", "day 2"]
         assert roll.motifs.catch_up() == 0 == roll.database.count_photos_without_motif()
 
+    def test_a_session_larger_than_the_prints_kept_is_still_grouped_whole(self, roll, monkeypatch):
+        monkeypatch.setattr(module, "PRINTS_KEPT", 2)
+        for take in range(4):
+            roll.add(f"harbour {take}", take, HARBOUR)
+        roll.add("kitchen", 5, KITCHEN)
+        roll.motifs.catch_up()
+        assert roll.found() == {("harbour 0", "harbour 1", "harbour 2", "harbour 3"), ("kitchen",)}
+        assert len(roll.motifs._prints) == 2
+
     def test_the_thread_goes_on_while_there_is_more_and_rests_after_a_failure(self, roll, monkeypatch):
         """Its body run here, over a clock that only writes down how long it was told to wait."""
         answers, waits = [3, 0, ImportError("no Vision here"), 0], []

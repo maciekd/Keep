@@ -1,3 +1,4 @@
+import gzip
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -7,7 +8,7 @@ from integrations.notes import NoteStore
 from integrations.notes.NotesCommands import SEARCH_LIMIT, NotesCommands
 from integrations.notes.NoteText import OBJECT
 from integrations.notes.NotesIntegration import NotesIntegration
-from tests.unit.integrations.notes.notes_fakes import NotesDatabase, body, run
+from tests.unit.integrations.notes.notes_fakes import NotesDatabase, body, message, run
 
 
 @pytest.fixture
@@ -63,6 +64,14 @@ class TestSearch:
         note = database.note("Photo", body(run(OBJECT, attachment=("p", "public.jpeg"))), database.folder("House"))
         database.row(ZNOTE=note, ZTYPEUTI="public.jpeg", ZIDENTIFIER="p", ZOCRSUMMARY="Serial 4711")
         assert titles(integration.search("4711")) == ["Photo"]
+
+    @pytest.mark.xfail(strict=True, reason="NoteText.fields raises TypeError for a number where a message is "
+                                           "expected, which NoteStore._note does not catch: one such note fails every read")
+    def test_a_note_with_a_number_where_its_document_is_costs_that_note_alone(self, database, integration):
+        folder = database.folder("House")
+        database.note("Boiler", body(run("pressure")), folder)
+        database.note("Odd", gzip.compress(message((2, 5))), folder)
+        assert titles(integration.search("boiler")) == ["Boiler"]
 
     def test_a_letter_stored_as_two_characters_is_found(self, database, commands):
         database.note("Fa\u030ageln", body(run("x")), database.folder("House"))
@@ -137,3 +146,27 @@ class TestCommands:
     def test_a_read_without_a_number_is_refused_at_once(self, commands, args):
         assert commands.cmd_read_note(*args).startswith("read_note failed")
         assert not commands.commands.replies
+
+    def test_a_hit_by_the_title_or_the_folder_alone_shows_no_line_of_the_text(self, database, commands):
+        database.note("Boiler", body(run("Boiler\nService in May")), database.folder("House"))
+        for words in ("boiler", "house"):
+            commands.cmd_search_notes(words)
+        for reply in commands.commands.replies:
+            assert "Boiler" in reply and "May" not in reply and "Service" not in reply
+
+    def test_a_note_that_is_not_there_or_not_decoded_is_told_apart_from_a_locked_one(self, database, commands):
+        broken = database.note("Broken", b"junk", database.folder("House"))
+        commands.cmd_read_note(str(broken))
+        commands.cmd_read_note(str(broken + 1))
+        undecoded, missing = commands.commands.replies
+        assert "Broken" in undecoded and "locked" not in undecoded
+        assert str(broken + 1) in missing and "Broken" not in missing
+        assert all("failed" in reply for reply in commands.commands.replies)
+
+    def test_a_database_that_cannot_be_read_is_the_reply_and_no_exception(self, tmp_path, commands, monkeypatch):
+        monkeypatch.setattr(NoteStore, "DATABASE", tmp_path / "none.sqlite")
+        commands.cmd_search_notes("boiler")
+        commands.cmd_read_note("1")
+        search, read = commands.commands.replies
+        assert search.startswith("search_notes failed") and read.startswith("read_note failed")
+        assert "Notes" in search and "Notes" in read

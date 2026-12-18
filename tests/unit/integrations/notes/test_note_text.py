@@ -66,3 +66,34 @@ def test_a_table_of_another_format_costs_the_table_and_not_the_note(data):
 def test_a_body_of_another_format_is_refused(data):
     with pytest.raises(ValueError):
         markdown(data, {})
+
+
+def test_a_link_preview_is_a_link_under_its_title():
+    attachments = {"u": Attachment("public.url", title="Boiler manual", url="https://boiler.example/m"),
+                   "bare": Attachment("public.url", url="https://boiler.example/parts")}
+    text = markdown(body(run(OBJECT, attachment=("u", "public.url")), run(" "), run(OBJECT, attachment=("bare", "public.url"))),
+                    attachments)
+    assert text == "[Boiler manual](https://boiler.example/m) [https://boiler.example/parts](https://boiler.example/parts)"
+
+
+@pytest.mark.parametrize("uti, shown", [("com.apple.paper.doc.scan", "scan"), ("com.apple.notes.gallery", "scan"),
+                                        ("com.apple.paper", "drawing"), ("com.apple.drawing.2", "drawing")])
+def test_a_scan_is_not_taken_for_the_drawing_its_type_starts_like(uti, shown):
+    assert markdown(body(run(OBJECT, attachment=("a", uti))), {}) == f"[{shown}]"
+
+
+def test_text_no_run_covers_is_not_lost():
+    text, raw = run("Boiler")
+    note = message((2, text + " pressure 1.5 bar"), (5, raw))
+    assert markdown(gzip.compress(message((2, message((3, note))))), {}) == "Boiler pressure 1.5 bar"
+
+
+@pytest.mark.parametrize("cut", range(1, 40))
+def test_a_body_cut_short_is_refused_or_read_and_nothing_else(cut):
+    """Whatever the bytes, the reader answers with text or a ValueError: NoteStore catches no other."""
+    whole = gzip.decompress(body(run("Packing\n", TITLE), run("Passports", CHECK, done=True)))
+    assert cut < len(whole)
+    try:
+        assert isinstance(markdown(gzip.compress(whole[:cut]), {}), str)
+    except ValueError:
+        pass

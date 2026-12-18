@@ -1357,6 +1357,38 @@ class TestAnEditedPhoto:
         library.clip.return_value = (b"trimmed", "video/mp4")
         assert PhotoProcessor._get_video_bytes(row, 10_000) == (b"trimmed", "video/mp4")
 
+    def test_is_the_librarys_own_jpeg_when_icloud_fails(self, library):
+        library.download.side_effect = ConnectionError("no route to iCloud")
+        library.put("resources/derivatives/B/B1_1_105_c.jpeg")
+        assert self.picture() == b"resources/derivatives/B/B1_1_105_c.jpeg"
+
+    @staticmethod
+    def prepared(original_on_the_mac: bool, tmp_path):
+        """The still as the index would describe it, when no edited version can be had."""
+        from integrations.photos.PhotoProcessor import PhotoProcessor
+        if not original_on_the_mac:
+            (tmp_path / "originals/B/B1.heic").unlink()
+        row = {"uuid": "B1", "directory": "B", "filename": "B1.heic", "cloud_master_guid": "MASTER",
+               "cloud_asset_guid": "ASSET", "creation_ts": 1_790_000_000.0, "kind_subtype": 0,
+               "latitude": None, "longitude": None}
+        with patch.object(PhotoProcessor, "_get_albums", return_value=""), \
+             patch.object(PhotoProcessor, "_get_persons", return_value=""), \
+             patch.object(PhotoProcessor, "_get_location", return_value=""), \
+             patch.object(PhotoProcessor, "_trigger_icloud_download_brctl"):
+            return PhotoProcessor()._prepare_photo(row, Mock())
+
+    def test_is_described_as_taken_when_its_edit_cannot_be_had_and_the_original_is_in_icloud(self, library, tmp_path):
+        library.download.side_effect = {"MASTER": b"as taken"}.get
+        photo, _ = self.prepared(original_on_the_mac=False, tmp_path=tmp_path)
+        assert photo.jpeg == b"as taken"
+
+    @pytest.mark.xfail(strict=True, reason="_prepare_photo falls back to _get_image_bytes, which refuses an edited "
+                                           "photo: with the original on the Mac it is neither described nor retried")
+    def test_is_described_as_taken_when_its_edit_cannot_be_had_and_the_original_is_on_the_mac(self, library, tmp_path):
+        library.download.side_effect = lambda guid, scope: None
+        photo, retry = self.prepared(original_on_the_mac=True, tmp_path=tmp_path)
+        assert retry or photo.jpeg == b"originals/B/B1.heic"
+
 
 # ---------------------------------------------------------------------------
 # PhotosIntegration — the Integration half

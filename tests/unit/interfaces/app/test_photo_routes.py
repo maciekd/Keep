@@ -143,3 +143,10 @@ class TestTheBytes:
         for path in ("/app/photos/2/thumb", "/app/photos/2/file", "/app/photos/77/thumb", "/app/photos/77/file"):
             status, _, headers, _ = get(app, path)
             assert status == 404 and headers["Cache-Control"] == "no-store"
+
+    def test_a_file_dropped_before_it_is_sent_is_not_found(self, app, database, tmp_path, monkeypatch):
+        """The exports folder is trimmed by another thread: a path may be gone by the time it is read."""
+        add(database, "harbour", 1)
+        monkeypatch.setattr(Album, "thumbnail", lambda self, photo_id: tmp_path / "trimmed.jpeg")
+        status, _, headers, answer = get(app, "/app/photos/1/thumb")
+        assert status == 404 and headers["Cache-Control"] == "no-store" and "error" in answer

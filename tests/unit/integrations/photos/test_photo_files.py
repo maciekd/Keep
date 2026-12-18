@@ -187,6 +187,9 @@ class TestWhatCannotBeHad:
     def test_one_the_index_does_not_know(self, library, files):
         assert files.thumbnail(10) is None and files.picture(10) is None and files.video(10) is None
 
+    def test_a_still_has_no_clip(self, library, files):
+        assert files.video(1) is None and library.exports == []
+
     def test_one_the_library_no_longer_has(self, library, files):
         assert files.thumbnail(2) is None and files.picture(2) is None
         assert library.exports == []
