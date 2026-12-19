@@ -14,6 +14,9 @@
 #                           leave these released commits out of the what's new (a change
 #                           the household should not be told about, or one a later commit
 #                           undid); the commits are released all the same
+#   scripts/release.sh --no-github [<commit>]
+#                           release to the installs but leave GitHub's Releases page as it is: the
+#                           tag is pushed, no release is made of it and none is taken off the page
 #   scripts/release.sh [<commit>] <guidance for the note…>
 #                           any words that are not a commit go to Claude as guidance for the
 #                           what's new, e.g. `scripts/release.sh dont talk about icloud accounts
@@ -100,10 +103,12 @@ github_release() {  # $1: a pushed release tag
 }
 
 dry_run=false
+on_github=true
 ignore=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=true; shift ;;
+    --no-github) on_github=false; shift ;;
     --ignore-commits=*) list="${1#*=}"; read -ra hashes <<< "${list//,/ }"; ignore+=(${hashes[@]+"${hashes[@]}"}); shift ;;
     --ignore-commits)
       [ $# -ge 2 ] || { echo "--ignore-commits needs a list of commit hashes." >&2; exit 1; }
@@ -219,5 +224,10 @@ if ! git -c gpg.ssh.allowedSignersFile="$signers" verify-tag "$version"; then
 fi
 rm -f "$signers"
 git push origin "$commit:refs/heads/release" "refs/tags/$version"
-github_release "$version"
+if $on_github; then
+  github_release "$version"
+else
+  echo "Left GitHub's Releases page as it is (--no-github). To put $version there later:"
+  echo "  git tag -l --format='%(contents:body)' $version | gh release create $version --verify-tag --title 'Keep $version' --notes-file - --latest=false"
+fi
 echo "Done: release is $version — installs pick it up on their next restart_server."
