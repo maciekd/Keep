@@ -100,7 +100,11 @@ class PhotoFiles:
         if not asset.is_video:
             info(f"Photos: {photo_id} is no video")
             return None
-        return self._exported(f"{asset.export_name}-clip", lambda: self._clip(asset)) or self._original_clip(asset)
+        clip = self._exported(f"{asset.export_name}-clip", lambda: self._clip(asset))
+        if clip is None and asset.edited_at is not None:
+            info(f"Photos: no rendition of the edited video {asset.uuid} from iCloud — its original is not what the owner kept")
+            return None
+        return clip or self._original_clip(asset)
 
     @staticmethod
     def library_thumbnails(asset_guids: list[str]) -> dict[str, Path]:

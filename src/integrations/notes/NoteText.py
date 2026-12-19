@@ -40,6 +40,8 @@ class Attachment:
 def fields(data: bytes) -> dict[int, list]:
     """A protobuf message as field number → its values: ints, or bytes for anything nested.
     Raises ValueError for bytes that are no message."""
+    if not isinstance(data, bytes):
+        raise ValueError("a number where a message is expected")
     found = defaultdict(list)
     at = 0
     try:

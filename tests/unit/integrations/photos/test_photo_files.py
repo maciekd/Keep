@@ -209,3 +209,9 @@ class TestWhatCannotBeHad:
         assert files.video(1) == original
         monkeypatch.setattr(module, "VIDEO_MAX_BYTES", 4000)
         assert files.video(1) is None
+
+    def test_an_edited_clip_icloud_does_not_give_is_never_the_one_as_taken(self, library, files, bsd_lstat):
+        library.change("ZKIND = 1, ZFILENAME = 'waves.mov', ZADJUSTMENTTIMESTAMP = 814123970.03")
+        library.clip = downloader_module.PhotoNotInCloudError()
+        library.put("originals/B/waves.mov", b"x" * 5000)
+        assert files.video(1) is None

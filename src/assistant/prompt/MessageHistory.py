@@ -398,6 +398,9 @@ class MessageHistory:
         drop is younger than trim_fresh_seconds (see TRIM_CEILING_BYTES); the age is
         checked after snapping, since the snap can move the cut and with it that row.
 
+        A toolkit row preloaded less than trim_fresh_seconds ago is neither collapsed nor
+        dropped, whatever the size (_fresh_preload).
+
         Over the high watermark the bulky command rows are collapsed first (see
         TRIM_COLLAPSE_BYTES); rows are dropped only when that leaves the window over high.
         The window changes all at once or not at all: a collapse that leaves it over high
@@ -421,7 +424,7 @@ class MessageHistory:
         kept_bytes = 0
         for i in range(len(collapsed) - 1, -1, -1):
             size = len(collapsed[i][2].encode("utf-8"))
-            if kept_bytes + size > self.trim_low_bytes:
+            if kept_bytes + size > self.trim_low_bytes and not self._fresh_preload(collapsed[i][0]):
                 break
             kept_bytes += size
             keep_from = i
@@ -475,8 +478,8 @@ class MessageHistory:
     def _collapse_plan(self, kept: list[tuple[dict, str, str]], total: int) -> tuple[list, int, list[tuple[dict, int]]]:
         """The window with its bulky command rows collapsed, oldest first, until it is back at
         the low watermark, its size, and the rows collapsed with their sizes. Under the ceiling
-        a row younger than trim_fresh_seconds stays whole. A plan only: _commit_collapse
-        remembers it once the trim decides the window changes."""
+        a row younger than trim_fresh_seconds stays whole, and a preloaded one over it too. A plan
+        only: _commit_collapse remembers it once the trim decides the window changes."""
         now = time.time()
         over_ceiling = total > self.trim_ceiling_bytes
         kept = list(kept)
@@ -489,13 +492,19 @@ class MessageHistory:
             size = len(content.encode("utf-8"))
             if size < self.trim_collapse_bytes:
                 continue
-            if now - entry["timestamp"] < self.trim_fresh_seconds and not over_ceiling:
+            if self._fresh_preload(entry) or (now - entry["timestamp"] < self.trim_fresh_seconds and not over_ceiling):
                 continue
             stub_text = self._collapsed_text(entry)
             kept[i] = (entry, role, stub_text)
             total -= size - len(stub_text.encode("utf-8"))
             planned.append((entry, size))
         return kept, total, planned
+
+    def _fresh_preload(self, entry: dict) -> bool:
+        """Whether a row is a toolkit preloaded for a request still being served. The preloader
+        trims before it loads, so its own rows are what take a full window over the ceiling:
+        trimming them sent a voice request out without its toolkits (prod 2026-12-17)."""
+        return self.preload_window(entry) is not None and time.time() - entry["timestamp"] < self.trim_fresh_seconds
 
     def _commit_collapse(self, planned: list[tuple[dict, int]], total: int) -> None:
         """Remember the rows a plan collapsed (_collapsed), so they stay collapsed while in the window."""

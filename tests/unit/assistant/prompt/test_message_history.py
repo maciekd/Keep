@@ -673,6 +673,33 @@ class TestBulkyRowsCollapseBeforeTheTrim:
         assert all(f"d{i:03d}" in joined for i in range(3))
         assert "zzzz" not in joined
 
+    def test_toolkits_just_preloaded_stay_whole_though_they_push_the_window_over_the_ceiling(self):
+        """The preloader trims before it loads, so its own rows are what take a full window
+        over the ceiling: the request they were loaded for must still hold them."""
+        section = self._section()
+        preload = section.preload_source("voice")
+        section.history = (self._turns(20, age_of_newest=2_000)
+                           + [self._command_row("# Procedure: old", age=1_900, size=1_500)]
+                           + [self._command_row(f"# Toolkit: {name}", age=1, size=1_500, source=preload)
+                              for name in ("home", "music")]
+                           + self._turns(1, age_of_newest=0, prefix="q"))
+        joined = self._joined(section, window="voice")
+        assert "# Toolkit: home\nzzz" in joined and "# Toolkit: music\nzzz" in joined
+        assert "q000" in joined
+        assert "# Procedure: old\nzzz" not in joined, "the room was made out of what is old"
+
+    def test_toolkits_just_preloaded_stay_though_they_alone_are_over_the_low_watermark(self):
+        section = self._section()
+        preload = section.preload_source("voice")
+        section.history = (self._turns(40, age_of_newest=2_000)
+                           + [self._command_row(f"# Toolkit: {name}", age=1, size=1_500, source=preload)
+                              for name in ("home", "music")]
+                           + self._turns(1, age_of_newest=0, prefix="q"))
+        joined = self._joined(section, window="voice")
+        assert all(f"# Toolkit: {name}\nzzz" in joined for name in ("home", "music"))
+        assert "m000" not in joined and "q000" in joined
+        assert self._joined(section, window="voice") == joined, "the cut holds on the next render"
+
     def test_under_the_ceiling_a_fresh_bulky_row_stays_whole(self):
         section = self._section()
         section.history = self._turns(20, age_of_newest=2_000) + [self._command_row("# Procedure: p", age=20, size=3_000)]
