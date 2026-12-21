@@ -90,11 +90,11 @@ class TestTheCreditsRequest:
     def test_a_refused_fable_names_opus_as_the_way_out_and_no_smaller_model(self):
         """On 2026-11-18 the text said "a model it has", and the assistant chose Sonnet."""
         why, _ = self._refused("claude-fable-5-2")
-        assert "claude-opus-5-5" in why and "ai.code_quality.model" in why
+        assert "claude-opus-5-6" in why and "ai.code_quality.model" in why
         assert "a model it has" not in why
 
     def test_a_refused_opus_is_not_told_to_switch_to_itself(self):
-        why, _ = self._refused("claude-opus-5-5")
+        why, _ = self._refused("claude-opus-5-6")
         assert "ai.code_quality.model" not in why
 
     def test_the_request_is_sent_for_the_model_the_run_would_use(self):

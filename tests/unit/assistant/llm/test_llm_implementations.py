@@ -788,6 +788,7 @@ class TestClaudeLLM:
         from assistant.llm.ClaudeLLM import ClaudeLLM
         assert ClaudeLLM("claude-fable-5-2").prefers_byte_prefix_tail()
         assert ClaudeLLM("claude-opus-5-5").prefers_byte_prefix_tail()
+        assert ClaudeLLM("claude-opus-5-6").prefers_byte_prefix_tail()
         assert not ClaudeLLM("claude-sonnet-4-5").prefers_byte_prefix_tail()
         assert not ClaudeLLM("claude-opus-5").prefers_byte_prefix_tail()
 
@@ -798,6 +799,7 @@ class TestClaudeLLM:
         mock_config.get_api_key.return_value = "k"
         from assistant.llm.ClaudeLLM import ClaudeLLM
         assert not ClaudeLLM("claude-opus-5-5").prefers_prepended_user_query()
+        assert not ClaudeLLM("claude-opus-5-6").prefers_prepended_user_query()
         assert ClaudeLLM("claude-opus-5").prefers_prepended_user_query()
 
     @patch('assistant.llm.ClaudeLLM.config')

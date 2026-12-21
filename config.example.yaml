@@ -395,7 +395,7 @@ ai_message_footer: true
 # nudges accuracy up, but it makes the prompt prefix this request's own: no later request reads
 # what this one cached (Claude: every block then cached at the 5m tier; a local model rebuilds its
 # KV cache every request), so it costs more and answers slower. auto: each model decides — on for
-# the older Claude models, off for Fable, Opus 5.5 and Ollama. true / false: forced for every
+# the older Claude models, off for Fable, Opus 5.5 / 5.6 and Ollama. true / false: forced for every
 # model. The FLOXY_PREPEND_USER_QUERY environment variable, when set, wins over this key. Read at
 # each request, no restart needed.
 prepend_user_query: auto
@@ -707,7 +707,7 @@ claude_plan:
 #    # speed: fast            # Optional, the fast, smart, vision and autonomous_action tiers: Anthropic's fast
 #                           # mode — the same model answering up to 2.5x faster at twice the price. Unset, a
 #                           # tier runs at the ordinary speed. Only a ClaudeLLM tier on Opus 5.5 or Fable 5.2
-#                           # has it; any other model or class runs as it does and says so in the log. A fast
+#                           # has it (Opus 5.6, the default, does not); any other model or class runs as it does and says so in the log. A fast
 #                           # request reads no prompt cache a standard one wrote, so tiers on one model go
 #                           # fast together.
 #  video:                   # describes video clips from iMessage / Telegram / email. Needs an LLM with native
@@ -732,8 +732,8 @@ claude_plan:
 #  cache_auditor:
 #    llm: OllamaLLM
 #  photo_indexing:         # describes each new Apple Photos still as it arrives, one call each — a few a day,
-#    llm: ClaudeLLM         # so the model that describes best for the money (Sonnet 5.5). A Claude model takes
-#    # model: claude-sonnet-5-5   # stills only: the clips go to the `video` tier's backend (Gemini) when it has a
+#    llm: ClaudeLLM         # so the model that describes best for the money (Sonnet 5.6). A Claude model takes
+#    # model: claude-sonnet-5-6   # stills only: the clips go to the `video` tier's backend (Gemini) when it has a
 #                           # key, and stay unindexed otherwise. Sonnet, Opus and Fable refuse to be asked for
 #                           # their reasoning, so the indexer drops the prompt's "thinking" field for them itself.
 #  photo_backfill:         # the backlog — thousands of stills on a first run, the sweep behind the cursor and a
@@ -741,7 +741,7 @@ claude_plan:
 #    # model: claude-haiku-5-5    # well (Haiku 5.5). GeminiLLM / gemini-3.8-flash on either tier indexes its
 #                           # videos natively, no `video` tier needed.
 #  code_quality:            # model for the Claude Code CLI runs (CodeQualityMaintainer): a Fable or an Opus
-#                           # model (claude-opus-5-5), never a smaller one — see the self_improvement section
+#                           # model (claude-opus-5-6), never a smaller one — see the self_improvement section
 #    model: claude-fable-5-2
 
 language: en-US         # drives TTS synthesis language for every engine that accepts a hint

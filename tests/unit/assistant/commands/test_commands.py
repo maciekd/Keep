@@ -2653,7 +2653,7 @@ class TestCmdConfigSet:
         """2026-11-18: with Fable out of usage the assistant put the builds on Sonnet."""
         with patch.object(commands_instance, "background_command") as bg:
             answer = commands_instance.cmd_config_set("ai.code_quality.model", model)
-        assert answer.startswith("config_set failed") and "claude-opus-5-5" in answer
+        assert answer.startswith("config_set failed") and "claude-opus-5-6" in answer
         bg.assert_not_called()
 
     @pytest.mark.parametrize("key, model", [("ai.code_quality.model", "claude-opus-5-5"),
@@ -2714,7 +2714,7 @@ class TestCmdConfigSet:
              patch.object(ConfigStore, "set_value") as set_value:
             commands_instance._run_config_request("ai.code_quality.model")
         set_value.assert_not_called()
-        assert "claude-opus-5-5" in fake.reason, "the prompt says which model to type"
+        assert "claude-opus-5-6" in fake.reason, "the prompt says which model to type"
 
     def test_a_denied_key_is_refused_before_anything_runs(self, commands_instance):
         with patch.object(ConfigStore, "check_key",

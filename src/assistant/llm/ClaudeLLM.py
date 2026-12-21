@@ -58,10 +58,11 @@ class ClaudeLLM(AbstractLLM):
     """
 
     FAST_MODE_BETA = "fast-mode-2026-02-01"
-    # The models Anthropic serves in fast mode (the claude-api reference of 2026-11-03): Opus 5 —
-    # a preview an account has to be let into —, Opus 5.5, Fable 5.2 and Mythos 5.2. Any other
-    # model answers a request that carries `speed` with an error.
-    FAST_MODE_MODEL_PREFIXES = ("claude-opus-5", "claude-fable-5-2", "claude-mythos-5-2")
+    # The models Anthropic's own API serves in fast mode (its fast-mode page of 2026-12-21): Opus 5
+    # — a preview an account has to be let into —, Opus 5.5, Fable 5.2 and Mythos 5.2. Any other
+    # model answers a request that carries `speed` with an error, Opus 5.6 included: it is fast
+    # on Google Cloud only.
+    FAST_MODE_MODELS = ("claude-opus-5", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2")
     _fast_mode_logged: set[tuple[str, bool]] = set()  # the pool builds one LLM per handler: say it once
     REFUSAL_FALLBACK_MODEL = "claude-opus-5"
     REFUSAL_FALLBACK_CACHE_TTL = "5m"
@@ -72,7 +73,7 @@ class ClaudeLLM(AbstractLLM):
     # The models whose chat requests keep the prompt prefix cacheable across requests: no user
     # query prepended to the top of the prompt (prefers_prepended_user_query) and a byte-stable
     # trailing turn.
-    PREFIX_CACHED_MODEL_PREFIXES = ("claude-fable", "claude-opus-5-5")
+    PREFIX_CACHED_MODEL_PREFIXES = ("claude-fable", "claude-opus-5-5", "claude-opus-5-6")
     # True while the coming request's prefix is shared by no later request (the user query
     # prepended at byte 0, RequestProcessor → set_per_request_prefix): every block then takes
     # FOLLOW_UP_CACHE_TTL, since only the request's own follow-up rounds, seconds later, read
@@ -85,7 +86,7 @@ class ClaudeLLM(AbstractLLM):
     _streaming = None
 
     # The contract: every Claude request runs at high effort. The API's own default is high
-    # on most models but medium on Opus 5.5 and Haiku 5.5, so it is sent explicitly on the
+    # on most models but medium on Opus 5.5 / 5.6, Sonnet 5.6 and Haiku 5.5, so it is sent explicitly on the
     # families that take the parameter. Constant across a conversation — a change mid-dialog
     # would invalidate the message cache.
     EFFORT = "high"
@@ -175,7 +176,7 @@ class ClaudeLLM(AbstractLLM):
         the ordinary speed instead of failing every request."""
         if speed != "fast":
             return False
-        served = model.startswith(cls.FAST_MODE_MODEL_PREFIXES)
+        served = model in cls.FAST_MODE_MODELS
         if (model, served) not in cls._fast_mode_logged:
             cls._fast_mode_logged.add((model, served))
             info(f"Claude fast mode: {model} runs fast, at twice the price" if served else
@@ -245,7 +246,7 @@ class ClaudeLLM(AbstractLLM):
         content at byte 0 of the cached prefix: every request writes the whole prefix anew
         and only its own follow-up rounds read it (per_request_prefix), never the next
         request or the autonomous check. It nudges accuracy up, so it stays on for older
-        Claude models — but on Fable and Opus 5.5 the cache economics are the steepest (1h
+        Claude models — but on Fable and Opus 5.5 / 5.6 the cache economics are the steepest (1h
         writes at 2x, reads at 0.025x and 0.05x) and prompt scaffolding helps least, so they
         opt out and let the shared prefix cache work."""
         return not self.model.startswith(self.PREFIX_CACHED_MODEL_PREFIXES)
@@ -532,12 +533,14 @@ class ClaudeLLM(AbstractLLM):
                 return (c5m if isinstance(c5m, int) else 0), (c1h if isinstance(c1h, int) else 0)
         return cache_created, 0
 
-    # $ per million tokens: input, output, cache read (the claude-api price list of 2026-11-03).
+    # $ per million tokens: input, output, cache read (Anthropic's price list of 2026-12-21).
     # A 5-minute cache write is 1.25x input and a 1-hour one 2x; a batch halves every token and
     # fast mode doubles it. A model not listed here logs its tokens without a cost.
     PRICES = {
         'claude-fable-5-2': (8.0, 40.0, 0.20),
+        'claude-opus-5-6': (4.0, 20.0, 0.20),
         'claude-opus-5-5': (4.0, 20.0, 0.20),
+        'claude-sonnet-5-6': (2.0, 10.0, 0.10),
         'claude-sonnet-5-5': (2.0, 10.0, 0.10),
     }
 

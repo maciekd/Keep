@@ -26,9 +26,9 @@
 # The health check runs every 15 minutes, first ~10 s after start: whatever a build would lack (the
 # CLI, its credentials, usage for the model, gh) shows in list_integrations.
 # The model the runs use is ai.code_quality.model: a Fable model (the default) or an Opus one, and
-# claude-opus-5-5 is the one to switch to when the account has no usage for Fable or Fable costs too
+# claude-opus-5-6 is the one to switch to when the account has no usage for Fable or Fable costs too
 # much. A smaller model (Sonnet, Haiku) writes no code here: config_set does not take one, and a
-# config.yaml that names one has its runs on claude-opus-5-5.
+# config.yaml that names one has its runs on claude-opus-5-6.
 self_improvement:
   # merge_strategy: rebase   # what the nightly auto-merge passes to `gh pr merge`: rebase (default), squash or merge
   # auto_merge_authors: [your-github-login]   # whose test-only PRs the nightly auto-merge may merge; default: the account `gh` is logged in as. PRs from forks are never merged

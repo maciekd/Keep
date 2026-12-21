@@ -191,7 +191,7 @@ class ClaudeCodeLLM(ClaudeLLM):
     _children: set = set()
     _children_lock = threading.Lock()
 
-    def __init__(self, model: str = "claude-opus-5-5", prompt_cache: bool = True):
+    def __init__(self, model: str = "claude-opus-5-6", prompt_cache: bool = True):
         super().__init__(model, prompt_cache=prompt_cache)
         self._calls: set[_Call] = set()     # the requests of this instance in flight
         self._calls_lock = threading.Lock()

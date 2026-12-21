@@ -59,7 +59,7 @@ USAGE_LIMIT_MESSAGE_MAX_CHARS = 400
 # the family, so the CLI's aliases ("opus") and a dated id pass as well.
 BUILD_MODEL_KEY = "ai.code_quality.model"
 BUILD_MODEL_FAMILIES = ("fable", "mythos", "opus")
-BUILD_FALLBACK_MODEL = "claude-opus-5-5"   # where to go from a Fable model that is out of reach
+BUILD_FALLBACK_MODEL = "claude-opus-5-6"   # where to go from a Fable model that is out of reach
 BUILD_MODEL_RULE = (f"the builds run on a Fable or an Opus model, never on a smaller one — "
                     f"{BUILD_FALLBACK_MODEL} is the model to switch to")
 CREDENTIALS_HINT = (

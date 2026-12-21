@@ -52,14 +52,14 @@ def create_llm(llm_class_name: str, model: str | None = None, prompt_cache: bool
 # NOTE that if you use the same model for several tiers the kv-cache will work nicely,
 # otherwise it will break.
 _TIER_DEFAULTS = {
-    'fast': ('ClaudeLLM', 'claude-opus-5-5'),  # used when user is speaking (voice to voice); the same model as smart, so the two share one prompt cache
-    'smart': ('ClaudeLLM', 'claude-opus-5-5'),  # used when user is chatting with the AI (over Telegram for example), want the best possible AI here
-    'vision': ('ClaudeLLM', 'claude-opus-5-5'),  # used when image processing is needed, overrides smart/fast in that case
+    'fast': ('ClaudeLLM', 'claude-opus-5-6'),  # used when user is speaking (voice to voice); the same model as smart, so the two share one prompt cache
+    'smart': ('ClaudeLLM', 'claude-opus-5-6'),  # used when user is chatting with the AI (over Telegram for example), want the best possible AI here
+    'vision': ('ClaudeLLM', 'claude-opus-5-6'),  # used when image processing is needed, overrides smart/fast in that case
     'video': ('GeminiLLM', 'gemini-3.8-flash'),  # describes videos (iMessage/Telegram/email); must be an LLM with native video input — Claude has none
-    'autonomous_action': ('ClaudeLLM', 'claude-opus-5-5'),  # used for the heartbeat/autonomous actions
+    'autonomous_action': ('ClaudeLLM', 'claude-opus-5-6'),  # used for the heartbeat/autonomous actions
     'memory_curator': ('ClaudeLLM', 'claude-fable-5-2'),  # memory curation: nightly, or more often while the bank is being built up
-    'cache_auditor': ('ClaudeLLM', 'claude-sonnet-5-5'),  # decides whether a reply may be replayed from the response cache; on Claude so every install has its key — without one the auditor is off and unaudited replies are replayed
-    'photo_indexing': ('ClaudeLLM', 'claude-sonnet-5-5'),  # describes each new Apple Photos still as the feed sees it (one call each, a few a day); a Claude model takes stills only — the clips go to the `video` tier's backend
+    'cache_auditor': ('ClaudeLLM', 'claude-sonnet-5-6'),  # decides whether a reply may be replayed from the response cache; on Claude so every install has its key — without one the auditor is off and unaudited replies are replayed
+    'photo_indexing': ('ClaudeLLM', 'claude-sonnet-5-6'),  # describes each new Apple Photos still as the feed sees it (one call each, a few a day); a Claude model takes stills only — the clips go to the `video` tier's backend
     'photo_backfill': ('ClaudeLLM', 'claude-haiku-5-5'),  # the backlog: thousands of stills on a first run, the sweep behind the cursor, a bulk run — nobody waits for it, so the cheapest model that describes well
     'code_quality': ('ClaudeLLM', 'claude-fable-5-2'),  # model for the Claude Code CLI runs (CodeQualityMaintainer.build_model: a Fable or an Opus model, a smaller one is replaced by Opus); only the model is used, the class is always the `claude` CLI
 }
@@ -79,9 +79,9 @@ def _preset(chat: tuple[str, str], stills: tuple[str, str], backlog: tuple[str, 
 # Code bills it to usage credits without asking — so its Claude Code runs are Opus's too.
 CLOUD_BACKENDS = {
     'anthropic': {},
-    'claude_plan': {**_preset(('ClaudeCodeLLM', 'claude-opus-5-5'), ('ClaudeCodeLLM', 'claude-sonnet-5-5'),
+    'claude_plan': {**_preset(('ClaudeCodeLLM', 'claude-opus-5-6'), ('ClaudeCodeLLM', 'claude-sonnet-5-6'),
                               ('ClaudeCodeLLM', 'claude-haiku-5-5')),
-                    'code_quality': ('ClaudeLLM', 'claude-opus-5-5')},
+                    'code_quality': ('ClaudeLLM', 'claude-opus-5-6')},
     'openai': _preset(('OpenAIResponsesLLM', 'gpt-6.3-astra'), ('OpenAIResponsesLLM', 'gpt-6.1-terra'),
                       ('OpenAIResponsesLLM', 'gpt-6-luna')),
     'chatgpt_plan': _preset(('ChatGPTPlanLLM', 'gpt-6.3-astra'), ('ChatGPTPlanLLM', 'gpt-6.1-terra'),

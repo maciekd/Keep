@@ -147,7 +147,7 @@ class TestCloudBackend:
     def test_a_name_no_backend_has_and_an_empty_key_mean_anthropic(self, setup, written):
         """A typo costs the switch, not the start."""
         setup(cloud_backend=written)
-        assert parse_llm_config('smart') == ('ClaudeLLM', 'claude-opus-5-5')
+        assert parse_llm_config('smart') == ('ClaudeLLM', 'claude-opus-5-6')
 
     def test_a_typo_is_logged_once_not_once_per_tier(self, setup):
         setup(cloud_backend="chatgtp_plan")
@@ -177,7 +177,7 @@ class TestCloudBackend:
         for tier in llm._TIER_DEFAULTS:
             model = parse_llm_config(tier)[1]
             assert not any(family in model for family in llm.PAID_ON_PLAN_FAMILIES), tier
-        assert parse_llm_config('code_quality') == ('ClaudeLLM', 'claude-opus-5-5')
+        assert parse_llm_config('code_quality') == ('ClaudeLLM', 'claude-opus-5-6')
 
     def test_a_tier_block_still_wins_over_the_backend(self, setup):
         setup(cloud_backend='claude_plan', **{'ai.smart': {'llm': 'GeminiLLM', 'model': 'gemini-3.8-flash'}})
@@ -471,7 +471,7 @@ class TestTierSpeed:
             assert self._tier_llm({'llm': 'ClaudeLLM', 'model': 'claude-opus-5-5', 'speed': value}).speed is None
 
     def test_a_model_without_fast_mode_runs_at_the_ordinary_speed(self):
-        for model in ('claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'):
+        for model in ('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-fable-5-1'):
             assert self._tier_llm({'llm': 'ClaudeLLM', 'model': model, 'speed': 'fast'}).speed is None
 
     def test_a_backend_without_fast_mode_is_built_all_the_same(self):

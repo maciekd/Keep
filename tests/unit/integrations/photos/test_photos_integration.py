@@ -2571,7 +2571,7 @@ class TestPhotoProcessorBulkVideoThrottle:
 # ---------------------------------------------------------------------------
 
 class TestPhotoProcessorIndexingLlm:
-    """A new asset the feed sees goes to the `photo_indexing` tier (Sonnet 5.5 unless config says
+    """A new asset the feed sees goes to the `photo_indexing` tier (Sonnet 5.6 unless config says
     otherwise), the backlog — the catch-up, the sweep, a bulk run — to `photo_backfill` (Haiku 5.5),
     whatever the backlog size. The prompt carries all of memory.md, so both LLMs must come from
     create_llm(): the VaultLLM wrapper is what keeps the vaulted values out of the provider."""
@@ -2615,7 +2615,7 @@ class TestPhotoProcessorIndexingLlm:
             assert processor._get_llm() is live_llm and processor._get_llm(backfill=True) is backfill_llm
         assert isinstance(live_llm, VaultLLM) and live_llm.llm is live
         assert isinstance(backfill_llm, VaultLLM) and backfill_llm.llm is backfill
-        assert [c.kwargs["model"] for c in classes["ClaudeLLM"].call_args_list] == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+        assert [c.kwargs["model"] for c in classes["ClaudeLLM"].call_args_list] == ["claude-sonnet-5-6", "claude-haiku-5-5"]
         live.initialize.assert_called_once()
         backfill.initialize.assert_called_once()
         classes["GeminiLLM"].assert_not_called()
