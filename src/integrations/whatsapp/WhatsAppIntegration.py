@@ -36,6 +36,7 @@ SEND_RATE_LIMIT_WINDOW = 60.0
 SEND_RATE_LIMIT_MAX = 5
 LOGIN_HINT = ("link the server to the WhatsApp account with whatsapp_login(phone) from any chat, or in the "
               "console's WhatsApp tab")
+OUTDATED = "WhatsApp refuses this client version — Keep needs an update"
 PHONE_CHARS = re.compile(r"^[+\d][\d\s().-]{6,}$")
 MIN_PHONE_DIGITS = 7
 
@@ -107,6 +108,7 @@ class WhatsAppIntegration(Integration, Feed):
         self._paired = threading.Event()
         self._queued = threading.Event()
         self._logged_out = False
+        self._outdated = False                    # WhatsApp refused the client version neonize carries
         self._pair_error: Optional[str] = None
         self._open_error: Optional[str] = None
         self._connected_name: Optional[str] = None
@@ -152,6 +154,8 @@ class WhatsAppIntegration(Integration, Feed):
     def check_health(self) -> bool:
         if self._logged_out:
             raise RuntimeError(f"WhatsApp unlinked the server — {LOGIN_HINT}")
+        if self._outdated:
+            raise RuntimeError(OUTDATED)
         client = self._client
         return bool(client) and self._connected.is_set() and bool(client.is_logged_in)
 
@@ -244,6 +248,8 @@ class WhatsAppIntegration(Integration, Feed):
             elif self._unpaired.is_set():
                 self._drop_session("the session file holds no linked device")
                 self._open_error = f"not linked — {LOGIN_HINT}"
+            elif self._outdated:
+                self._open_error = OUTDATED
             else:
                 self._open_error = f"no connection to WhatsApp within {CONNECT_TIMEOUT} s"
             info(f"WhatsApp: {self._open_error}")
@@ -452,6 +458,7 @@ class WhatsAppIntegration(Integration, Feed):
         self._connected.clear()
         self._unpaired.clear()
         self._logged_out = False
+        self._outdated = False
         client = NewClient(str(SESSION_PATH), props=self._device_props())
         client.event.qr(self._on_qr)       # the QR has a callback of its own, outside the event list
         client.event(PairStatusEv)(self._on_pair_status)
@@ -570,7 +577,9 @@ class WhatsAppIntegration(Integration, Feed):
         error(f"WhatsApp: temporary ban: {event}")
 
     def _on_client_outdated(self, _client, _event):
-        error("WhatsApp: the client is outdated — WhatsApp refuses this neonize version; bump the pin")
+        self._outdated = True
+        self._open_error = OUTDATED
+        error(f"WhatsApp: {OUTDATED} (the neonize pin needs a bump)")
 
     def _on_offline_sync_completed(self, _client, event):
         fine(f"WhatsApp: offline messages delivered ({getattr(event, 'Count', '?')})")

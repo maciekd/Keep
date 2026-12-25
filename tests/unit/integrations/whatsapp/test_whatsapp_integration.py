@@ -358,6 +358,18 @@ class TestLink:
         assert integration.open_feed() is False
         assert not mod.SESSION_PATH.exists() and "whatsapp_login" in integration.open_error
 
+    def test_a_refused_client_version_is_the_reason_the_feed_and_the_health_check_give(self, integration, monkeypatch):
+        """WhatsApp answers an old neonize with 405: without the reason the status reads like a network fault."""
+        mod.SESSION_PATH.write_bytes(b"sqlite")
+        monkeypatch.setattr(mod, "CONNECT_TIMEOUT", 0.01)
+        integration._connected.clear()
+        integration._on_client_outdated(None, None)
+        assert integration.open_feed() is False
+        assert "update" in integration.open_error and "no connection" not in integration.open_error
+        with pytest.raises(RuntimeError, match="update"):
+            integration.check_health()
+        assert integration.get_auth_status() == {"status": "error", "message": integration.open_error}
+
     def test_wipe_targets_name_the_session_and_its_sidecars(self, integration):
         paths = [p for p, _ in WhatsAppIntegration.wipe_targets()]
         assert paths[0] == mod.SESSION_PATH and len(paths) == 4
