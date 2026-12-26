@@ -61,10 +61,17 @@ appeared under, which a later change does not move), and by kind —
 | `assistant` | `html`, `final`; `reaction` once it has been given one (`👍` `👎`, `""` for one taken back) | a `Draft`: `update` / `finalize` / `discard`; `/app/reaction` |
 | `thinking` | `text`, `done`, `seconds` | `Progress.thinking_text` |
 | `command` | `text`, `state` (`running` `done` `failed`), `detail`; once it has ended `result` (the route to the text it handed back, under `/app/media/`; `""` for none) and `images` (its pictures, as a `user` item's) | `send_command_line` / `finish_command_line` |
-| `notice` | `html`; `reaction` as an `assistant` item's | `send_text` — `post_message`, the check's findings, apologies; `/app/reaction` |
+| `notice` | `html`; `reaction` as an `assistant` item's; `file` when it is a file Keep sent — below | `send_text` — `post_message`, the check's findings, apologies; `send_file`; `/app/reaction` |
 | `media` | `media` (`photo` `video`), `url`, `poster`, `caption`, `width`, `height`, `album` | `send_photo` / `_album` / `send_video` |
 | `approval` | `token`, `title`, `details`, `outcome`; `card` when the command lays its question out — below | `send_approval_prompt` / `close_…` |
 | `secret` | `token`, `title`, `details`, `outcome` | `send_secret_prompt` / `close_…` |
+
+A notice's `file` (`send_file` of anything that is no picture or video: a PDF, a spreadsheet) is
+`url` (the bytes under `/app/media/`), `name` (the file's own, to show and to save it under),
+`mime_type`, `size` in bytes and `caption`. The app draws it as a file to open and to save — on a
+Mac: Quick Look, a drag out, "Save as…" — with the caption under it. `html` names the file and
+carries the caption, for an app from before files. The route serves a picture, a video, a sound,
+plain text and a PDF as what they are and everything else as `application/octet-stream`.
 
 An approval's `card` (`assistant/commands/ApprovalCard.py`, from the command's `card_<name>` hook:
 `send_email`, `send_imessage`, `send_whatsapp`, `send_telegram`) is the question as rows, every
@@ -93,7 +100,7 @@ state wins). Whole, not appended: `RichText.repair_markdown` rewrites text that 
 | `POST /app/approval` | `token`, `decision` |
 | `POST /app/secret` | `token`, `value` (null cancels) — goes to `hub.claim_secret`, never logged, never an item |
 | `POST /app/device` | where the phone's notifications go, and "this phone has been looked at" — `APP_PUSH_PLAN.md` |
-| `GET /app/media/<id>` | the bytes of a `media` item, with byte ranges (a phone's video player asks for them); the text of a command's result |
+| `GET /app/media/<id>` | the bytes of a `media` item, with byte ranges (a phone's video player asks for them); the text of a command's result; a notice's `file` |
 
 An answer to a question that is no longer open is a 410. A server without the routes answers
 404 on `/app/events`: the app then says the server needs an update.

@@ -450,12 +450,13 @@ class TestAUserIsADestination:
         assert marcus.of("media") == []
         assert sender.pushes == [(IPAD, "notice", "The driveway now", "")]
 
-    def test_a_file_the_list_cannot_show_is_refused_by_name_and_rings_nobody(
+    def test_a_pdf_posted_by_name_is_a_file_in_that_users_list_and_on_their_phones(
             self, hub, transport, sender, marcus, charlotte):
         register(transport, IPAD)
-        reason = Destinations.send_files("Charlotte", "The invoice", [(b"%PDF-1.7", "invoice.pdf", "application/pdf")])
-        assert reason.startswith("post_message failed") and "invoice.pdf" in reason
-        assert charlotte.of("media") == [] and sender.pushes == []
+        assert Destinations.send_files("Charlotte", "The invoice", [(b"%PDF-1.7", "invoice.pdf", "application/pdf")]) == ""
+        assert [item["file"]["name"] for item in charlotte.of("notice") if "file" in item] == ["invoice.pdf"]
+        assert not any("file" in item for item in marcus.of("notice"))
+        assert sender.pushes == [(IPAD, "notice", "The invoice", "")]
 
     def test_a_name_somebody_else_answers_to_is_not_taken_from_them(self, hub, transport):
         elsewhere = []

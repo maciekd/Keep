@@ -869,13 +869,16 @@ class TestAUsersLog:
         transcript.upsert("photo", "media", url=mine, poster="")
         theirs = other.add_media(b"charlotte's", "jpg")
         result = other.add_media(b"Battery 78 %", "txt")
+        invoice = other.add_media(b"%PDF-1.7", "pdf")
         other.upsert("photo", "media", url=theirs, poster="")
+        other.upsert("file", "notice", html="invoice.pdf", file={"url": invoice, "name": "invoice.pdf"})
         other.upsert("cmd", "command", text="Checking the car", state="done", detail="", result=result, images=[])
         transcript.flush()
         other.flush()
         other.drop()
         assert not (tmp_path / transcript_module.USERS_FOLDER / f"{self.USER}.json").exists()
         assert transcript.media(media_id_of(theirs)) is None and transcript.media(media_id_of(result)) is None
+        assert transcript.media(media_id_of(invoice)) is None
         assert transcript.media(media_id_of(mine)) == (b"the owner's", "image/jpeg")
         assert (tmp_path / transcript_module.FILE_NAME).is_file()
         assert other.items() == []

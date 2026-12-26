@@ -51,6 +51,7 @@ FILE_NAME = "app_chat.json"
 MEDIA_FOLDER = "app_chat_media"
 USERS_FOLDER = "app_chat_users"
 MEDIA_ROUTE = "/app/media/"
+SERVED_AS_THEMSELVES = ("image/", "video/", "audio/", "text/plain", "application/pdf")
 _MEDIA_ID = re.compile(r"^[0-9a-f]{32}\.[a-z0-9]{2,5}$")
 
 
@@ -384,12 +385,16 @@ class Transcript:
         if not path.is_file():
             trace(f"{self._name}: no media {media_id}")
             return None
-        return path.read_bytes(), mimetypes.guess_type(media_id)[0] or "application/octet-stream"
+        content_type = mimetypes.guess_type(media_id)[0] or ""
+        if not content_type.startswith(SERVED_AS_THEMSELVES) or "svg" in content_type:
+            # A sent file can be anything: what a browser would run is handed out as bytes to save.
+            content_type = "application/octet-stream"
+        return path.read_bytes(), content_type
 
     def _forget_media(self, item: dict) -> None:
-        """The files an item names: its own, a video's still, the pictures of a user's message,
-        a command's result and its pictures."""
-        addresses = ([item.get("url"), item.get("poster"), item.get("result")]
+        """The files an item names: its own, a video's still, a notice's file, the pictures of a
+        user's message, a command's result and its pictures."""
+        addresses = ([item.get("url"), item.get("poster"), item.get("result"), (item.get("file") or {}).get("url")]
                      + [image.get("url") for image in item.get("images") or []])
         for address in addresses:
             address = address or ""
