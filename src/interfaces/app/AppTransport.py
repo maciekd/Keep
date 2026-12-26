@@ -35,6 +35,7 @@ which the transcript is built with.
 
 The item kinds and their fields are a contract with the apps (`docs/plans/APP_CHAT_PLAN.md`).
 """
+import re
 import threading
 import time
 from datetime import datetime
@@ -46,6 +47,7 @@ from assistant.commands import CommandResult
 from assistant.commands.DebugCommands import DebugCommands
 from assistant import Destinations
 from assistant.Destinations import plain_text
+from assistant.FileShelf import size_words
 from assistant.Telemetry import Telemetry
 from common.ConfigManager import config
 from common.logging import error, info, trace
@@ -94,6 +96,8 @@ KIND_ASSISTANT = "assistant"
 KIND_THINKING = "thinking"
 KIND_COMMAND = "command"
 KIND_NOTICE = "notice"
+# What a sent file is kept under: its own extension when it is a plain one, so the route can tell its type.
+FILE_EXTENSION = re.compile(r"^[a-z0-9]{2,5}$")
 KIND_MEDIA = "media"
 KIND_APPROVAL = "approval"
 KIND_SECRET = "secret"
@@ -573,10 +577,9 @@ class AppTransport(ChatTransport):
         return True
 
     def _post_file(self, conversation: str, data: bytes, name: str, mime_type: str, caption: str) -> bool:
-        """A file of a `post_message` to a user by name: a picture or a video in their list
-        (what the list shows — any other type is answered False) and a line on their phones."""
+        """A file of a `post_message` to a user by name: in their list and a line on their phones."""
         if not self.send_file(conversation, data, name, mime_type, caption):
-            info(f"App chat [{conversation}]: the posted file {name!r} ({mime_type or 'no type'}) is no picture or video, not shown")
+            info(f"App chat [{conversation}]: the posted file {name!r} ({mime_type or 'no type'}) was not shown")
             return False
         said = plain_text(caption) or name
         if self._hub is not None:
@@ -918,6 +921,23 @@ class AppTransport(ChatTransport):
         self.transcript_of(conversation).upsert(
             new_id(), KIND_MEDIA, media="video", url=self.transcript.add_media(data, "mp4"),
             poster=poster, caption=caption, width=width, height=height, album="")
+        return True
+
+    def send_file(self, conversation, data: bytes, name: str, mime_type: str, caption: str = "") -> bool:
+        """A picture or a video as the list always shows them; any other file as a notice that
+        carries it in `file` — its `html` names the file for an app from before files."""
+        if (mime_type or "").split("/")[0].lower() in ("image", "video"):
+            return super().send_file(conversation, data, name, mime_type, caption)
+        name = name.strip() or "file"
+        extension = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if not FILE_EXTENSION.match(extension):
+            extension = "bin"
+        url = self.transcript.add_media(data, extension)
+        line = f"📎 {escape(name)} ({size_words(len(data))})"
+        self.transcript_of(conversation).upsert(
+            new_id(), KIND_NOTICE, html=f"{line}\n{caption}" if caption else line,
+            file={"url": url, "name": name, "mime_type": mime_type or "", "size": len(data), "caption": caption})
+        info(f"App chat [{conversation}]: the file {name!r} ({mime_type or 'no type'}, {len(data)} bytes) is in the list")
         return True
 
     def _add_photo(self, conversation, data: bytes, caption: str, album: str) -> None:

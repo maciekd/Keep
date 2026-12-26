@@ -410,6 +410,33 @@ class TestWhatTheServerStarts:
         assert transcript.media(video["poster"].rsplit("/", 1)[1])[0] == png(16, 9)
         assert transcript.media(video["url"].rsplit("/", 1)[1]) == (b"mp4-bytes", "video/mp4")
 
+    def test_a_pdf_is_a_notice_that_carries_the_file_to_open_and_save(self, hub, transcript):
+        """`file` and its fields are a contract with the apps (APP_CHAT_PLAN.md)."""
+        assert hub.send_file(b"%PDF-1.7 the invoice", "Invoice <March>.pdf", "application/pdf", "For the accountant",
+                             source="App", conversation=CONVERSATION)
+        (notice,) = transcript.items()
+        file = notice["file"]
+        assert notice["kind"] == "notice"
+        assert (file["name"], file["mime_type"], file["size"], file["caption"]) == (
+            "Invoice <March>.pdf", "application/pdf", 20, "For the accountant")
+        assert kept(transcript, file["url"]) == (b"%PDF-1.7 the invoice", "application/pdf")
+
+    def test_an_app_from_before_files_reads_the_name_and_the_caption_in_the_notice(self, transport, transcript):
+        transport.send_file(CONVERSATION, b"%PDF-1.7", "Invoice <March>.pdf", "application/pdf", "For the accountant")
+        (notice,) = transcript.items()
+        assert "Invoice &lt;March&gt;.pdf" in notice["html"] and "For the accountant" in notice["html"]
+
+    @pytest.mark.parametrize("name", ["page.html", "drawing.svg", "run.sh", "notes", "odd.name with spaces", ""])
+    def test_a_file_a_browser_would_run_or_nobody_knows_is_served_as_bytes_to_save(self, transport, transcript, name):
+        assert transport.send_file(CONVERSATION, b"<script>", name, "")
+        (notice,) = transcript.items()
+        assert kept(transcript, notice["file"]["url"]) == (b"<script>", "application/octet-stream")
+
+    def test_a_picture_sent_as_a_file_is_still_a_photo(self, transport, transcript):
+        transport.send_file(CONVERSATION, png(4, 4), "driveway.png", "image/png", "The driveway")
+        (photo,) = transcript.items()
+        assert (photo["kind"], photo["media"], photo["caption"]) == ("media", "photo", "The driveway")
+
     def test_the_app_is_attended_while_a_phone_listens(self, transport, transcript):
         assert not transport.attended()
         _, subscription = transcript.subscribe(0, "", lambda: None)
