@@ -1,5 +1,5 @@
 """The HomeKit automations as HomeClaw lists them, made into a line each for the prompt and a
-block each for `homekit_automations`.
+block each for `homekit_automations` — every setting exact when automations are asked for by name.
 
 `list_automations` gives a row per automation: `trigger_type` (calendar, significant_time,
 button, characteristic, presence, timer, orphaned), `event_summary` ("at 08:00 (+1 condition)",
@@ -7,16 +7,23 @@ button, characteristic, presence, timer, orphaned), `event_summary` ("at 08:00 (
 `action_sets` it runs. `get_automation` adds `conditions` (weekdays, characteristic predicates,
 each with a `summary`) and `events`. An automation made in the Home app runs a hidden action set
 named by a bare UUID; `get_scene` lists its `actions` ({accessory, characteristic, value}), which
-are shown per accessory and grouped by what they do. A named scene is shown by its name."""
+are shown per accessory and grouped by what they do. A named scene is shown by its name.
+
+What HomeClaw cannot report is said where it is missing: an action that is no accessory setting
+(counted, not listed), the offset of a sunrise/sunset time window, the people of a "selected
+person" trigger, a condition it cannot decode."""
 import re
 from typing import Optional
 
 from .HomeClawModel import is_uuid
+from .HomeClawSettings import Devices, action_lines, revert_text, weekdays_text
 
 WEEKDAYS = {(1, 2, 3, 4, 5, 6, 7): "daily", (2, 3, 4, 5, 6): "Mon–Fri", (1, 7): "Sat–Sun"}
 HEATING_MODES = {"0": "mode off", "1": "heat", "2": "cool", "3": "auto"}
 COLOUR = {"hue", "saturation", "color_temperature"}
 _CONDITION_COUNT = re.compile(r"\s*\(\+\d+ conditions?\)\s*$")
+_AUTO_OFF = re.compile(r"\s*\(off after [^)]*\)\s*$")
+PRESSES = ("single", "double", "long")
 
 
 def is_hidden(action_set: dict) -> bool:
@@ -35,14 +42,22 @@ def trigger_text(automation: dict) -> str:
     return summary
 
 
+def bare_trigger(automation: dict) -> str:
+    """The app's summary of the trigger alone, without its auto-off and condition count."""
+    return _AUTO_OFF.sub("", _CONDITION_COUNT.sub("", str(automation.get("event_summary") or automation.get("trigger_type") or "")))
+
+
 def condition_text(condition: dict) -> str:
     if condition.get("type") == "weekdays":
         days = tuple(sorted(int(d) for d in condition.get("weekdays") or []))
         if days in WEEKDAYS:
             return WEEKDAYS[days]
+    if condition.get("type") == "time" and condition.get("event"):
+        return f"{condition.get('summary') or condition['event']} (an offset is not reported)"
     if condition.get("summary"):
         return str(condition["summary"])
-    parts = [str(condition[k]) for k in ("accessory", "characteristic", "value") if condition.get(k) not in (None, "")]
+    parts = [str(condition[k]) for k in ("accessory", "property", "characteristic", "operator", "value")
+             if condition.get(k) not in (None, "")]
     return " ".join(parts) or str(condition.get("type") or "condition")
 
 
@@ -119,20 +134,92 @@ def render_summary(automations: list[dict]) -> str:
     return "## Automations\n" + "\n".join(lines)
 
 
-def render_detail(automations: list[dict], scenes: dict[str, dict], expand_named: bool) -> str:
-    """The reply of `homekit_automations`: per automation its head and, indented, what it runs;
-    `scenes` maps an action set id to its `get_scene` answer. A named scene is only named unless
-    `expand_named`."""
+def unread_count(action_set: dict, actions: list[dict]) -> int:
+    """The actions the app counts but does not list: those that are no accessory setting."""
+    return max(0, int(action_set.get("action_count") or 0) - len(actions))
+
+
+def _unread(count: int) -> str:
+    return f"{count} more action{'s' if count != 1 else ''} HomeClaw cannot report — see the Home app"
+
+
+def _exact_trigger(automation: dict, devices: Devices) -> str:
+    """The trigger as `homekit_automation_create` takes it, where it can make one like it."""
+    texts = []
+    for event in automation.get("events") or []:
+        label = devices.label(event) if event.get("accessory_id") else ""
+        value = event.get("trigger_value")
+        if event.get("trigger_type") == "button" and label:
+            press = PRESSES[int(value)] if str(value) in ("0", "1", "2") else f"press {value}"
+            number = f" #{event['service_index']}" if event.get("service_index") is not None else ""
+            texts.append(f"button {label}{number}: {press}")
+        elif event.get("type") == "characteristic" and label:
+            texts.append(f"sensor {label}: {event.get('characteristic')}={value}")
+        elif event.get("summary"):
+            texts.append(" ".join(p for p in (label, str(event.get("characteristic") or ""), str(event["summary"])) if p))
+    summary = _AUTO_OFF.sub("", trigger_text(automation))
+    if automation.get("trigger_type") in ("calendar", "significant_time", "timer", "orphaned") or not texts:
+        texts.insert(0, summary)
+    return " or ".join(texts)
+
+
+def _exact_condition(condition: dict, devices: Devices) -> str:
+    if condition.get("type") == "characteristic" and condition.get("accessory_id"):
+        return f"{devices.label(condition)}: {condition.get('property')}{condition.get('operator') or '=='}{condition.get('value')}"
+    if condition.get("type") == "unknown":
+        return f"a condition HomeClaw cannot decode ({condition.get('predicate_format') or 'no detail'})"
+    return condition_text(condition)
+
+
+def render_exact(automations: list[dict], scenes: dict[str, dict], devices: Devices) -> str:
+    """The reply of `homekit_automations` for a name: everything the app reports of each, in the
+    notation the create and edit commands read."""
+    blocks = []
+    for a in sorted(automations, key=sort_key):
+        conditions = a.get("conditions") or []
+        days = [c for c in conditions if c.get("type") == "weekdays"]
+        lines = [f"{a.get('name') or a.get('id')} ({'on' if a.get('enabled', True) else 'disabled'})",
+                 f"  trigger: {_exact_trigger(a, devices)}",
+                 "  weekdays: " + (" and ".join(weekdays_text(sorted(int(d) for d in c.get("weekdays") or [])) for c in days) or "daily")]
+        for label, kind in (("window", ("time",)), ("conditions", ("characteristic", "unknown"))):
+            texts = [_exact_condition(c, devices) for c in conditions if c.get("type") in kind]
+            if texts:
+                lines.append(f"  {label}: " + (", " if label == "window" else "; ").join(texts))
+        if a.get("duration_seconds"):
+            lines.append(f"  revert: {revert_text(int(a['duration_seconds']))}")
+        for action_set in a.get("action_sets") or []:
+            detail = scenes.get(str(action_set.get("id")))
+            lines.append("  actions, hidden (only the Home app can edit them):" if is_hidden(action_set)
+                         else f"  actions of the scene {action_set.get('name')}:")
+            if detail is None:
+                lines.append("    could not be read")
+                continue
+            actions = detail.get("actions") or []
+            lines += [f"    {line}" for line in action_lines(actions, devices)]
+            if count := unread_count(action_set, actions):
+                lines.append(f"    {_unread(count)}")
+        if not a.get("action_sets"):
+            lines.append("  actions: none")
+        blocks.append("\n".join(lines))
+    return "\n".join(blocks)
+
+
+def render_detail(automations: list[dict], scenes: dict[str, dict]) -> str:
+    """The reply of `homekit_automations` for all of them: per automation its head and, indented,
+    what it runs; `scenes` maps an action set id to its `get_scene` answer. A named scene is only named."""
     blocks = []
     for a in sorted(automations, key=sort_key):
         lines = [head(a)]
         for action_set in a.get("action_sets") or []:
             detail = scenes.get(str(action_set.get("id")))
-            actions = actions_text(detail.get("actions") or []) if detail else f"{action_set.get('action_count', '?')} actions"
-            if is_hidden(action_set):
-                lines.append(f"  → {actions}")
+            if not is_hidden(action_set):
+                lines.append(f"  → scene {action_set.get('name')}")
+            elif detail is None:
+                lines.append(f"  → {action_set.get('action_count', '?')} actions")
             else:
-                lines.append(f"  → scene {action_set.get('name')}" + (f": {actions}" if expand_named and detail else ""))
+                actions = detail.get("actions") or []
+                count = unread_count(action_set, actions)
+                lines.append(f"  → {actions_text(actions)}" + (f"; {_unread(count)}" if count else ""))
         if len(lines) == 1:
             lines.append("  → nothing")
         blocks.append("\n".join(lines))

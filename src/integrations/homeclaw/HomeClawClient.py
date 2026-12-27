@@ -15,6 +15,7 @@ from common.logging import trace
 
 DEFAULT_SOCKET = "~/Library/Group Containers/group.com.shahine.homeclaw/homeclaw.sock"
 TIMEOUT = 15            # seconds per request; a control with verify waits for the accessory to answer
+WRITE_TIMEOUT = 60      # an automation or scene is written action by action before the app answers
 BUFFER = 65536
 
 

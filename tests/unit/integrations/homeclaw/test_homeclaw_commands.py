@@ -80,8 +80,10 @@ def test_the_app_not_running_is_the_reply(commands_instance, homeclaw):
     assert "not running" in _run(commands_instance, "homekit_events", "1h")
 
 
-def test_the_garage_and_the_thermostat_need_approval():
-    assert HomeClawCommands.SENSITIVE_COMMANDS == {"homekit_garage", "homekit_thermostat"}
+def test_what_moves_the_garage_the_heating_or_an_automation_needs_approval():
+    assert HomeClawCommands.SENSITIVE_COMMANDS == {
+        "homekit_garage", "homekit_thermostat", "homekit_automation_create", "homekit_automation_edit",
+        "homekit_automation_enable", "homekit_scene_edit"}
     assert set(HomeClawCommands.APPROVAL_NOTES) == HomeClawCommands.SENSITIVE_COMMANDS
 
 
@@ -112,3 +114,7 @@ def test_a_word_that_is_neither_on_nor_off_never_reaches_the_valve(commands_inst
     reply = _run(commands_instance, "homekit_valve", "D4000001", "half")
     homeclaw.set_valve.assert_not_called()
     assert "half" in reply
+
+
+def test_no_command_deletes():
+    assert not [name for name in dir(HomeClawCommands) if name.startswith("cmd_") and ("delete" in name or "remove" in name)]

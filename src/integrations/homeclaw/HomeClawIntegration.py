@@ -8,6 +8,7 @@ targets and the Index the commands resolve against. Every write is one `control`
 verify, a zone's addressed by its Valve service's UUID; a dry run asks the app to validate
 the same request without acting. A thermostat target outside `homeclaw.thermostat_range` is
 refused here, since the app validates the format, not the range.
+Automations and the scenes they run are changed by HomeClawEditor (`editor`).
 `start` runs the AutomationVerifier of HomeClawVerifier, the before/after check of the timed
 automations' runs, which wakes the assistant only on a deviation (issue #110).
 
@@ -25,8 +26,10 @@ from assistant.integration.Feed import FeedEntry
 from assistant.integration.Integration import Integration
 from common.ConfigManager import config
 from common.logging import info, trace
-from .HomeClawAutomations import is_hidden, render_detail, render_summary
-from .HomeClawClient import HomeClawClient, HomeClawError, HomeClawUnavailable
+from .HomeClawAutomations import is_hidden, render_detail, render_exact, render_summary
+from .HomeClawClient import WRITE_TIMEOUT, HomeClawClient, HomeClawError, HomeClawUnavailable
+from .HomeClawEditor import HomeClawEditor
+from .HomeClawSettings import Devices
 from .HomeClawVerifier import DEFAULT_SETTLE_SECONDS, AutomationVerifier
 from .HomeClawModel import (
     COVER, DEFAULT_BRIDGE_FILTERS, GARAGE, IRRIGATION, SWITCHED, THERMOSTAT, Held, Index, Target, Unresolved,
@@ -64,8 +67,8 @@ class HomeClawIntegration(Integration):
     """HomeKit through the HomeClaw app: sensors, covers, garage, irrigation.
 
     Shows the HomeKit sensors, thermostat, covers, garage door, irrigation valves and the lights
-    Hue and Plejd do not already cover, room by room, and opens, closes, waters, heats, switches
-    and runs scenes when asked. Tells what changed in the house from the app's event log.
+    Hue and Plejd do not already cover, room by room, and opens, closes, waters, heats and switches
+    them. Runs scenes, and creates and edits Apple Home automations. Tells what changed in the house.
 
     The HomeClaw app must be running on the server's Mac as the same user; there is nothing to
     sign in, the app holds the HomeKit access. One JSON request per socket connection. Everything
@@ -221,7 +224,7 @@ class HomeClawIntegration(Integration):
     def describe_automations(self, wanted: str = "") -> str:
         """The `homekit_automations` reply: every automation, or those whose name holds `wanted`
         (or whose id it is), each with what it runs — the actions of a hidden action set always,
-        those of a named scene only when automations were asked for by name."""
+        those of a named scene, and every setting in full, when automations were asked for by name."""
         automations = self.automations()
         wanted = str(wanted or "").strip().strip('"').casefold()
         if wanted:
@@ -242,9 +245,21 @@ class HomeClawIntegration(Integration):
                         raise
                     except HomeClawError as e:
                         info(f"HomeClaw: cannot read the actions of {automation.get('name')}: {e}")
-        return render_detail(automations, scenes, expand_named=bool(wanted))
+        if wanted:
+            return render_exact(automations, scenes, Devices(self._list(self.client().call("list_accessories"), "accessories")))
+        return render_detail(automations, scenes)
 
     # --- writing ----------------------------------------------------------------------------------
+
+    def editor(self) -> HomeClawEditor:
+        """What changes automations and scenes; a write gets longer to answer than a read."""
+        client = self.client()
+        return HomeClawEditor(client, HomeClawClient(str(client.path), WRITE_TIMEOUT), self._thermostat_range())
+
+    @staticmethod
+    def _thermostat_range() -> tuple[float, float]:
+        low, high = (float(v) for v in (config.get("homeclaw.thermostat_range", [10, 30]) or [10, 30])[:2])
+        return low, high
 
     def _control(self, target: Target, characteristic: str, value: str, dry_run: bool, shown: str) -> str:
         """One `control` with verify (or a dry run of it); the outcome for the LLM."""
@@ -283,7 +298,7 @@ class HomeClawIntegration(Integration):
         return self._control(target, "power", "true" if on else "false", dry_run, "on" if on else "off")
 
     def set_thermostat(self, ref: str, celsius: float, dry_run: bool = False) -> str:
-        low, high = (float(v) for v in (config.get("homeclaw.thermostat_range", [10, 30]) or [10, 30])[:2])
+        low, high = self._thermostat_range()
         if not low <= celsius <= high:
             raise HomeClawError(f"{celsius:g} °C is outside the allowed thermostat range {low:g}–{high:g} °C "
                                 f"(homeclaw.thermostat_range in config.yaml)")

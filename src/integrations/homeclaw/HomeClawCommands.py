@@ -1,7 +1,11 @@
 from datetime import datetime
+from typing import Optional
 
+from assistant.commands.ApprovalCard import ApprovalCard
 from assistant.commands.CommandSet import CommandSet
+from common.logging import info
 from integrations.homeclaw.HomeClawClient import HomeClawError
+from integrations.homeclaw.HomeClawEditor import HomeClawEditor, Plan
 from integrations.homeclaw.HomeClawIntegration import HomeClawIntegration
 from integrations.homeclaw.HomeClawModel import Unresolved
 
@@ -13,12 +17,18 @@ class HomeClawCommands(CommandSet):
     """The HomeKit accessories behind HomeClaw: covers, the garage door, valves, the thermostat, lights, scenes, the event log, the automations."""
 
     MULTI_PARAM_COMMANDS = frozenset({"homekit_cover", "homekit_garage", "homekit_valve", "homekit_thermostat",
-                                      "homekit_light", "homekit_scene"})
-    SENSITIVE_COMMANDS = frozenset({"homekit_garage", "homekit_thermostat"})
+                                      "homekit_light", "homekit_scene", "homekit_automation_create",
+                                      "homekit_automation_edit", "homekit_automation_enable", "homekit_scene_edit"})
+    SENSITIVE_COMMANDS = frozenset({"homekit_garage", "homekit_thermostat", "homekit_automation_create",
+                                    "homekit_automation_edit", "homekit_automation_enable", "homekit_scene_edit"})
     SELF_EVIDENT_COMMANDS = frozenset({"homekit_light", "homekit_cover", "homekit_scene"})
     APPROVAL_NOTES = {
         "homekit_garage": "Opens or closes the garage door.",
         "homekit_thermostat": "Changes the temperature the thermostat heats to.",
+        "homekit_automation_create": "Creates an Apple Home automation, which then runs by itself.",
+        "homekit_automation_edit": "Changes when an Apple Home automation runs.",
+        "homekit_automation_enable": "Turns an Apple Home automation on or off.",
+        "homekit_scene_edit": "Changes what an Apple Home scene sets, for every automation that runs it.",
     }
 
     @staticmethod
@@ -138,6 +148,72 @@ class HomeClawCommands(CommandSet):
         except HomeClawError as e:
             return str(e)
 
+    # --- changing automations and the scenes they run: `refuse_` plans the change and tries it as a dry
+    # run, `card_` shows its before and after, the command plans it again, writes and reads back.
+
+    @staticmethod
+    def _planned(command: str, args) -> tuple[HomeClawEditor, Plan]:
+        values = [str(a).strip() for a in args]
+        editor = HomeClawIntegration.get_instance().editor()
+
+        def given(least: int, most: int, usage: str) -> list[str]:
+            if not least <= len(values) <= most or not all(values[:least]):
+                raise Unresolved(f"Expected {command}({usage})")
+            return values
+
+        if command == "homekit_automation_create":
+            return editor, editor.plan_create(*given(3, 7, "name, trigger, actions, weekdays, conditions, window, revert"))
+        if command == "homekit_automation_edit":
+            return editor, editor.plan_edit(*given(1, 7, "name, new_name, time, weekdays, conditions, window, revert"))
+        if command == "homekit_automation_enable":
+            name, state = given(2, 2, "name, on|off")
+            return editor, editor.plan_enable(name, HomeClawCommands._switch(state, "state (on or off)"))
+        return editor, editor.plan_scene(*given(2, 2, "scene, changes"))
+
+    def _refusal(self, command: str, args) -> str:
+        try:
+            editor, plan = self._planned(command, args)
+            editor.check(plan)
+        except (HomeClawError, Unresolved) as e:
+            info(f"{command} refused before its approval: {e}")
+            return str(e)
+        return ""
+
+    def _card(self, command: str, args) -> Optional[ApprovalCard]:
+        try:
+            return self._planned(command, args)[1].card()
+        except (HomeClawError, Unresolved) as e:
+            info(f"{command}: no approval card: {e}")
+            return None
+
+    def _change(self, command: str, args):
+        def work(*params):
+            try:
+                editor, plan = self._planned(command, params)
+                return editor.run(plan)
+            except (HomeClawError, Unresolved) as e:
+                return str(e)
+        self.background_command(work, args)
+
+    def refuse_homekit_automation_create(self, *args): return self._refusal("homekit_automation_create", args)
+    def refuse_homekit_automation_edit(self, *args):   return self._refusal("homekit_automation_edit", args)
+    def refuse_homekit_automation_enable(self, *args): return self._refusal("homekit_automation_enable", args)
+    def refuse_homekit_scene_edit(self, *args):        return self._refusal("homekit_scene_edit", args)
+
+    def card_homekit_automation_create(self, *args): return self._card("homekit_automation_create", args)
+    def card_homekit_automation_edit(self, *args):   return self._card("homekit_automation_edit", args)
+    def card_homekit_automation_enable(self, *args): return self._card("homekit_automation_enable", args)
+    def card_homekit_scene_edit(self, *args):        return self._card("homekit_scene_edit", args)
+
+    def cmd_homekit_automation_create(self, *args): self._change("homekit_automation_create", args)
+    def cmd_homekit_automation_edit(self, *args):   self._change("homekit_automation_edit", args)
+    def cmd_homekit_automation_enable(self, *args): self._change("homekit_automation_enable", args)
+    def cmd_homekit_scene_edit(self, *args):        self._change("homekit_scene_edit", args)
+
+    def describe_homekit_automation_create(self, p): return "Creating a HomeKit automation"
+    def describe_homekit_automation_edit(self, p):   return "Changing a HomeKit automation"
+    def describe_homekit_automation_enable(self, p): return "Turning a HomeKit automation on or off"
+    def describe_homekit_scene_edit(self, p):        return "Changing a HomeKit scene"
     def describe_homekit_cover(self, p):       return f"Moving the HomeKit cover ({p})"
     def describe_homekit_garage(self, p):      return f"Garage door via HomeClaw ({p})"
     def describe_homekit_valve(self, p):       return f"Irrigation valve via HomeClaw ({p})"

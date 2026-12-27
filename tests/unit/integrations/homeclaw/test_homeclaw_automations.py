@@ -2,7 +2,7 @@
 accessory, a named scene by its name, a line each in the section, and a reply that still
 comes when a detail cannot be read."""
 from integrations.homeclaw.HomeClawAutomations import actions_text, condition_text, trigger_text
-from .conftest import BUTTON, HIDDEN_SET, MORNING, ok
+from .conftest import BUTTON, FLOOR_LAMP, HIDDEN_SET, HUE_LAMP, MORNING, PLEJD_LAMP, ok
 
 
 def test_the_trigger_drops_the_condition_count_and_the_press_type_reads_as_words():
@@ -51,7 +51,7 @@ class TestAgainstTheApp:
         assert app.of("get_scene") == [{"id": HIDDEN_SET}]
         text = homeclaw.describe_automations("bedside")
         assert "Weekday Morning" not in text
-        assert "scene Good Night: off: Floor Lamp" in text
+        assert "Good Night" in text and "Floor Lamp [Game room] (B6000001): off" in text
 
     def test_an_unknown_name_says_so(self, homeclaw):
         assert "No HomeKit automation" in homeclaw.describe_automations("garden party")
@@ -77,3 +77,34 @@ class TestAgainstTheApp:
         app.replies["list_automations"] = ok([])
         assert "## Automations" not in homeclaw.snapshot()
         assert "no HomeKit automations" in homeclaw.describe_automations()
+
+    def test_an_action_the_app_counts_but_does_not_list_is_said(self, homeclaw):
+        """Good Night holds two actions and `get_scene` lists one: the other is no accessory setting."""
+        assert "1 more action HomeClaw cannot report" in homeclaw.describe_automations("bedside")
+
+    def test_by_name_a_hidden_action_set_is_exact_down_to_colour_and_the_brightness_of_a_lamp_turned_off(self, app, homeclaw):
+        def row(uid, characteristic, value):
+            return {"accessory": "x", "accessory_id": uid, "characteristic": characteristic, "value": value}
+        app.replies["get_scene"] = ok({"actions": [
+            row(HUE_LAMP, "power", "1"), row(HUE_LAMP, "brightness", "35"), row(HUE_LAMP, "color_temperature", "344"),
+            row(PLEJD_LAMP, "power", "0"), row(PLEJD_LAMP, "brightness", "12")]})
+        text = homeclaw.describe_automations("weekday")
+        assert "hidden" in text
+        assert "Behind Sofa [Kitchen] (E2000001): on 35% color_temperature=344" in text
+        assert "Ceiling [Kitchen] (E1000001): off brightness=12" in text
+
+    def test_by_name_the_conditions_name_property_and_operator_and_what_is_not_reported_is_said(self, app, homeclaw):
+        app.replies["get_automation"] = lambda args: ok({"duration_seconds": 600, "conditions": [
+            {"type": "characteristic", "accessory": "Floor Lamp", "accessory_id": FLOOR_LAMP, "property": "brightness",
+             "operator": "<", "value": "30"},
+            {"type": "time", "relation": "after", "event": "sunset", "summary": "after sunset"},
+            {"type": "unknown", "summary": "unsupported condition", "predicate_format": "a == b"}]})
+        text = homeclaw.describe_automations("weekday")
+        assert "Floor Lamp [Game room] (B6000001): brightness<30" in text
+        assert "after sunset (an offset is not reported)" in text
+        assert "cannot decode (a == b)" in text and "revert: 10m" in text
+
+
+def test_a_condition_on_an_accessory_reads_with_its_property_and_operator():
+    assert condition_text({"type": "characteristic", "accessory": "Lamp A", "property": "power", "operator": "!=",
+                           "value": "1"}) == "Lamp A power != 1"
