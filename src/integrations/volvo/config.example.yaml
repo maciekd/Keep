@@ -10,12 +10,17 @@
 #      conve:trip_statistics conve:command_accessibility conve:commands conve:climatization_start_stop
 #      energy:capability:read energy:state:read location:read. The client id and client secret are on
 #      the confirmation page; the app works while it shows "Publication under Review".
+# A client id that starts with dc- is of Volvo's old sign-in and stops working after 31 January 2027:
+# create a new application (its client id starts with vid-dc-), put its three values here — the VCC API
+# key is new too — sign in again, and only then delete the old application.
 # Then sign in with the Volvo ID the cars belong to: volvo_login() from the chat, or the console's
-# Volvo tab, gives a link to open in any browser; after the sign-in the browser lands on a
+# Volvo tab, gives a link to open in any browser. Tick "Remember me" under the password on Volvo's
+# login page (in Swedish "Kom ihåg mig"): without it
+# the sign-in lapses after an hour unused and 12 hours at most, with it after 90 days unused and 180
+# days at most, when it is asked for again. After the sign-in the browser lands on a
 # http://localhost:18723/... page that does not load — that is expected — and that page's whole
 # address is pasted back (volvo_login_code, or Ctrl-E in the tab). The tokens are kept in
-# cache/oauth/volvo.json; a refresh token unused for seven days lapses and the sign-in is asked for
-# again. The app has 10,000 calls a day: the state is read at most once a minute per car.
+# cache/oauth/volvo.json. The app has 10,000 calls a day: the state is read at most once a minute per car.
 # The VIN of each car is in the Volvo Cars app under the car's details; `name` is the vehicle_id the
 # assistant uses, `display_name` what it calls the car. A VIN that is not among the Volvo ID's cars is
 # refused by Volvo with 401 "invalid VCC-API-KEY" — the same words as a wrong key — so the assistant

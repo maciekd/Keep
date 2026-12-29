@@ -2,6 +2,7 @@
 from assistant.commands.CommandSet import CommandSet
 from assistant.SystemNote import system_note
 from common.logging import info, trace
+from integrations.volvo.VolvoAuth import REMEMBER_ME
 
 INTEGRATION = "Volvo"
 NOTE_SOURCE = "Volvo"
@@ -48,7 +49,7 @@ class VolvoCommands(CommandSet):
             info(f"volvo_login: {e}")
             return f"volvo_login failed: {e}"
         text = (f"Volvo sign-in: {sign_in.instructions} into the chat as "
-                f'volvo_login_code("<the pasted address>") (quote it). Sign in with the Volvo ID the cars belong to.')
+                f'volvo_login_code("<the pasted address>") (quote it). Sign in with the Volvo ID the cars belong to and {REMEMBER_ME}.')
         if from_chat:
             trace("volvo_login: a chat asked, the reply carries the link — no note pushed")
         else:
@@ -67,6 +68,9 @@ class VolvoCommands(CommandSet):
             info(f"volvo_login_code: not signed in — {failure}")
             return f"Volvo sign-in did not complete: {failure}"
         text = "Volvo is signed in. The cars are available from the next request."
+        warning = integration.auth.short_sign_in_warning()
+        if warning:
+            text += f" {warning}."
         if from_chat:
             trace("volvo_login_code: a chat asked, the reply says it — no note pushed")
         else:

@@ -14,7 +14,7 @@ import pytest
 import requests
 
 from integrations.volvo import VolvoAuth as auth_module
-from integrations.volvo.VolvoAuth import (AUTHORIZE_URL, REDIRECT_URI, SCOPES, NotSignedIn, VolvoAuth,
+from integrations.volvo.VolvoAuth import (NEW_SERVER, OLD_SERVER, REDIRECT_URI, SCOPES, NotSignedIn, VolvoAuth,
                                           delete_token_file, token_path)
 
 from .volvo_fakes import FakeResponse, FakeVolvo, token_file, token_grant
@@ -68,7 +68,7 @@ class TestBegin:
         a = auth()
         sign_in = a.begin()
 
-        assert sign_in.url.startswith(AUTHORIZE_URL + "?")
+        assert sign_in.url.startswith(NEW_SERVER.authorize_url + "?")
         params = query(sign_in.url)
         assert params["response_type"] == "code" and params["client_id"] == "app-id"
         assert params["redirect_uri"] == REDIRECT_URI == sign_in.redirect_uri
@@ -94,6 +94,104 @@ class TestBegin:
         with pytest.raises(RuntimeError, match="client_secret"):
             auth(client_secret="").begin()
         assert not auth().pending()
+
+
+@pytest.mark.unit
+class TestServer:
+    """Volvo ID's old server knows the clients that start with dc-, the new one all others."""
+    CLIENTS = [("dc-abc123", OLD_SERVER, "volvoid.eu.volvocars.com"), ("vid-dc-abc123", NEW_SERVER, "auth.volvocars.com"),
+               ("vid-dcr-abc123", NEW_SERVER, "auth.volvocars.com")]
+
+    @pytest.mark.parametrize("client_id, server, host", CLIENTS)
+    def test_the_link_the_exchange_and_the_refresh_all_go_to_the_clients_server(self, token_dir, volvo, client_id, server, host):
+        a = auth(client_id=client_id)
+        sign_in = a.begin()
+        volvo.answer_token(token_grant(expires_in=30))
+        volvo.answer_token(token_grant(access_token="at.refreshed"))
+
+        assert a.finish(redirected(sign_in)) == "" and a.token() == "at.refreshed"
+
+        assert urlsplit(sign_in.url).hostname == host
+        assert [c.path for c in volvo.calls] == [server.token_url] * 2 and urlsplit(server.token_url).hostname == host
+
+    @pytest.mark.parametrize("client_id", ["dc-abc123", "vid-dc-abc123"])
+    def test_the_client_goes_in_the_basic_header_and_never_in_the_body(self, token_dir, volvo, client_id):
+        a = auth(client_id=client_id)
+        sign_in = a.begin()
+        volvo.answer_token(token_grant(expires_in=30))
+        volvo.answer_token(token_grant())
+        a.finish(redirected(sign_in))
+        a.token()
+
+        assert len(volvo.calls) == 2
+        for call in volvo.calls:
+            assert basic_credentials(call) == f"{client_id}:app-secret"
+            assert not {"client_id", "client_secret"} & set(call.data)
+
+    def test_offline_access_which_the_new_server_refuses_is_not_asked_for(self, token_dir):
+        assert "offline_access" not in query(auth(client_id="vid-dc-abc123").begin().url)["scope"].split()
+
+    def test_a_new_client_with_the_old_ones_token_file_is_told_to_sign_in_again(self, token_dir, volvo):
+        token_dir.mkdir(parents=True)
+        token_path().write_text(json.dumps(token_file(expires_in=0)))
+        a = auth(client_id="vid-dc-abc123")
+        volvo.answer_token({"error": "invalid_grant", "error_description": "Invalid refresh token"}, status=400)
+
+        with pytest.raises(NotSignedIn, match="volvo_login"):
+            a.token()
+        assert volvo.calls[-1].path == NEW_SERVER.token_url and a.needs_sign_in_again()
+
+    @pytest.mark.parametrize("client_id, minutes", [("dc-abc123", 30), ("vid-dc-abc123", 5)])
+    def test_a_grant_that_does_not_say_how_long_it_lasts_gets_its_servers_lifetime(self, token_dir, volvo, client_id, minutes):
+        a = auth(client_id=client_id)
+        sign_in = a.begin()
+        volvo.answer_token(token_grant(expires_in=None))
+        a.finish(redirected(sign_in))
+        assert minutes * 60 - 10 < on_file()["expiry"] - time.time() <= minutes * 60
+
+    def test_a_five_minute_token_is_used_until_its_last_minute(self, token_dir, volvo):
+        a = auth(client_id="vid-dc-abc123")
+        sign_in = a.begin()
+        volvo.answer_token(token_grant(access_token="at.1", expires_in=300))
+        a.finish(redirected(sign_in))
+        volvo.answer_token(token_grant(access_token="at.2", expires_in=300))
+        now = time.time()
+
+        with patch.object(auth_module.time, "time", return_value=now + 200):
+            assert a.token() == "at.1"
+        with patch.object(auth_module.time, "time", return_value=now + 250):
+            assert a.token() == "at.2"
+
+
+@pytest.mark.unit
+class TestShortSignIn:
+    """Without "Remember me" the new server's sign-in dies within hours: the owner hears it at once."""
+
+    def _signed_in(self, volvo, **more) -> VolvoAuth:
+        a = auth(client_id="vid-dc-abc123")
+        sign_in = a.begin()
+        volvo.answer_token(token_grant(**more))
+        assert a.finish(redirected(sign_in)) == ""
+        return a
+
+    @pytest.mark.parametrize("lasts, shown", [(1800, "30 min"), (43200, "12 h")])
+    def test_a_short_one_is_warned_about_with_its_length_and_the_remedy(self, token_dir, volvo, lasts, shown):
+        warning = self._signed_in(volvo, refresh_expires_in=lasts).short_sign_in_warning()
+        assert shown in warning and "Remember me" in warning and "volvo_login()" in warning
+
+    @pytest.mark.parametrize("more", [{"refresh_expires_in": 7776000}, {"refresh_expires_in": 0}, {}])
+    def test_a_long_an_unlimited_and_an_unstated_one_are_not(self, token_dir, volvo, more):
+        assert self._signed_in(volvo, **more).short_sign_in_warning() == ""
+
+    def test_it_follows_the_latest_refresh_and_survives_a_rebuild(self, token_dir, volvo):
+        a = self._signed_in(volvo, expires_in=30, refresh_expires_in=7776000)
+        volvo.answer_token(token_grant(refresh_expires_in=3600))
+        a.token()
+        assert "60 min" in auth(client_id="vid-dc-abc123").short_sign_in_warning()
+
+    def test_a_new_sign_in_forgets_the_old_ones_length(self, token_dir, volvo):
+        self._signed_in(volvo, refresh_expires_in=1800)
+        assert self._signed_in(volvo).short_sign_in_warning() == ""
 
 
 @pytest.mark.unit

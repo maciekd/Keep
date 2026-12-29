@@ -5,10 +5,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from integrations.volvo.VolvoAuth import TOKEN_URL
+from integrations.volvo.VolvoAuth import NEW_SERVER, OLD_SERVER
 from integrations.volvo.VolvoIntegration import API_URL
 
 VIN = "YV1KEP47L00000001"
+TOKEN_URLS = (OLD_SERVER.token_url, NEW_SERVER.token_url)
 NOW_ISO = "2026-10-09T08:15:00Z"
 
 
@@ -66,7 +67,7 @@ class FakeVolvo:
     # requests.post, as the auth calls it for the token endpoint
     def post(self, url, data=None, headers=None, timeout=None):
         self.calls.append(Call("POST", url, dict(headers or {}), None, dict(data or {})))
-        assert url == TOKEN_URL, f"posted to {url}"
+        assert url in TOKEN_URLS, f"posted to {url}"
         if not self.token_answers:
             return FakeResponse(400, {"error": "invalid_request", "error_description": "no answer scripted"})
         return self.token_answers.pop(0)
@@ -75,11 +76,11 @@ class FakeVolvo:
         return [c for c in self.calls if c.method == method and c.path == path]
 
     def api_calls(self) -> list:
-        return [c for c in self.calls if c.path != TOKEN_URL]
+        return [c for c in self.calls if c.path not in TOKEN_URLS]
 
 
-def token_grant(access_token="at.new", refresh_token="rt.new", expires_in=1799) -> dict:
-    body = {"access_token": access_token, "token_type": "Bearer", "expires_in": expires_in, "id_token": "id.x"}
+def token_grant(access_token="at.new", refresh_token="rt.new", expires_in=1799, **more) -> dict:
+    body = {"access_token": access_token, "token_type": "Bearer", "expires_in": expires_in, "id_token": "id.x", **more}
     if refresh_token:
         body["refresh_token"] = refresh_token
     return body

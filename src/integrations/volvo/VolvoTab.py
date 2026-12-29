@@ -6,6 +6,7 @@ from interfaces.console.framework.TUIScreen import Color
 from interfaces.console.tabs.AuthTab import AuthTab, BACKSPACE_KEYS, ENTER_KEYS, PENDING
 from interfaces.console.widgets.Board import Fact, SummaryTile
 from common.logging import info, trace
+from integrations.volvo.VolvoAuth import REMEMBER_ME
 from integrations.volvo.VolvoIntegration import VolvoIntegration
 
 ENTRY_TAIL = 60             # how much of the pasted address the entry row shows
@@ -69,7 +70,8 @@ class VolvoTab(AuthTab):
         if self._sign_in is not None:
             rows = self._link_rows(self._sign_in.url)
             return ([Fact("Open" if i == 0 else "", row, Theme.COLOR_BRIGHT, bold=True) for i, row in enumerate(rows)]
-                    + [Fact("Then", "Ctrl-E, paste the address the browser lands on, Enter", Theme.COLOR_YELLOW, waiting=True)])
+                    + [Fact("There", REMEMBER_ME, Theme.COLOR_YELLOW, waiting=True),
+                       Fact("Then", "Ctrl-E, paste the address the browser lands on, Enter", Theme.COLOR_YELLOW, waiting=True)])
         hint = self._entry_hint()
         return [Fact("Sign-in", hint[0] if hint else PENDING, hint[1] if hint else Theme.COLOR_FAINT)]
 
@@ -78,6 +80,9 @@ class VolvoTab(AuthTab):
         if api is None:
             return None
         if api.signed_in() and not api.auth.needs_sign_in_again():
+            warning = api.auth.short_sign_in_warning()
+            if warning:
+                return warning, Theme.COLOR_YELLOW
             return "signed in — Ctrl-L signs in again, Ctrl-O signs out", Theme.COLOR_GREEN
         return "Ctrl-L shows the sign-in link", Theme.COLOR_YELLOW
 
@@ -121,7 +126,7 @@ class VolvoTab(AuthTab):
             info(f"Volvo tab: sign-in failed: {failure}")
         else:
             self._sign_in = None
-            self._status_message = "Signed in successfully"
+            self._status_message = api.auth.short_sign_in_warning() or "Signed in successfully"
             self._check_health_now()
         self._check_auth_status()
 

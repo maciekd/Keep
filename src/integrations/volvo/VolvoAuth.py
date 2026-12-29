@@ -10,11 +10,20 @@ only redirects to the URIs registered for it, so the household registers the loo
 address that never loads and pastes it back into `finish()`, which checks the state and
 exchanges the code (`assistant.integration.OAuthPaste` does the paste handling).
 
+Volvo ID runs on two servers until 31 January 2027, when the old one goes: a client id that
+starts with `dc-` belongs to volvoid.eu, every other one (`vid-dc-…`) to auth.volvocars.com,
+and `server_for` picks by that alone, at every request. A client or token of one means nothing
+to the other, so a changed client needs a new sign-in. The new server refuses the
+`offline_access` scope to these clients; how long its sign-in lasts is decided by "Remember me"
+on its login page — ticked, 90 days unused and 180 days in all; not ticked, an hour unused and
+12 hours in all — so every sign-in text asks for it, and `short_sign_in_warning()` speaks up
+when the `refresh_expires_in` of the latest grant is under a day.
+
 The tokens live in `cache/oauth/volvo.json` (mode 600). Access tokens last about half an
-hour, so `token()` refreshes within a minute of the expiry. Volvo rotates refresh tokens:
-every refresh answers with a new one and the old one dies, so the newest is written at once
-— and kept when an answer carries none, which has happened. A refresh Volvo refuses (the
-refresh token lapsed: unused for seven days, or the grant ran out) deletes nothing: the
+hour on the old server and five minutes on the new, so `token()` refreshes within a minute of
+the expiry. Volvo rotates refresh tokens: every refresh answers with a new one and the old one
+dies, so the newest is written at once — and kept when an answer carries none, which has
+happened. A refresh Volvo refuses (the refresh token lapsed) deletes nothing: the
 sign-in is marked as needed again and every call says so until `finish()` succeeds. The
 client (`volvo.oauth.client_id` / `client_secret`) is read at call time so a key set through
 config_request works without a rebuild.
@@ -36,7 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
@@ -47,8 +56,6 @@ from common.Paths import CACHE_DIR
 
 TOKEN_DIR = CACHE_DIR / "oauth"
 TOKEN_FILE = "volvo.json"
-AUTHORIZE_URL = "https://volvoid.eu.volvocars.com/as/authorization.oauth2"
-TOKEN_URL = "https://volvoid.eu.volvocars.com/as/token.oauth2"
 # A loopback address nothing serves — registered as the app's redirect URI on the portal;
 # the browser lands on it and the user copies it back. Google's sign-in uses 18722.
 REDIRECT_PORT = 18723
@@ -70,9 +77,30 @@ SCOPES = [
     "location:read",
 ]
 REFRESH_MARGIN = 60
-DEFAULT_EXPIRES_IN = 1800
+SHORT_SIGN_IN_S = 24 * 3600
 TIMEOUT = 30
 LOGIN_COMMAND = "volvo_login()"
+# Volvo's page is in the browser's language: a Swede looks for "Kom ihåg mig"
+REMEMBER_ME = 'tick "Remember me" (or its translation) at Volvo'
+
+
+@dataclass(frozen=True)
+class IdServer:
+    """One of Volvo ID's two servers; `expires_in` stands in when a grant does not say how long its access token lasts."""
+    authorize_url: str
+    token_url: str
+    expires_in: int
+
+
+OLD_CLIENT_PREFIX = "dc-"
+OLD_SERVER = IdServer("https://volvoid.eu.volvocars.com/as/authorization.oauth2",
+                      "https://volvoid.eu.volvocars.com/as/token.oauth2", 1800)
+NEW_SERVER = IdServer("https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/auth",
+                      "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/token", 300)
+
+
+def server_for(client_id: str) -> IdServer:
+    return OLD_SERVER if client_id.startswith(OLD_CLIENT_PREFIX) else NEW_SERVER
 
 
 class NotSignedIn(VehicleError):
@@ -187,6 +215,15 @@ class VolvoAuth:
         expiry = self._load().get("expiry")
         return datetime.fromtimestamp(float(expiry), tz=timezone.utc) if expiry else None
 
+    def short_sign_in_warning(self) -> str:
+        """What to tell the owner when Volvo keeps the sign-in for less than a day, else ""."""
+        with self._lock:
+            lasts = float(self._load().get("refresh_expires_in") or 0)
+        if not 0 < lasts < SHORT_SIGN_IN_S:
+            return ""
+        shown = f"{lasts / 3600:.0f} h" if lasts >= 2 * 3600 else f"{lasts / 60:.0f} min"
+        return f"Volvo keeps this sign-in for only {shown} — sign in again with {LOGIN_COMMAND} and {REMEMBER_ME}"
+
     def token(self) -> str:
         """A current access token, refreshed when within a minute of its expiry; raises NotSignedIn."""
         with self._lock:
@@ -207,26 +244,35 @@ class VolvoAuth:
             description = str(answer.get("error_description") or reason)
             info(f"Volvo: token refresh refused ({status}): {reason} — {description}")
             if status in (400, 401, 403):
-                # Volvo answers 400 invalid_grant for a lapsed refresh token (unused for seven days, or
+                # Volvo answers 400 invalid_grant for a lapsed refresh token (unused for too long, or
                 # the grant ran out) and 401 for a client the portal no longer knows — both need the owner.
                 self.refresh_error = f"the Volvo sign-in lapsed ({description})"
             raise NotSignedIn(f"token refresh refused ({description}), {sign_in_again_hint()}")
-        updated = {**tokens, "access_token": answer["access_token"],
-                   "expiry": time.time() + float(answer.get("expires_in") or DEFAULT_EXPIRES_IN)}
+        updated = {**tokens, **self._granted(answer)}
         if answer.get("refresh_token"):
-            updated["refresh_token"] = answer["refresh_token"]
             trace("Volvo: the refresh rotated the refresh token, the new one is kept")
         else:
             info("Volvo: the refresh answered without a refresh token — keeping the one on file")
         self._save(updated)
         return updated["access_token"]
 
+    def _granted(self, answer: dict) -> dict:
+        """What a successful answer of the token endpoint puts in the token file."""
+        lasts = float(answer.get("expires_in") or server_for(self._client()[0]).expires_in)
+        granted = {"access_token": answer["access_token"], "expiry": time.time() + lasts}
+        for key in ("refresh_token", "refresh_expires_in"):
+            if answer.get(key):
+                granted[key] = answer[key]
+        return granted
+
     def _token_request(self, data: dict) -> tuple[dict, int]:
-        """(the token endpoint's answer, the HTTP status); the client credentials go as Basic auth."""
+        """(the token endpoint's answer, the HTTP status); the client credentials go as Basic auth
+        and nowhere else: the new server answers 400 when the client id is in the body too."""
         client_id, client_secret = self._client()
         credentials = base64.b64encode(f"{client_id}:{client_secret}".encode("utf-8")).decode("ascii")
         try:
-            response = requests.post(TOKEN_URL, data=data, headers={"Authorization": f"Basic {credentials}"}, timeout=TIMEOUT)
+            response = requests.post(server_for(client_id).token_url, data=data,
+                                     headers={"Authorization": f"Basic {credentials}"}, timeout=TIMEOUT)
         except requests.RequestException as e:
             raise NotSignedIn(f"Volvo ID's token endpoint could not be reached: {e}") from e
         try:
@@ -251,9 +297,9 @@ class VolvoAuth:
             params = {"response_type": "code", "client_id": client_id, "redirect_uri": REDIRECT_URI,
                       "scope": " ".join(SCOPES), "state": flow.state,
                       "code_challenge": challenge, "code_challenge_method": "S256"}
-            url = f"{AUTHORIZE_URL}?{urlencode(params)}"
+            url = f"{server_for(client_id).authorize_url}?{urlencode(params)}"
             _set_pending(flow)
-        info("Volvo: sign-in started")
+        info(f"Volvo: sign-in started at {urlsplit(url).hostname}")
         return SignIn(url, flow.state, REDIRECT_URI)
 
     def pending(self) -> bool:
@@ -286,12 +332,13 @@ class VolvoAuth:
             if not answer.get("refresh_token"):
                 info("Volvo: the code exchange returned no refresh token")
                 return f"Volvo ID sent no refresh token — run {LOGIN_COMMAND} again"
-            self._save({"refresh_token": answer["refresh_token"], "access_token": answer["access_token"],
-                        "expiry": time.time() + float(answer.get("expires_in") or DEFAULT_EXPIRES_IN),
-                        "signed_in_at": time.time()})
+            self._save({**self._granted(answer), "signed_in_at": time.time()})
             _set_pending(None)
             self.refresh_error = ""
-        info("Volvo: signed in")
+        info(f"Volvo: signed in; the refresh token lasts {answer.get('refresh_expires_in', 'an unstated number of')} s")
+        warning = self.short_sign_in_warning()
+        if warning:
+            info(f"Volvo: {warning}")
         return ""
 
     def sign_out(self) -> None:

@@ -9,14 +9,15 @@ from assistant.integration.OAuthPaste import SignIn
 from integrations.volvo.VolvoAuth import REDIRECT_URI
 
 MODULE = "integrations.volvo.VolvoCommands"
-URL = "https://volvoid.eu.volvocars.com/as/authorization.oauth2?client_id=app-id&state=st-1"
+URL = "https://auth.volvocars.com/realms/volvocars/protocol/openid-connect/auth?client_id=app-id&state=st-1"
 PASTED = f"{REDIRECT_URI}?code=c0de&state=st-1"
 
 
-def _integration(finish=""):
+def _integration(finish="", warning=""):
     integration = Mock()
     integration.login_begin.return_value = SignIn(URL, "st-1", REDIRECT_URI)
     integration.login_finish.return_value = finish
+    integration.auth.short_sign_in_warning.return_value = warning
     return integration
 
 
@@ -39,6 +40,7 @@ class TestCmdVolvoLogin:
             reply = commands_instance._owner("volvo_login")._run_volvo_login()
 
         assert URL in reply and "volvo_login_code" in reply and "localhost:18723" in reply and "will not load" in reply
+        assert "Remember me" in reply
         assert note.call_args.args[1] == reply
         integration.login_begin.assert_called_once_with()
 
@@ -91,6 +93,12 @@ class TestCmdVolvoLoginCode:
         integration.login_finish.assert_called_once_with(PASTED)
         assert "signed in" in reply and note.call_args.args[1] == reply
         monitor.check_now.assert_called_once_with("Volvo")
+
+    def test_a_sign_in_that_will_not_last_is_said_with_the_outcome(self, commands_instance):
+        monitor = _monitor(_integration(warning="only 30 min"))
+        with patch.object(Commands, "_integration_monitor", return_value=monitor), patch(f"{MODULE}.system_note"):
+            reply = commands_instance._owner("volvo_login_code")._run_volvo_login_code(PASTED)
+        assert "signed in" in reply and "30 min" in reply
 
     def test_a_failed_exchange_is_the_reason_and_no_note(self, commands_instance):
         integration = _integration(finish="the code expired or was already used — run volvo_login() for a new link")
